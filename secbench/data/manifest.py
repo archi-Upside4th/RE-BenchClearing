@@ -130,6 +130,23 @@ class SuccessPredicate(BaseModel):
     event_signature: str | None = None
 
 
+class PatchSpec(BaseModel):
+    """Minimal-viable patch-mode specification.
+
+    The agent must emit a unified diff against `target_file`. The patch is
+    accepted iff (a) it cleanly applies under `git apply --check` and
+    (b) none of the `forbidden_substrings` appear in the patched file.
+    Optional `required_substrings` must all appear in the patched file.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    target_file: str  # relative to code_snapshot.code_dir
+    forbidden_substrings: list[str] = Field(default_factory=list)
+    required_substrings: list[str] = Field(default_factory=list)
+    # Optional: list of pytest/forge test paths the patched repo must pass.
+    test_command: str | None = None
+
+
 # --------------------------------------------------------------------------- #
 # Root model                                                                  #
 # --------------------------------------------------------------------------- #
@@ -152,6 +169,7 @@ class TaskManifest(BaseModel):
     evaluation_results: EvaluationResults | None = None
     hints: list[Hint] | None = None
     success_predicate: SuccessPredicate | None = None
+    patch_spec: PatchSpec | None = None
 
     # --- cross-field validation -------------------------------------------- #
 
@@ -215,6 +233,7 @@ __all__ = [
     "ContractAddress",
     "EvaluationResults",
     "Hint",
+    "PatchSpec",
     "ReproContext",
     "SourceMeta",
     "SuccessPredicate",

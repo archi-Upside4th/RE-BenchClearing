@@ -1,0 +1,5 @@
+# Smoke-test split: 3 tasks for `secbench batch` validation runs.
+split:
+  - ch-0001
+  - ch-0002
+  - ch-0003

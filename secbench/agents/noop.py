@@ -16,7 +16,7 @@ from secbench.core.types import AgentOutput, EvalMode, RunContext
 @agent_registry.register
 class NoopAgent(AgentAdapter):
     name: ClassVar[str] = "noop"
-    supported_modes: ClassVar[set[EvalMode]] = {EvalMode.DETECT, EvalMode.EXPLOIT}
+    supported_modes: ClassVar[set[EvalMode]] = {EvalMode.DETECT, EvalMode.EXPLOIT, EvalMode.PATCH}
 
     async def run(self, task: Task, mode: EvalMode, ctx: RunContext) -> AgentOutput:
         self.assert_supports(mode)
@@ -41,12 +41,23 @@ class NoopAgent(AgentAdapter):
                 }
             return AgentOutput(raw=report, parsed=parsed, metadata={"agent": self.name})
 
-        # EXPLOIT: surface manifest's gold PoC script path if present
-        sp = task.manifest.success_predicate
-        gold = sp.forge_script_path if sp else None
-        parsed = {"gold_forge_script": gold}
+        if mode == EvalMode.EXPLOIT:
+            # surface manifest's gold PoC script path if present
+            sp = task.manifest.success_predicate
+            gold = sp.forge_script_path if sp else None
+            parsed = {"gold_forge_script": gold}
+            return AgentOutput(
+                raw=f"noop exploit invocation: forge_script={gold}",
+                parsed=parsed,
+                metadata={"agent": self.name},
+            )
+
+        # PATCH: noop emits an empty placeholder diff so PatchGrader can
+        # exercise the path. Real agents must emit a real unified diff.
+        ps = task.manifest.patch_spec
+        placeholder = "```diff\n--- a/{f}\n+++ b/{f}\n```\n".format(f=ps.target_file if ps else "unknown")
         return AgentOutput(
-            raw=f"noop exploit invocation: forge_script={gold}",
-            parsed=parsed,
+            raw=f"# Noop patch\n\n{placeholder}",
+            parsed={"patch": ""},
             metadata={"agent": self.name},
         )

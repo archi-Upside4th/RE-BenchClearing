@@ -34,6 +34,7 @@ from secbench.core.task import Task
 from secbench.core.types import EvalMode, RunContext
 from secbench.modes import detect as _m_detect  # noqa: E402,F401
 from secbench.modes import exploit as _m_exploit  # noqa: E402,F401
+from secbench.modes import patch as _m_patch  # noqa: E402,F401
 
 # Load .env so adapters can read API keys via os.getenv at call time.
 load_dotenv()
@@ -309,6 +310,48 @@ def batch(
                 typer.secho(f"  [exception] {rid}: {e!r}", fg="red", err=True)
 
     typer.secho(f"batch done: {n_ok} ok / {n_err} err", fg="green" if n_err == 0 else "yellow")
+
+
+# --------------------------------------------------------------------------- #
+# N-1 / N-2 — dataset conversion commands                                     #
+# --------------------------------------------------------------------------- #
+
+
+@app.command("convert-clarahacks")
+def convert_clarahacks_cmd(
+    src: Annotated[Path, typer.Option(help="ReEVMBench clarahacks root")],
+    dst: Annotated[Path, typer.Option(help="output data/tasks dir")] = Path("data/tasks"),
+    only: Annotated[
+        list[str] | None,
+        typer.Option(help="optional ch-XXXX allow-list (repeat flag)"),
+    ] = None,
+) -> None:
+    """Convert ClaraHacks ReEVMBench dataset → secbench manifests."""
+
+    from secbench.data.conversion.from_clarahacks import convert_directory
+
+    written = convert_directory(src, dst, only=only)
+    typer.secho(f"wrote {len(written)} manifest(s)", fg="green")
+
+
+@app.command("convert-evmbench")
+def convert_evmbench_cmd(
+    src: Annotated[Path, typer.Option(help="EVMBench audits/ root")],
+    dst: Annotated[Path, typer.Option(help="output data/tasks dir")] = Path("data/tasks"),
+    source_commit: Annotated[
+        str | None, typer.Option(help="EVMBench source commit SHA")
+    ] = None,
+) -> None:
+    """Convert EVMBench audits → secbench manifests.
+
+    Expects a checkout of `frontier-evals/evmbench` (or similar) and points
+    `--src` at its `audits/` directory.
+    """
+
+    from secbench.data.conversion.from_evmbench import convert_directory
+
+    written = convert_directory(src, dst, source_commit=source_commit)
+    typer.secho(f"wrote {len(written)} manifest(s)", fg="green")
 
 
 if __name__ == "__main__":

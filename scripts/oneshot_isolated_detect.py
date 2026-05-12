@@ -126,9 +126,9 @@ async def main() -> Path:
 
     summary = [
         f"task         : {task.incident_id}",
-        f"agent        : openrouter-detect",
+        "agent        : openrouter-detect",
         f"model        : {output.metadata.get('model')}",
-        f"network      : blocked (squid sidecar)",
+        "network      : blocked (squid sidecar)",
         f"raw_len      : {len(output.raw)}",
         f"tokens in/out: {output.metadata.get('input_tokens')} / {output.metadata.get('output_tokens')}",
         f"latency_s    : {output.metadata.get('latency_s'):.2f}",

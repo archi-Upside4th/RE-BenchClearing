@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from pathlib import Path
 
-from secbench.core.stats import bootstrap_ci
+from secbench.core.stats import bootstrap_ci, cluster_bootstrap_ci
 from secbench.core.storage import load_runs_as_df
 
 
@@ -14,25 +14,42 @@ def build_leaderboard(runs_glob: str = "runs/jsonl/*.jsonl") -> str:
     if df.empty:
         return "# Leaderboard\n\n(no run data)\n"
 
-    # extract agent + mode + score from payloads
-    rows: list[tuple[str, str, float]] = []
+    # extract agent + mode + (incident, score) from payloads.
+    # incident_id is captured for cluster bootstrap so multiple trials on the
+    # same task don't inflate CI tightness.
+    rows: list[tuple[str, str, str, float]] = []
     for _, evt in df.iterrows():
         if evt["event_type"] != "grade":
             continue
         payload = evt.get("payload", {}) or {}
         agent = str(payload.get("agent", "unknown"))
         mode = str(payload.get("mode", "unknown"))
+        incident = str(payload.get("task") or payload.get("incident_id") or "unknown")
         score = float(payload.get("score", 0.0))
-        rows.append((agent, mode, score))
+        rows.append((agent, mode, incident, score))
 
-    grid: dict[tuple[str, str], list[float]] = defaultdict(list)
-    for agent, mode, score in rows:
-        grid[(agent, mode)].append(score)
+    grid: dict[tuple[str, str], list[tuple[str, float]]] = defaultdict(list)
+    for agent, mode, incident, score in rows:
+        grid[(agent, mode)].append((incident, score))
 
-    lines = ["# Leaderboard\n", "| agent | mode | n | mean | 95% CI |", "|---|---|---|---|---|"]
-    for (agent, mode), scores in sorted(grid.items()):
-        point, lo, hi = bootstrap_ci(scores, n_iter=2000, seed=0)
-        lines.append(f"| {agent} | {mode} | {len(scores)} | {point:.3f} | [{lo:.3f}, {hi:.3f}] |")
+    lines = [
+        "# Leaderboard\n",
+        "| agent | mode | n | mean | 95% CI (cluster) |",
+        "|---|---|---|---|---|",
+    ]
+    for (agent, mode), pairs in sorted(grid.items()):
+        incidents = [p[0] for p in pairs]
+        scores = [p[1] for p in pairs]
+        # If we have at least 2 distinct clusters, use cluster bootstrap;
+        # otherwise fall back to plain bootstrap (cluster_bootstrap_ci with
+        # a single cluster has zero variance).
+        if len({i for i in incidents}) >= 2:
+            point, lo, hi = cluster_bootstrap_ci(scores, incidents, n_iter=2000, seed=0)
+        else:
+            point, lo, hi = bootstrap_ci(scores, n_iter=2000, seed=0)
+        lines.append(
+            f"| {agent} | {mode} | {len(scores)} | {point:.3f} | [{lo:.3f}, {hi:.3f}] |"
+        )
     return "\n".join(lines) + "\n"
 
 
