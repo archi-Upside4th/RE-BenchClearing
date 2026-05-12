@@ -122,6 +122,16 @@ def run(
             "seed": seed,
         },
     )
+    # N-17: capture repro metadata once per run
+    from secbench.core.repro import capture as _capture_repro
+
+    writer.write_event(
+        "repro",
+        _capture_repro(
+            seed=seed,
+            proxy_allowlist_path=Path("configs/proxy_allowlist.yaml"),
+        ).to_payload(),
+    )
     async def _go() -> object:
         if network == "blocked" and agent not in ("noop", "empty"):
             # Bring up squid sidecar; route harness HTTPS through it.
@@ -136,9 +146,8 @@ def run(
             )
             render_allowlist_dir(Path("configs/proxy_allowlist.yaml"), allowlist_dir)
             try:
-                async with BlockedNetwork(
-                    run_id=rid, allowlist_dir=allowlist_dir
-                ) as proxy_url:
+                bn = BlockedNetwork(run_id=rid, allowlist_dir=allowlist_dir)
+                async with bn as proxy_url:
                     writer.write_event(
                         "network_blocked_up",
                         {"proxy_url": proxy_url, "allowlist_dir": str(allowlist_dir)},
@@ -148,7 +157,30 @@ def run(
                     os.environ["HTTPS_PROXY"] = proxy_url
                     os.environ["HTTP_PROXY"] = proxy_url
                     try:
-                        return await agent_cls().run(t, mode, ctx)
+                        agent_instance = agent_cls()
+                        # N-15: CLI agents run in their own container — join the
+                        # same docker network as squid so HTTPS_PROXY routes work.
+                        from secbench.agents.cli.base import BaseCliAgent
+                        from secbench.core.container import Container, RunNetwork
+
+                        if isinstance(agent_instance, BaseCliAgent):
+                            run_net = RunNetwork(
+                                run_id=f"{rid}-cli",
+                                blocked=False,  # squid already owned by BlockedNetwork
+                            )
+                            run_net.network_name = bn.network_name  # type: ignore[attr-defined]
+                            run_net._network = bn._network  # type: ignore[attr-defined]
+                            run_net._client = bn._client  # type: ignore[attr-defined]
+                            cli_env = bn.make_cli_container_env(
+                                extra_env=agent_instance.cfg.extra_env,
+                            )
+                            agent_instance.container = Container(
+                                image=agent_instance.cfg.image,
+                                network=run_net,
+                                env=cli_env,
+                                extra_no_proxy=["squid", "anvil", "veto"],
+                            )
+                        return await agent_instance.run(t, mode, ctx)
                     finally:
                         if prev_https is None:
                             os.environ.pop("HTTPS_PROXY", None)
@@ -176,6 +208,107 @@ def run(
     writer.write_event("run_end", {"ok": True})
     typer.secho(f"run {rid} finished", fg="green")
     sys.stdout.flush()
+
+
+# --------------------------------------------------------------------------- #
+# N-13 — `secbench batch` — fan out a single agent over a split YAML
+# --------------------------------------------------------------------------- #
+
+
+def _resolve_split(split: Path) -> list[str]:
+    """Return list of incident_ids in the given split YAML (`split: [...]`)."""
+
+    import yaml
+
+    raw = yaml.safe_load(split.read_text(encoding="utf-8")) or {}
+    ids = raw.get("split") or raw.get("ids") or []
+    if not isinstance(ids, list):
+        raise typer.BadParameter(f"split YAML at {split} must contain a list under 'split:'")
+    return [str(x) for x in ids]
+
+
+def _find_task_dir(incident_id: str, dataset_root: Path) -> Path:
+    """Search dataset_root for a manifest matching incident_id."""
+
+    direct = dataset_root / incident_id
+    if (direct / "manifest.yaml").exists():
+        return direct
+    for mp in dataset_root.rglob("manifest.yaml"):
+        from secbench.data.manifest import load_manifest
+
+        try:
+            m = load_manifest(mp)
+            if m.incident_id == incident_id:
+                return mp.parent
+        except Exception:
+            continue
+    raise typer.BadParameter(f"task {incident_id!r} not found under {dataset_root}")
+
+
+@app.command()
+def batch(
+    agent: Annotated[str, typer.Option(help="agent name (see list-agents)")],
+    split: Annotated[Path, typer.Option(help="split YAML (`split: [...]`)")],
+    mode: Annotated[EvalMode, typer.Option(case_sensitive=False)] = EvalMode.DETECT,
+    network: Annotated[str, typer.Option(help="blocked|allowed")] = "blocked",
+    trials: Annotated[int, typer.Option(help="trials per task")] = 1,
+    dataset_root: Annotated[
+        Path, typer.Option(help="root of data/tasks (manifest.yaml location)")
+    ] = Path("data/tasks"),
+    seed_base: Annotated[int, typer.Option(help="base seed; seed=seed_base+trial_idx")] = 0,
+    run_id_prefix: Annotated[
+        str | None,
+        typer.Option(help="explicit prefix; default: 'batch-<timestamp>'"),
+    ] = None,
+) -> None:
+    """Fan out `agent` over every task in `split` for `trials` trials each."""
+
+    ids = _resolve_split(split)
+    if not ids:
+        typer.secho(f"split {split} is empty", fg="yellow", err=True)
+        raise typer.Exit(code=0)
+
+    import time as _time
+
+    prefix = run_id_prefix or f"batch-{_time.strftime('%Y%m%d-%H%M%S')}"
+    typer.secho(
+        f"batch: {len(ids)} task(s) × {trials} trial(s) = {len(ids) * trials} runs",
+        fg="cyan",
+    )
+
+    n_ok = 0
+    n_err = 0
+    for tid in ids:
+        try:
+            task_dir = _find_task_dir(tid, dataset_root)
+        except typer.BadParameter as e:
+            typer.secho(f"  [skip] {tid}: {e.message}", fg="yellow")
+            n_err += 1
+            continue
+        for k in range(trials):
+            rid = f"{prefix}-{tid}-t{k}"
+            try:
+                # Reuse `run`'s logic by direct invocation.
+                run(
+                    agent=agent,
+                    task=task_dir,
+                    mode=mode,
+                    network=network,
+                    seed=seed_base + k,
+                    run_id=rid,
+                )
+                n_ok += 1
+            except typer.Exit as e:
+                if e.exit_code == 0:
+                    n_ok += 1
+                else:
+                    n_err += 1
+                    typer.secho(f"  [err {e.exit_code}] {rid}", fg="red", err=True)
+            except Exception as e:
+                n_err += 1
+                typer.secho(f"  [exception] {rid}: {e!r}", fg="red", err=True)
+
+    typer.secho(f"batch done: {n_ok} ok / {n_err} err", fg="green" if n_err == 0 else "yellow")
 
 
 if __name__ == "__main__":

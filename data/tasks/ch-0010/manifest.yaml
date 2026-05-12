@@ -1,0 +1,93 @@
+incident_id: ch-0010
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/7af6ff9e-e48b-479b-af72-8e05c31c83ec
+  commit_sha: null
+target:
+  project: ch-0010
+  chain: BSC
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: PGNLZ Pre Burn Exploit on BSC PGNLZ
+  description: "# [H-01] PGNLZ Pre Burn Exploit on BSC PGNLZ\n\n## Source\n- Incident\
+    \ URL: https://www.clarahacks.com/incidents/7af6ff9e-e48b-479b-af72-8e05c31c83ec\n\
+    - Published: Jan 27, 2026 13:16 UTC\n- Label: Attack\n- Validation: Manually checked\n\
+    - Attack Window: Atomic\n- Attack Window Range: Jan 27, 2026 13:16 UTC → Jan 27,\
+    \ 2026 13:16 UTC\n\n## Loss Breakdown\n- 100,901.09 USDT\n\n## Exploit Transactions\n\
+    - BSC `0xc7270212846136f3d103d1802a30cdaa6f8f280c4bce02240e99806101e08121` (https://bscscan.com/tx/0xc7270212846136f3d103d1802a30cdaa6f8f280c4bce02240e99806101e08121)\n\
+    \n## Victim Addresses\n- `0x8cd8e57bcd00857bebe891a2349f32738cb7e658`\n\n## Similar\
+    \ Incidents\n- 0x3Af7 burn-rate manipulation drains WBNB from BSC pool (https://www.clarahacks.com/incidents/e698d9d6-e180-43c5-99bf-08af3f45ec0d)\n\
+    - BBX auto-burn sync flaw drains USDT from BBX pool (https://www.clarahacks.com/incidents/5a3e203b-5b9e-42fb-8994-a3e83eda4ced)\n\
+    - AI IPC destroy-sync mechanism drains IPC-USDT pair USDT reserves (https://www.clarahacks.com/incidents/5b6b18d1-6211-4918-95fc-eea81d4d1771)\n\
+    - BSC WBNB allowance drain from unsafe spender approvals (https://www.clarahacks.com/incidents/7a67ccf1-331d-45b5-b8ad-db2a09ca0faf)\n\
+    - BSC staking pool reentrancy drain (https://www.clarahacks.com/incidents/82a1bcb1-b773-4875-9111-726a3b9486c6)\n\
+    - DexToken BEP20USDT pool drain from token-logic exploit (https://www.clarahacks.com/incidents/99a9125a-b9fd-48c4-b3fc-26bc7113ded0)\n\
+    \n## Root Cause Analysis\n\n# PGNLZ Pre Burn Exploit on BSC PGNLZ\n\n## 1. Incident\
+    \ Overview TL;DR\n\nOn BSC (chainid 56), a single constructor-based transaction\
+    \ `0xc7270212846136f3d103d1802a30cdaa6f8f280c4bce02240e99806101e08121` from EOA\
+    \ `0xfe95ecc0795399662221ab48948cdcf3f6d4aa86` deployed a one-shot orchestrator\
+    \ contract `0x6947cc82a49a20e2fd8ebb699230b92e7f1a6bfa`. During its constructor,\
+    \ the orchestrator routed a pre-trading PGNLZ sell through Pancake router `0x10ed43c718714eb63d5aa57b78b54704e256024e`\
+    \ into the PGNLZ/USDT PancakePair `0x8cd8e57bcd00857bebe891a2349f32738cb7e658`,\
+    \ triggered PGNLZ’s LP burn mechanism, and then drained almost all BEP20USDT from\
+    \ the pool.\n\nThe root cause is a flawed pre-trading LP burn design in the PGNLZ\
+    \ token contract `0x6b923cf1d592e6aa07ea7249d817a843c30ac69e`. A large `pendingBurnFromLP`\
+    \ amount accumulated from earlier sells while trading was disabled. When the attacker\
+    \ performed a sufficiently large sell into the PGNLZ/USDT pair before trading\
+    \ was enabled, PGNLZ’s internal `_handleSellTax` logic called `_executeBurnFromLP`,\
+    \ which burned the accumulated `pendingBurnFromLP` directly from the LP’s PGNLZ\
+    \ balance to the `DEAD` address and then synced the pair. USDT reserves and LP\
+    \ totalSupply remained effectively unchanged, leaving the pool severely mispriced\
+    \ in favor of PGNLZ.\n\nFrom this mispriced state, the orchestrator executed swaps\
+    \ that sold the attacker’s PGNLZ into BEP20USDT at an artificially high price,\
+    \ transferring `100901091670654947873079` BEP20USDT from the PGNLZ/USDT pair to\
+    \ the attacker-controlled cluster. Liquidity providers in the PGNLZ/USDT pool\
+    \ effectively lost the USDT backing their LP tokens, while their LP totalSupply\
+    \ and on-chain representation of liquidity did not decrease.\n\n## 2. Key Background\n\
+    \nPGNLZ (`0x6b923cf1d592e6aa07ea7249d817a843c30ac69e`) is a BEP20 token on BSC\
+    \ that integrates tax, referral, and pre-trading controls. Its compiled artifact\
+    \ shows an ERC20-like layout with additional state variables, including `tradingEnabled`\
+    \ and `pendingBurnFromLP`, used to manage a pre-trading LP burn mechanism. The\
+    \ token is paired with BEP20USDT (`0x55d398326f99059ff775485246999027b3197955`)\
+    \ on a Pancake V2-style pair `0x8cd8e57bcd00857bebe891a2349f32738cb7e658`.\n\n\
+    From the PGNLZ compilation metadata:\n\n`// PGNLZ storage layout (excerpt from\
+    \ verified artifact)\n{\n  \"storage\": [\n    { \"label\": \"_balances\", \"\
+    slot\": \"0\", \"type\": \"mapping(address => uint256)\" },\n    { \"label\":\
+    \ \"_allowances\", \"slot\": \"1\", \"type\": \"mapping(address => mapping(address\
+    \ => uint256))\" },\n    { \"label\": \"_totalSu"
+  pattern_label: reentrancy
+  impact_type: fund_loss
+  must_identify:
+  - file_path: unknown.sol
+    function_signature: <unknown>
+    pattern_label: reentrancy
+    category: reentrancy
+    description: PGNLZ Pre Burn Exploit on BSC PGNLZ
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 77721025
+  fork_block_number: 77721025
+  tx_hash:
+  - '0xc7270212846136f3d103d1802a30cdaa6f8f280c4bce02240e99806101e08121'
+  contract_addresses:
+  - address: '0x8cd8e57bcd00857bebe891a2349f32738cb7e658'
+    label: PancakePair
+  - address: '0x6b923cf1d592e6aa07ea7249d817a843c30ac69e'
+    label: PGNLZ Token (vulnerable contract)
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x8cd8e57bcd00857bebe891a2349f32738cb7e658'
+  threshold_wei: 100901
+  forge_script_path: null
+  event_signature: null

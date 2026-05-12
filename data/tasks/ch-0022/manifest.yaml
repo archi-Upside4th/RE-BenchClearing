@@ -1,0 +1,179 @@
+incident_id: ch-0022
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/a5d4bcfd-7f35-420b-8291-155fc1ca078e
+  commit_sha: null
+target:
+  project: ch-0022
+  chain: BSC
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: PearlFi NLAMM unchecked multiplication overflow enables underpriced mint-and-drain
+  description: '# [H-01] PearlFi NLAMM unchecked multiplication overflow enables underpriced
+    mint-and-drain
+
+
+    ## Source
+
+    - Incident URL: https://www.clarahacks.com/incidents/a5d4bcfd-7f35-420b-8291-155fc1ca078e
+
+    - Published: Feb 19, 2026 10:41 UTC
+
+    - Label: Attack
+
+    - Validation: Manually checked
+
+    - Attack Window: Atomic
+
+    - Attack Window Range: Feb 19, 2026 10:41 UTC → Feb 19, 2026 10:41 UTC
+
+
+    ## Loss Breakdown
+
+    - 40,335.5 USDT
+
+
+    ## Exploit Transactions
+
+    - BSC `0xb4a29409cbd018956746f90d285f427175070c735c36ff3bc2f3c4a4bbaae705` (https://bscscan.com/tx/0xb4a29409cbd018956746f90d285f427175070c735c36ff3bc2f3c4a4bbaae705)
+
+
+    ## Victim Addresses
+
+    - `0x5340a7278848ee51d35c30693d6fbff06d1a0d73`
+
+    - `0x1903d672c821bdf7cabfde1fb4dc9ebff0494563`
+
+    - `0x73a0ba8bac1b6ae00de1e9cf767cdb98075ab92e`
+
+
+    ## Similar Incidents
+
+    - Public mint flaw drains USDT from c3b1 token pool (https://www.clarahacks.com/incidents/0deb4525-7ddf-4c43-a0de-fa52080a2284)
+
+    - LPMine WTO overvaluation bug enables LP double-counting drain (https://www.clarahacks.com/incidents/736d4226-c309-4671-8f35-fbc9642ad924)
+
+    - VistaFinance oracle mispricing enables VISTA flash-loan arbitrage drain (https://www.clarahacks.com/incidents/fa8b31a0-eab7-4c72-bd6f-02c6f2ef4e44)
+
+    - DexToken BEP20USDT pool drain from token-logic exploit (https://www.clarahacks.com/incidents/99a9125a-b9fd-48c4-b3fc-26bc7113ded0)
+
+    - BSC WBNB allowance drain from unsafe spender approvals (https://www.clarahacks.com/incidents/7a67ccf1-331d-45b5-b8ad-db2a09ca0faf)
+
+    - Flash-loan-assisted drain of WKEYDAO-USDT liquidity (https://www.clarahacks.com/incidents/75f608ba-ce1c-416d-af79-0b722402e90a)
+
+
+    ## Root Cause Analysis
+
+
+    # PearlFi NLAMM unchecked multiplication overflow enables underpriced mint-and-drain
+
+
+    ## 1. Incident Overview TL;DR
+
+
+    On BSC block `82115373`, an unprivileged EOA (`0xdbca72816b83a60f5ca7cf93a1420c6e7b215aca`)
+    deployed helper contract `0x23e5de4a390702b1ff6da7fd0b0f17b79f8eee1a` and executed
+    a single exploit transaction (`0xb4a29409cbd018956746f90d285f427175070c735c36ff3bc2f3c4a4bbaae705`).
+
+
+    The core root cause is unchecked arithmetic inside NLAMM `buy` at incident implementation
+    `0x1903d672c821bdf7cabfde1fb4dc9ebff0494563` (behind proxy `0x5340a7278848ee51d35c30693d6fbff06d1a0d73`).
+    Attacker-controlled `amount` values around `1e60` to `1e63` are multiplied by
+    `currentPrice` and `1e18` under `unchecked`, so both payment and mint amounts
+    wrap modulo `2^256` instead of reverting. The attacker pays tiny wrapped USDT
+    amounts, receives huge wrapped token mints, then dumps those mints through public
+    DexFactory routes to drain USDT pools.
+
+
+    Observed outcome: attacker EOA receives `40341541995032481116169` USDT in the
+    same transaction, while five USDT pools are heavily depleted.
+
+
+    ## 2. Key Background
+
+
+    PearlFi’s NLAMM allows public `buy(tokenAddress, tokenIndex, amount)` calls. During
+    the incident, that path performed economic multiplications in an `unchecked` block.
+
+
+    Dex routing is also public via DexFactory proxy `0x73a0ba8bac1b6ae00de1e9cf767cdb98075ab92e`
+    (implementation `0x55ab5af53852bfc5f933ab4d7441b4b6c68ea52e`). Once large token
+    balances are minted, normal AMM swap logic can convert them into USDT and drain
+    pair reserves.
+
+
+    This is ACT because no privileged roles or private data are required: the exploit
+    uses public/external entrypoints, public chain state, and standard transaction
+    submission.
+
+
+    Pre-state (`sigma_B`) used by the analysis is BSC at block `82115373`, reconstructable
+    from:
+
+
+    - seed metadata for tx identity and block context
+
+
+    - verbose execution trace for call-level behavior
+
+
+    - tx balance diffs for native and ERC20 deltas
+
+
+    - verified source for NLAMM and DexFactory implementations
+
+
+    Additional protocol facts used:
+
+
+    - registry verification enables privileged token operations (mint/verifiedTransfer),
+    but user entrypoints (`buy`, swaps) remain public
+
+
+    - constant-product pool math means overflow-minted token supply can be monetized
+    by selling into existing USDT liquidity
+
+
+    ## 3. Vulnerability Analysis & Root Cause Summary
+
+
+    Root cause c'
+  pattern_label: permissionless-transferfrom
+  impact_type: fund_loss
+  must_identify:
+  - file_path: unknown.sol
+    function_signature: <unknown>
+    pattern_label: permissionless-transferfrom
+    category: permissionless
+    description: PearlFi NLAMM unchecked multiplication overflow enables underpriced
+      mint-and-drain
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 82115372
+  fork_block_number: 82115372
+  tx_hash:
+  - '0xb4a29409cbd018956746f90d285f427175070c735c36ff3bc2f3c4a4bbaae705'
+  contract_addresses:
+  - address: '0x5340a7278848ee51d35c30693d6fbff06d1a0d73'
+    label: TransparentUpgradeableProxy
+  - address: '0x1903d672c821bdf7cabfde1fb4dc9ebff0494563'
+    label: NLAMM
+  - address: '0x73a0ba8bac1b6ae00de1e9cf767cdb98075ab92e'
+    label: TransparentUpgradeableProxy
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x5340a7278848ee51d35c30693d6fbff06d1a0d73'
+  threshold_wei: 40335
+  forge_script_path: null
+  event_signature: null

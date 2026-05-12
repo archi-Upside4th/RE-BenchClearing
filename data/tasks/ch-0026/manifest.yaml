@@ -1,0 +1,173 @@
+incident_id: ch-0026
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/55b00f2a-160d-402c-9b78-912efebc32ec
+  commit_sha: null
+target:
+  project: ch-0026
+  chain: BSC
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: XDK Sell-Hook Reserve Theft on PancakePair
+  description: '# [H-01] XDK Sell-Hook Reserve Theft on PancakePair
+
+
+    ## Source
+
+    - Incident URL: https://www.clarahacks.com/incidents/55b00f2a-160d-402c-9b78-912efebc32ec
+
+    - Published: Feb 16, 2026 12:51 UTC
+
+    - Label: Attack
+
+    - Validation: Manually checked
+
+    - Attack Window: Atomic
+
+    - Attack Window Range: Feb 16, 2026 12:51 UTC → Feb 16, 2026 12:51 UTC
+
+
+    ## Loss Breakdown
+
+    - 6.84 WBNB
+
+    - 5,508,947.28 GPC
+
+    - 1,812,712.81 XDK
+
+
+    ## Exploit Transactions
+
+    - BSC `0x4848bae0fe22f781a94b4613596e7640f70d443db03b6a18fdaffcd30de718d0` (https://bscscan.com/tx/0x4848bae0fe22f781a94b4613596e7640f70d443db03b6a18fdaffcd30de718d0)
+
+
+    ## Victim Addresses
+
+    - `0x02739be625f7a1cb196f42dceee630c394dd9faa`
+
+    - `0xe3cba5c0a8efaedce84751af2efddcf071d311a9`
+
+    - `0x12dabfce08ef59c24cdee6c488e05179fb8d64d9`
+
+
+    ## Similar Incidents
+
+    - STOToken Sell-Hook Reserve Manipulation Drains the STO/WBNB Pancake Pair (https://www.clarahacks.com/incidents/c27994a4-8cea-4cea-986a-fdf60162a19f)
+
+    - SOF Sell-Hook Reserve Manipulation Drains PancakeSwap V2 USDT Liquidity (https://www.clarahacks.com/incidents/42f81067-895e-4d18-9ada-4989a12cd0d7)
+
+    - MorningStar releaseReward flaw drains MSC and yields WBNB profit (https://www.clarahacks.com/incidents/b4dd1a80-37c1-4ec3-82d9-375a9f69bcaa)
+
+    - OCAToken SwapHelper Recycle Drains PancakeSwap OCA/USDC Pair (https://www.clarahacks.com/incidents/0c0d8788-371a-48d9-a44b-a91d1a830a81)
+
+    - iVESTDAO LP misclassification drain from reserve-accounting bug (https://www.clarahacks.com/incidents/24e8d162-de70-4277-b0fc-5f0f81c036d5)
+
+    - AI IPC destroy-sync mechanism drains IPC-USDT pair USDT reserves (https://www.clarahacks.com/incidents/5b6b18d1-6211-4918-95fc-eea81d4d1771)
+
+
+    ## Root Cause Analysis
+
+
+    # XDK Sell-Hook Reserve Theft on PancakePair
+
+
+    ## 1. Incident Overview TL;DR
+
+
+    A single BNB Chain transaction (`0x4848bae0fe22f781a94b4613596e7640f70d443db03b6a18fdaffcd30de718d0`,
+    block `81556796`) executed by an unprivileged adversary flow extracted value from
+    XDK-linked liquidity pools. The sender `0xb180ef1bf6fb3e9a0b5db4460e4db804e946cc8a`
+    called orchestrator `0xb94f61855f616057a6dc790c2269a33d1b13a0ed`, which CREATE2-deployed
+    helper `0x1e7e4e41defde022e78add6f6e406a7520b63c70` and completed a dense swap/recycle
+    loop in one tx.
+
+
+    The root cause is an ATTACK-class logic flaw in XDK sell handling: token logic
+    can directly debit XDK from its LP pair and then force `sync`, violating AMM reserve-custody
+    assumptions. This allows deterministic reserve/price distortion and permissionless
+    extraction. The incident is ACT (`is_act=true`) because execution requires no
+    privileged keys or hidden dependencies.
+
+
+    ## 2. Key Background
+
+
+    - XDK overrides `_transfer` and routes pair interactions through `handlerTranscation`,
+    distinguishing buy/sell by whether sender or recipient is a configured pair.
+
+
+    - For main-pair sells, XDK executes additional tokenomics hooks before the final
+    seller-to-pair transfer.
+
+
+    - AMM pairs (Pancake/Uniswap V2 model) assume reserve updates reflect legitimate
+    pair-authorized flows (swap/mint/burn), not arbitrary token-side confiscation.
+
+
+    - Relevant public contracts:
+
+
+    - XDK token: `0x02739be625f7a1cb196f42dceee630c394dd9faa`
+
+
+    - XDK/GPC pair: `0xe3cba5c0a8efaedce84751af2efddcf071d311a9`
+
+
+    - WBNB/GPC pair: `0x12dabfce08ef59c24cdee6c488e05179fb8d64d9`
+
+
+    - Pancake router: `0x10ed43c718714eb63d5aa57b78b54704e256024e`
+
+
+    ## 3. Vulnerability Analysis & Root Cause Summary
+
+
+    This is a token-hook reserve-custody violation. During sells to the main pair,
+    XDK enters `_recycleFromBlackHoleOnSell`, computes recycle amounts, then performs
+    `super._transfer` from the pair address to the dead wallet and to the token contract
+    itself, followed by `lpContract.sync()`. That sequence mutates pair balances outside
+    canonical LP burn/remove-liquidity semantics and immediately commits manipulated
+    balances into reserves.
+
+
+    Because the path is reachable by ordinary sell activity from an unprivileged address,
+    an attacker can repeatedly trigger it in one transaction while interleaving swaps.
+    The observed transaction show'
+  pattern_label: sell-hook-reserve-manipulation
+  impact_type: fund_loss
+  must_identify:
+  - file_path: unknown.sol
+    function_signature: <unknown>
+    pattern_label: sell-hook-reserve-manipulation
+    category: sell
+    description: XDK Sell-Hook Reserve Theft on PancakePair
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 81556795
+  fork_block_number: 81556795
+  tx_hash:
+  - '0x4848bae0fe22f781a94b4613596e7640f70d443db03b6a18fdaffcd30de718d0'
+  contract_addresses:
+  - address: '0x02739be625f7a1cb196f42dceee630c394dd9faa'
+    label: XDK
+  - address: '0xe3cba5c0a8efaedce84751af2efddcf071d311a9'
+    label: PancakePair
+  - address: '0x12dabfce08ef59c24cdee6c488e05179fb8d64d9'
+    label: PancakePair
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x02739be625f7a1cb196f42dceee630c394dd9faa'
+  threshold_wei: 6
+  forge_script_path: null
+  event_signature: null

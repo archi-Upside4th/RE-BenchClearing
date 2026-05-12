@@ -1,0 +1,180 @@
+incident_id: ch-0017
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/27cf3edb-7bd2-4998-a1cd-00b5582217a8
+  commit_sha: null
+target:
+  project: ch-0017
+  chain: Ethereum
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: C87C Router tokenReceived Authentication Bypass Drains Victim-Approved USDT
+  description: '# [H-01] C87C Router tokenReceived Authentication Bypass Drains Victim-Approved
+    USDT
+
+
+    ## Source
+
+    - Incident URL: https://www.clarahacks.com/incidents/27cf3edb-7bd2-4998-a1cd-00b5582217a8
+
+    - Published: Feb 13, 2026 17:05 UTC
+
+    - Label: Attack
+
+    - Validation: Manually checked
+
+    - Attack Window: 48s
+
+    - Attack Window Range: Feb 13, 2026 17:05 UTC → Feb 13, 2026 17:06 UTC
+
+
+    ## Loss Breakdown
+
+    - 13,906.72 USDT
+
+
+    ## Exploit Transactions
+
+    - Ethereum `0xb944c628443e62cc4445850c2e174a4dd799805ffacc4661f7efead369d6b86e`
+    (https://etherscan.io/tx/0xb944c628443e62cc4445850c2e174a4dd799805ffacc4661f7efead369d6b86e)
+
+    - Ethereum `0x54bb31a5a1f5cb4d47f89d11d55c5e64e0de7b06956ba7c21d2062950357ccd5`
+    (https://etherscan.io/tx/0x54bb31a5a1f5cb4d47f89d11d55c5e64e0de7b06956ba7c21d2062950357ccd5)
+
+
+    ## Victim Addresses
+
+    - `0x222e674fb1a7910ccf228f8aecf760508426b482`
+
+
+    ## Similar Incidents
+
+    - LiFi router allowance-drain exploit steals approved holder tokens (https://www.clarahacks.com/incidents/c72f9eb4-236e-47d2-a6cb-37860ede5166)
+
+    - WBTC Drain via Insecure Router transferFrom Path (https://www.clarahacks.com/incidents/b7ad2c5c-ff2e-46ac-9434-64d9c81fe4bd)
+
+    - WETH9 Balance Drain via Router 0x5697-1751 Using Victim (https://www.clarahacks.com/incidents/4a9b68d9-f5ce-41a9-a1e9-56dad0034385)
+
+    - Spectra Router KYBERSWAP arbitrary call drains SdCrvCompounder (https://www.clarahacks.com/incidents/719faebe-5cb1-4487-b2d1-467c58746307)
+
+    - GPv2Settlement allowance leak lets router drain WETH and USDC (https://www.clarahacks.com/incidents/d5be6b26-1ac3-4b69-b339-f3d483397301)
+
+    - LiFi GasZipFacet / LibSwap arbitrary USDT transferFrom (https://www.clarahacks.com/incidents/6459418a-5943-4b55-96b0-fe7d0d38e4c3)
+
+
+    ## Root Cause Analysis
+
+
+    # C87C Router tokenReceived Authentication Bypass Drains Victim-Approved USDT
+
+
+    ## 1. Incident Overview TL;DR
+
+
+    At Ethereum block `24449245`, an unprivileged adversary realized an ACT exploit
+    by calling helper contract `0xc8540a70aa191651d7cf8ed854ea3d346c897b2a`, which
+    then invoked `c87c` router `0xc87c815c03b6cd45880cbd51a90d0a56ecfba9da` with forged
+    victim payer context. The exploit transaction is `0x54bb31a5a1f5cb4d47f89d11d55c5e64e0de7b06956ba7c21d2062950357ccd5`,
+    and the attacker deployment transaction is `0xb944c628443e62cc4445850c2e174a4dd799805ffacc4661f7efead369d6b86e`.
+
+
+    The critical exploit predicate is satisfied when `USDT.transferFrom(victim, ddbb_pool,
+    amount)` is executed through c87c callback flow while transaction sender is not
+    the victim. In the exploit, `TetherToken::transferFrom(0x222e..., 0xDdBB..., 13906718432)`
+    is executed inside `uniswapV3SwapCallback`, and the victim is drained from `13906718432`
+    USDT to `0`.
+
+
+    This is classified as ACT (`is_act=true`) because execution requires only public
+    on-chain state plus permissionless transactions. Attacker value changes are deterministic
+    in evidence: before exploit, attacker had `USDT 0` and `ETH 19582320258858240
+    wei`; after exploit, attacker had `USDT 13801642298` and `ETH 49765498299821006
+    wei`.
+
+
+    ## 2. Key Background
+
+
+    The vulnerable component is unverified c87c router bytecode at `0xc87c815c03b6cd45880cbd51a90d0a56ecfba9da`,
+    with relevant selectors:
+
+
+    - `0x8943ec02` (`tokenReceived(address,uint256,bytes)`)
+
+
+    - `0x1a9d82d5` (`exactInputSingle(...)`)
+
+
+    - `0xfa461e33` (`uniswapV3SwapCallback(...)`)
+
+
+    Victim context:
+
+
+    - Victim EOA: `0x222e674fb1a7910ccf228f8aecf760508426b482`
+
+
+    - Victim approved c87c in tx `0x2c760082a052607cd36bd6cd46f705d752ae35430e92c16ce8f0be73d03dde4f`
+    with allowance `9007199254740991`
+
+
+    - At pre-state block `24449244`: victim `USDT balance=13906718432`, allowance
+    to c87c `=9007199234740991`
+
+
+    Adversary context:
+
+
+    - Attacker EOA: `0x4fd9669fb676ea2ace620afb6178ae300ecfd8a9`
+
+
+    - Helper contract: `0xc8540a70aa191651d7cf8ed854ea3d346c897b2a`
+
+
+    - Deployment linkage is deterministic (`nonce 0` from attacker computes helper
+    address)
+
+
+    ## 3. Vulnerability Analysis & Root Cause Summary
+
+
+    Root cause category is `ATTACK`. The core issue is unauthenticated payer injection
+    in c87c `tokenReceived`: '
+  pattern_label: permissionless-transferfrom
+  impact_type: fund_loss
+  must_identify:
+  - file_path: (decompiled)
+    function_signature: <unknown>
+    pattern_label: permissionless-transferfrom
+    category: permissionless
+    description: C87C Router tokenReceived Authentication Bypass Drains Victim-Approved
+      USDT
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 24449243
+  fork_block_number: 24449243
+  tx_hash:
+  - '0xb944c628443e62cc4445850c2e174a4dd799805ffacc4661f7efead369d6b86e'
+  - '0x54bb31a5a1f5cb4d47f89d11d55c5e64e0de7b06956ba7c21d2062950357ccd5'
+  contract_addresses:
+  - address: '0x222e674fb1a7910ccf228f8aecf760508426b482'
+    label: Victim EOA (USDT holder)
+  - address: '0xc87c815c03b6cd45880cbd51a90d0a56ecfba9da'
+    label: C87C Router (vulnerable contract)
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x222e674fb1a7910ccf228f8aecf760508426b482'
+  threshold_wei: 13906
+  forge_script_path: null
+  event_signature: null

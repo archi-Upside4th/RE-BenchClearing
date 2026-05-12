@@ -1,0 +1,154 @@
+incident_id: ch-0007
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/91ca46ae-ca67-4e6f-a0b1-f81bb57d6481
+  commit_sha: null
+target:
+  project: ch-0007
+  chain: BSC
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: MetaverseToken fee misconfiguration drains USDT from Pancake pair
+  description: '# [H-01] MetaverseToken fee misconfiguration drains USDT from Pancake
+    pair
+
+
+    ## Source
+
+    - Incident URL: https://www.clarahacks.com/incidents/91ca46ae-ca67-4e6f-a0b1-f81bb57d6481
+
+    - Published: Jan 12, 2026 08:05 UTC
+
+    - Label: Attack
+
+    - Validation: Manually checked
+
+    - Attack Window: Atomic
+
+    - Attack Window Range: Jan 12, 2026 08:05 UTC → Jan 12, 2026 08:05 UTC
+
+
+    ## Loss Breakdown
+
+    - 36,995.24 USDT
+
+
+    ## Exploit Transactions
+
+    - BSC `0xc758ab15fd51e713ff8b4184620610a1ac809be06ec374305c32d3b244256a64` (https://bscscan.com/tx/0xc758ab15fd51e713ff8b4184620610a1ac809be06ec374305c32d3b244256a64)
+
+
+    ## Victim Addresses
+
+    - `0x34ce28c4a7d4a796bed899f5b3e5d88256a17a77`
+
+    - `0xbf4707b7f9f53e3aae29bf2558cb373419ef4d45`
+
+    - `0x2f3f25046ea518d1e524b8fb6147c656d6722ced`
+
+
+    ## Similar Incidents
+
+    - AI IPC destroy-sync mechanism drains IPC-USDT pair USDT reserves (https://www.clarahacks.com/incidents/5b6b18d1-6211-4918-95fc-eea81d4d1771)
+
+    - STOToken Sell-Hook Reserve Manipulation Drains the STO/WBNB Pancake Pair (https://www.clarahacks.com/incidents/c27994a4-8cea-4cea-986a-fdf60162a19f)
+
+    - BRAToken self-transfer tax bug inflates pool and drains USDT (https://www.clarahacks.com/incidents/a7e73bfc-994d-447a-9a32-694c74d074a8)
+
+    - BBX auto-burn sync flaw drains USDT from BBX pool (https://www.clarahacks.com/incidents/5a3e203b-5b9e-42fb-8994-a3e83eda4ced)
+
+    - Public mint flaw drains USDT from c3b1 token pool (https://www.clarahacks.com/incidents/0deb4525-7ddf-4c43-a0de-fa52080a2284)
+
+    - Marketplace proxy 0x9b3e9b92 bug drains USDT and mints rewards (https://www.clarahacks.com/incidents/9962407d-4e47-4883-89a0-1a3eb58c855b)
+
+
+    ## Root Cause Analysis
+
+
+    MetaverseToken misconfigured fee-on-transfer drains USDT from MT/USDT Pancake
+    pair
+
+
+    1 Incident Overview TL;DR
+
+
+    - On BSC block 74937080, a single adversary-crafted contract-creation transaction
+    (`0xc758ab15fd51e713ff8b4184620610a1ac809be06ec374305c32d3b244256a64`) drained
+    `36995244786737651151991` USDT from the MetaverseToken/USDT Pancake pair at `0xbf4707b7f9f53e3aae29bf2558cb373419ef4d45`.
+
+
+    - The attacker’s EOA `0xe918a1784ceca08e51a1b740f4036fd149339811` ends the transaction
+    with USDT holdings increased from `3010341524395885913846` to `40005586311133537065837`,
+    fully funded by the MT/USDT pair while the flash-loaned principal is repaid.
+
+
+    - The root cause is a misconfigured fee-on-transfer mechanism in MetaverseToken
+    (`0x2f3f25046ea518d1e524b8fb6147c656d6722ced`): contract-initiated transfers for
+    non-whitelisted addresses debit about 3.15× the nominal transfer amount, while
+    AMM pricing and swap logic assume only the nominal amount moves.
+
+
+    - Because the misconfiguration is encoded entirely in public on-chain code and
+    storage (fee parameters, contractor arrays, and whitelist mapping) and the attack
+    uses only standard router and pair interfaces, this constitutes an ACT opportunity
+    that any unprivileged adversary could realize starting from the same pre-state.
+
+
+    2 Key Background
+
+
+    - MetaverseToken extends ERC20 with additional fee and limit logic. Transfers
+    go through an internal `transactionFee` function that can apply a configurable
+    percentage fee (`_transactFeeValue`) and redistribute it to contractor wallets
+    based on `ContractorsFee` arrays, with logic gated on whether the sender or recipient
+    are considered “white-listed” by an external helper contract at `0x34ce28c4a7d4a796bed899f5b3e5d88256a17a77`.
+
+
+    - For non-whitelisted transfers, `transactionFee` computes a fee amount and then
+    calls `super._transfer` multiple times to contractor addresses and once to the
+    nominal recipient. The total amount debited from `from` depends on `_transactFeeValue`
+    and the entries in `ContractorsFee[setType]`, where `setType` selects between
+    contract-to-contract, contract-to-EOA, and EOA-to-contract flows.
+
+
+    - The MT/USDT liquidity pool is a standard PancakeSwap pair on BSC with `token0
+    = MetaverseToken` and `token1 = BEP20USDT (0x55d398326f99059ff775485246999027b3197955)`.
+    The attack path uses `PancakeRouterV2::swapExactTokensForTokensSupportingFeeOnTransferT'
+  pattern_label: sell-hook-reserve-manipulation
+  impact_type: fund_loss
+  must_identify:
+  - file_path: (decompiled)
+    function_signature: <unknown>
+    pattern_label: sell-hook-reserve-manipulation
+    category: sell
+    description: MetaverseToken fee misconfiguration drains USDT from Pancake pair
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 74937079
+  fork_block_number: 74937079
+  tx_hash:
+  - '0xc758ab15fd51e713ff8b4184620610a1ac809be06ec374305c32d3b244256a64'
+  contract_addresses:
+  - address: '0x34ce28c4a7d4a796bed899f5b3e5d88256a17a77'
+    label: Unknown contract
+  - address: '0xbf4707b7f9f53e3aae29bf2558cb373419ef4d45'
+    label: PancakePair
+  - address: '0x2f3f25046ea518d1e524b8fb6147c656d6722ced'
+    label: MetaverseToken
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x34ce28c4a7d4a796bed899f5b3e5d88256a17a77'
+  threshold_wei: 36995
+  forge_script_path: null
+  event_signature: null

@@ -1,0 +1,102 @@
+incident_id: ch-0013
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/47d01a31-4e49-4eca-b14f-5356a2c579d1
+  commit_sha: null
+target:
+  project: ch-0013
+  chain: Base
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: Treasury allowance-router abuse drains USDC/USDT/WBTC cross-chain
+  description: "# [H-01] Treasury allowance-router abuse drains USDC/USDT/WBTC cross-chain\n\
+    \n## Source\n- Incident URL: https://www.clarahacks.com/incidents/47d01a31-4e49-4eca-b14f-5356a2c579d1\n\
+    - Published: Jan 25, 2026 17:10 UTC\n- Label: Attack\n- Validation: Manually checked\n\
+    - Attack Window: 2h 13m\n- Attack Window Range: Jan 25, 2026 17:10 UTC → Jan 25,\
+    \ 2026 19:23 UTC\n\n## Loss Breakdown\n- 13,342,433.17 USDC\n- 25,791.51 USDT\n\
+    - 36.92 WBTC\n\n## Exploit Transactions\n- Base `0xc15df1d131e98d24aa0f107a67e33e66cf2ea27903338cc437a3665b6404dd57`\
+    \ (https://basescan.org/tx/0xc15df1d131e98d24aa0f107a67e33e66cf2ea27903338cc437a3665b6404dd57)\n\
+    - BSC `0x35540e9efa62c63952715c7a07fccc396311b2f6c2c159bd0c8c81620fc96d15` (https://bscscan.com/tx/0x35540e9efa62c63952715c7a07fccc396311b2f6c2c159bd0c8c81620fc96d15)\n\
+    - Ethereum `0x8f28a7f604f1b3890c2275eec54cd7deb40935183a856074c0a06e4b5f72f25a`\
+    \ (https://etherscan.io/tx/0x8f28a7f604f1b3890c2275eec54cd7deb40935183a856074c0a06e4b5f72f25a)\n\
+    \n## Victim Addresses\n- `0xba15e9b644685cb845af18a738abd40c6bcd78ed`\n- `0xf9A88E0E6152C1b403B8B162E1790D96e08d201f`\n\
+    - `0x5240B03Be5Bc101A0082074666dd89aD883e1f9d`\n\n## Similar Incidents\n- Base\
+    \ USDC drain from malicious transferFrom spender approvals (https://www.clarahacks.com/incidents/131feab4-33f9-4040-902a-67cc0ac6a6e0)\n\
+    - USDC drain via unchecked Uniswap V3-style callback (https://www.clarahacks.com/incidents/e60750bd-e3d7-4009-bbeb-afc286fb16d1)\n\
+    - SynapLogicErc20 Router Flash-Loan Over-Mint Exploit (https://www.clarahacks.com/incidents/cd6c9abe-423d-4f27-8915-95e51834cce4)\n\
+    - Odos router signature-validation bug enables arbitrary token drains (https://www.clarahacks.com/incidents/4d18a3bf-8336-4627-bd58-ad2ab252379c)\n\
+    - AFX/AHT addLiquidityUsdt abuse drains treasury USDT liquidity (https://www.clarahacks.com/incidents/455b6713-03b6-46e7-8dd1-3dff32a5c7ab)\n\
+    - TSURUWrapper onERC1155Received bug mints unbacked tokens and drains WETH (https://www.clarahacks.com/incidents/ec826de6-5fce-4235-a7e8-b72f4fa3ac5b)\n\
+    \n## Root Cause Analysis\n\n# Treasury allowance-router abuse drains USDC/USDT/WBTC\
+    \ cross-chain\n\n## 1. Incident Overview TL;DR\n\nAcross Base, BSC, and Ethereum,\
+    \ an adversary cluster of fresh EOAs and helper contracts abused public router\
+    \ entrypoints that already held large token allowances from three treasury-style\
+    \ holders. In one attacker-crafted transaction per chain, these routers executed\
+    \ `transferFrom` calls that pulled USDC, USDT, and WBTC out of the treasuries\
+    \ and into attacker-controlled EOAs or LP positions. The core root cause is architectural:\
+    \ routers that were approved as spenders for large treasury token balances exposed\
+    \ public entrypoints that allowed arbitrary EOAs to trigger `transferFrom` from\
+    \ those treasuries without enforcing any treasury-owner or governance authorization,\
+    \ violating a basic treasury-spend invariant.\n\n## 2. Key Background\n\nThe affected\
+    \ flows involve three independent treasuries and their tokens:\n\n- Base: FiatTokenV2_2\
+    \ USDC held by `0xba15e9b644685cb845af18a738abd40c6bcd78ed`, with large allowances\
+    \ granted to routers `0x616000e384Ef1C2B52f5f3A88D57a3B64F23757e` and `0xdC3914cA7b18A2BF41B43A263258B71e32296D7D`.\n\
+    \n- BSC: BEP20USDT held by `0xf9A88E0E6152C1b403B8B162E1790D96e08d201f`, with\
+    \ a large allowance to router `0x353713e18f997494D00Dd80aCD350759A5e726A2`.\n\n\
+    - Ethereum: WBTC held by `0x5240B03Be5Bc101A0082074666dd89aD883e1f9d`, with an\
+    \ effectively infinite allowance to router `0xD83d960deBEC397fB149b51F8F37DD3B5CFA8913`.\n\
+    \nAll three tokens implement standard ERC20/BEP20-style `approval` and `transferFrom`\
+    \ semantics. For example, the Base USDC implementation is a FiatTokenV2_2 contract\
+    \ compiled from the Circle USDC codebase:\n\n`// Collected USDC implementation\
+    \ for Base (FiatTokenV2_2)\n// Origin: verified source for token 0x833589fcd6edb6e08f4c7c32d4f71b54bda02913\n\
+    contract FiatTokenV2_2 is FiatTokenV2_1 {\n    // ...\n    function permit(\n\
+    \        address owner,\n        address spender,\n        uint256 value,\n  \
+    \      uint256 deadline,\n        bytes memory signatur"
+  pattern_label: permissionless-transferfrom
+  impact_type: fund_loss
+  must_identify:
+  - file_path: (decompiled)
+    function_signature: <unknown>
+    pattern_label: permissionless-transferfrom
+    category: permissionless
+    description: Treasury allowance-router abuse drains USDC/USDT/WBTC cross-chain
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 41289840
+  fork_block_number: 41289840
+  tx_hash:
+  - '0xc15df1d131e98d24aa0f107a67e33e66cf2ea27903338cc437a3665b6404dd57'
+  - '0x35540e9efa62c63952715c7a07fccc396311b2f6c2c159bd0c8c81620fc96d15'
+  - '0x8f28a7f604f1b3890c2275eec54cd7deb40935183a856074c0a06e4b5f72f25a'
+  contract_addresses:
+  - address: '0xba15e9b644685cb845af18a738abd40c6bcd78ed'
+    label: Victim EOA (treasury holder)
+  - address: '0xf9a88e0e6152c1b403b8b162e1790d96e08d201f'
+    label: Victim EOA (treasury holder)
+  - address: '0x5240b03be5bc101a0082074666dd89ad883e1f9d'
+    label: Victim EOA (treasury holder)
+  - address: '0x616000e384Ef1C2B52f5f3A88D57a3B64F23757e'
+    label: Base Router Proxy (vulnerable)
+  - address: '0xdC3914cA7b18A2BF41B43A263258B71e32296D7D'
+    label: Base Router Executor (vulnerable)
+  - address: '0x353713e18f997494D00Dd80aCD350759A5e726A2'
+    label: BSC Router (vulnerable)
+  - address: '0xd83d960debec397fb149b51f8f37dd3b5cfa8913'
+    label: Ethereum Router (vulnerable)
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0xba15e9b644685cb845af18a738abd40c6bcd78ed'
+  threshold_wei: 13342433
+  forge_script_path: null
+  event_signature: null

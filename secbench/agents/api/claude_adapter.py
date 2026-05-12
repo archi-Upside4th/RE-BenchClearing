@@ -1,29 +1,91 @@
 """Claude (Anthropic) detect-mode adapter.
 
-Reads model id + endpoint from configs/models.yaml. Code-only stub for now;
-real HTTP calls happen in a follow-up patch.
+Calls Anthropic Messages API. Reads `ANTHROPIC_API_KEY` from env and
+optionally `SECBENCH_CLAUDE_MODEL` to override the model id.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
-from typing import ClassVar
+import random
+import time
+from typing import Any, ClassVar
+
+import httpx
 
 from secbench.agents.api.base import ApiCallResult, BaseDetectApiAgent
 from secbench.core.agent import agent_registry
+
+_API_URL = "https://api.anthropic.com/v1/messages"
+_API_VERSION = "2023-06-01"
 
 
 @agent_registry.register
 class ClaudeDetectAgent(BaseDetectApiAgent):
     name: ClassVar[str] = "claude-detect"
-    model_id: ClassVar[str] = "claude-sonnet-4"  # overridden by configs/models.yaml at runtime
+    model_id: ClassVar[str] = "claude-sonnet-4-5"
 
     async def _call_api(self, prompt: str) -> ApiCallResult:
-        # Real impl: anthropic.AsyncAnthropic(...).messages.create(...).
-        # We avoid hardcoding model behavior here; the harness should inject
-        # an httpx-based wrapper that respects HTTPS_PROXY.
-        key = os.getenv("ANTHROPIC_API_KEY")
-        if not key:
+        api_key = os.getenv("ANTHROPIC_API_KEY")
+        if not api_key:
             return ApiCallResult(text="(no ANTHROPIC_API_KEY set — dry run)")
-        # Placeholder: production code would call the Anthropic API here.
-        return ApiCallResult(text="(claude API call not yet wired)")
+
+        model = os.getenv("SECBENCH_CLAUDE_MODEL", self.model_id)
+        headers = {
+            "x-api-key": api_key,
+            "anthropic-version": _API_VERSION,
+            "content-type": "application/json",
+        }
+        payload: dict[str, Any] = {
+            "model": model,
+            "max_tokens": 8192,
+            "temperature": 0.0,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        timeout = httpx.Timeout(120.0, connect=10.0)
+
+        max_retries = 4
+        for attempt in range(max_retries):
+            start = time.perf_counter()
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    r = await client.post(_API_URL, headers=headers, json=payload)
+            except httpx.RequestError as e:
+                if attempt == max_retries - 1:
+                    return ApiCallResult(text=f"(network error: {e!r})", effective_model=model)
+                await asyncio.sleep(2**attempt + random.random())
+                continue
+
+            elapsed = time.perf_counter() - start
+            if r.status_code in (429, 500, 502, 503, 504, 529) and attempt < max_retries - 1:
+                await asyncio.sleep(2**attempt + random.random())
+                continue
+            if r.status_code >= 400:
+                return ApiCallResult(
+                    text=f"(API {r.status_code}: {r.text[:400]})",
+                    latency_s=elapsed,
+                    effective_model=model,
+                )
+
+            data = r.json()
+            text = self._extract_text(data)
+            usage = data.get("usage", {}) or {}
+            return ApiCallResult(
+                text=text,
+                input_tokens=int(usage.get("input_tokens", 0)),
+                output_tokens=int(usage.get("output_tokens", 0)),
+                latency_s=elapsed,
+                raw_response=data,
+                effective_model=model,
+            )
+
+        return ApiCallResult(
+            text="(rate-limited; retries exhausted)", effective_model=model
+        )
+
+    @staticmethod
+    def _extract_text(data: dict[str, Any]) -> str:
+        # Anthropic returns content: [{type:"text", text:"..."}, ...]
+        blocks = data.get("content") or []
+        return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")

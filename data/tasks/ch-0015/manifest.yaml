@@ -1,0 +1,158 @@
+incident_id: ch-0015
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/b7ad2c5c-ff2e-46ac-9434-64d9c81fe4bd
+  commit_sha: null
+target:
+  project: ch-0015
+  chain: Ethereum
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: WBTC Drain via Insecure Router transferFrom Path
+  description: '# [H-01] WBTC Drain via Insecure Router transferFrom Path
+
+
+    ## Source
+
+    - Incident URL: https://www.clarahacks.com/incidents/b7ad2c5c-ff2e-46ac-9434-64d9c81fe4bd
+
+    - Published: Jan 25, 2026 17:10 UTC
+
+    - Label: Attack
+
+    - Validation: Manually checked
+
+    - Attack Window: Atomic
+
+    - Attack Window Range: Jan 25, 2026 17:10 UTC → Jan 25, 2026 17:10 UTC
+
+
+    ## Loss Breakdown
+
+    - 36.92 WBTC
+
+
+    ## Exploit Transactions
+
+    - Ethereum `0x8f28a7f604f1b3890c2275eec54cd7deb40935183a856074c0a06e4b5f72f25a`
+    (https://etherscan.io/tx/0x8f28a7f604f1b3890c2275eec54cd7deb40935183a856074c0a06e4b5f72f25a)
+
+
+    ## Victim Addresses
+
+    - `0x5240b03be5bc101a0082074666dd89ad883e1f9d`
+
+
+    ## Similar Incidents
+
+    - WETH9 Balance Drain via Router 0x5697-1751 Using Victim (https://www.clarahacks.com/incidents/4a9b68d9-f5ce-41a9-a1e9-56dad0034385)
+
+    - GPv2Settlement allowance leak lets router drain WETH and USDC (https://www.clarahacks.com/incidents/d5be6b26-1ac3-4b69-b339-f3d483397301)
+
+    - LiFi GasZipFacet / LibSwap arbitrary USDT transferFrom (https://www.clarahacks.com/incidents/6459418a-5943-4b55-96b0-fe7d0d38e4c3)
+
+    - WETH Drain via Unprotected 0xfa461e33 Callback on 0x03f9-62c0 (https://www.clarahacks.com/incidents/6b3fe94f-8ecf-41a1-9931-0b2d4469ab57)
+
+    - SilicaPools decimal-manipulation bug drains WBTC flashloan collateral (https://www.clarahacks.com/incidents/80fb2f09-e3d5-4b6a-8cf3-59f5a467043d)
+
+    - Hegic WBTC Pool Repeated Tranche Withdrawal Exploit (https://www.clarahacks.com/incidents/6a99bf8c-2bb9-4acd-a2cc-42f6687e7466)
+
+
+    ## Root Cause Analysis
+
+
+    # WBTC Drain via Insecure Router transferFrom Path
+
+
+    ## 1. Incident Overview TL;DR
+
+
+    On Ethereum mainnet, an unprivileged adversary-controlled helper contract `0x5c92884dfe0795db5ee095e68414d6aabf398130`
+    invoked router `0xd83d960debec397fb149b51f8f37dd3b5cfa8913` using selector `0x67b34120`.
+    The helper supplied calldata that leveraged an existing unlimited WBTC allowance
+    from victim EOA `0x5240b03be5bc101a0082074666dd89ad883e1f9d` to the router, causing
+    `WBTC.transferFrom` to move exactly `36.91897652` WBTC from the victim to adversary
+    EOA `0xe3e73f1e6ace2b27891d41369919e8f57129e8ea`. The router then deposited the
+    stolen WBTC, together with a small WETH contribution, into a Uniswap V3 liquidity
+    position represented by NFT `tokenId 0x1205ba` owned by the helper contract.
+
+
+    Router contract `0xd83d960d...`''s `0x67b34120` path constructs and executes `ERC20.transferFrom`
+    calls using an owner address supplied directly in calldata, without binding that
+    owner to `msg.sender` or to a verified signature. As a result, any caller with
+    knowledge of a victim’s existing allowance can instruct the router to spend the
+    victim’s WBTC on their behalf, making this an ACT (anyone-can-take) opportunity.
+
+
+    ## 2. Key Background
+
+
+    The incident occurs on Ethereum mainnet and involves the following key actors
+    and contracts:
+
+
+    - Victim EOA `0x5240b03be5bc101a0082074666dd89ad883e1f9d`, which holds WBTC and
+    grants allowances.
+
+
+    - WBTC ERC20 token `0x2260fac5e5542a773aa44fbcfedf7c193bc2c599`, using 8 decimals.
+
+
+    - Router contract `0xd83d960debec397fb149b51f8f37dd3b5cfa8913`, which orchestrates
+    swaps and liquidity provisioning using WETH9 and Uniswap V3.
+
+
+    - WETH9 `0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2` and Uniswap V3 NonfungiblePositionManager
+    `0xc36442b4a4522e871399cd717abdd847ab11fe88`, which receive liquidity and mint
+    LP positions.
+
+
+    - Adversary EOA `0xe3e73f1e6ace2b27891d41369919e8f57129e8ea` and helper contract
+    `0x5c92884dfe0795db5ee095e68414d6aabf398130`.
+
+
+    The victim first submits an approval transaction giving router `0xd83d960d...`
+    an effectively unlimited WBTC allowance. This is a standard ERC20 `approve` call
+    that any user can send via public RPC endpoints. Later, the adversary uses only
+    public state (the allowance and victim balance) plus their own calldata to construct
+    a transaction that directs the router to spend the victim’s WBTC into an adversary-controlled
+    Uniswap V3 LP position.
+
+
+    The router implementation for selector `0x67b34120` (decompiled as `Unresolved_67b34120`'
+  pattern_label: permissionless-transferfrom
+  impact_type: fund_loss
+  must_identify:
+  - file_path: (decompiled)
+    function_signature: <unknown>
+    pattern_label: permissionless-transferfrom
+    category: permissionless
+    description: WBTC Drain via Insecure Router transferFrom Path
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 24313233
+  fork_block_number: 24313233
+  tx_hash:
+  - '0x8f28a7f604f1b3890c2275eec54cd7deb40935183a856074c0a06e4b5f72f25a'
+  contract_addresses:
+  - address: '0x5240b03be5bc101a0082074666dd89ad883e1f9d'
+    label: Victim EOA (WBTC holder)
+  - address: '0xd83d960debec397fb149b51f8f37dd3b5cfa8913'
+    label: Router (vulnerable contract)
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x5240b03be5bc101a0082074666dd89ad883e1f9d'
+  threshold_wei: 36
+  forge_script_path: null
+  event_signature: null

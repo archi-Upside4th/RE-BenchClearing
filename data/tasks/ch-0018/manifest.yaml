@@ -1,0 +1,90 @@
+incident_id: ch-0018
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/9b861e49-4234-4be3-9251-4e361a411adb
+  commit_sha: null
+target:
+  project: ch-0018
+  chain: Ethereum
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: LiteV3 Bridge Aggregator Proxy Initialization Race Enabled Unauthorized UUPS
+    Takeover
+  description: "# [H-01] LiteV3 Bridge Aggregator Proxy Initialization Race Enabled\
+    \ Unauthorized UUPS Takeover\n\n## Source\n- Incident URL: https://www.clarahacks.com/incidents/9b861e49-4234-4be3-9251-4e361a411adb\n\
+    - Published: Feb 11, 2026 14:55 UTC\n- Label: Attack\n- Validation: Manually checked\n\
+    - Attack Window: Atomic\n- Attack Window Range: Feb 11, 2026 14:55 UTC → Feb 11,\
+    \ 2026 14:55 UTC\n\n## Loss Breakdown\n- 0 N\n\n## Exploit Transactions\n- Ethereum\
+    \ `0x109274c9a495df5083712800bd0771a02906c1f5986d0bd06c904c667bb511d4` (https://etherscan.io/tx/0x109274c9a495df5083712800bd0771a02906c1f5986d0bd06c904c667bb511d4)\n\
+    \n## Victim Addresses\n- `0x3f568ac2bb7a7099a243d11419185c922cfab766`\n\n## Similar\
+    \ Incidents\n- DeRace vesting proxy ownership takeover and emergency exit (https://www.clarahacks.com/incidents/9c8b2925-8e5b-4071-9ea2-a5e2d4fbb553)\n\
+    - BUILD Governance Takeover and Unlimited Mint ACT Exploit (https://www.clarahacks.com/incidents/1bc99b93-102e-4277-b15f-1ab34d4c9440)\n\
+    - Sandbox Land public burn flaw enables unauthorized NFT destruction (https://www.clarahacks.com/incidents/a3202d85-1f37-4495-b99a-1ae5da1bf7b3)\n\
+    - Audius Governance Reinitialization and Treasury AUDIO Drain (https://www.clarahacks.com/incidents/6df5546b-7eeb-4488-a55f-5944344d899c)\n\
+    - Unauthorized WETH drain via unprotected Uniswap V3 callback (https://www.clarahacks.com/incidents/3e3efa9a-75c2-4a0b-a5a4-3963ca9a4bae)\n\
+    - Beanstalk flash-loan governance takeover drains treasury assets (https://www.clarahacks.com/incidents/5c1a8dd3-affb-4ef4-ad56-916d11ebad37)\n\
+    \n## Root Cause Analysis\n\n# LiteV3 Bridge Aggregator Proxy Initialization Race\
+    \ Enabled Unauthorized UUPS Takeover\n\n## 1. Incident Overview TL;DR\n\nOn Ethereum\
+    \ mainnet, LiteV3 Bridge Aggregator proxy `0x3f568ac2bb7a7099a243d11419185c922cfab766`\
+    \ was upgraded in tx `0xe5b892256096f0771e69e60c55ed29170839dcaba95c37f85de10d04acf8fd94`\
+    \ (block `24434263`) to implementation `0x0e31530ea382ea2cde14cbff0f49110865fc7d5e`\
+    \ without same-transaction initialization. In the open window before trusted initialization,\
+    \ an adversary-controlled flow sent tx `0x109274c9a495df5083712800bd0771a02906c1f5986d0bd06c904c667bb511d4`\
+    \ (block `24434264`) through Multicall3 and helper contract `0x04202d7ec47587562e622a2f4f1fbc7fac588473`\
+    \ to call proxy initialization and upgrade paths. That transaction emitted `OwnershipTransferred(0x0\
+    \ -> 0x04202d7e...)` and switched the EIP-1967 implementation slot from `0x0e31530e...`\
+    \ to `0x9a4400ea...`.\n\nRoot cause: initialization and authority setup were not\
+    \ atomic with implementation activation, while the implementation exposed an externally\
+    \ callable `initialize(address)` reachable through the proxy while uninitialized.\
+    \ This created a deterministic ACT window where any unprivileged actor could seize\
+    \ control-critical state.\n\n## 2. Key Background\n\nThe victim proxy is a standard\
+    \ ERC1967 proxy wrapper and delegates logic to the implementation address stored\
+    \ in the EIP-1967 slot.\n\n`contract LiteV3BridgeAggregatorProxy is ERC1967Proxy\
+    \ {\n    constructor(address logic_, bytes memory data_) payable ERC1967Proxy(logic_,\
+    \ data_) {}\n}\n`\n```\n\nThe implementation code defines authority setup in `initialize(address)`\
+    \ and upgrade authorization in `_authorizeUpgrade`:\n\n`function initialize(address\
+    \ owner_) external initializer validateAddress(owner_) {\n    _transferOwnership(owner_);\n\
+    \    _status = 1;\n}\n\nfunction _authorizeUpgrade(address) internal override\
+    \ onlyOwner {}\n`\n```\n\nThis means first successful initialization fixes owner/upgrade\
+    \ authority in proxy storage. If upgrade and initialization are separated, any\
+    \ external caller can race to initialize first while `initializer` is still open.\n\
+    \nThe observed transaction timeline on proxy address confirms this sequencing:\n\
+    \n`[\n  {\n    \"blockNumber\": \"24434263\",\n    \"hash\": \"0xe5b892256096f0771e69e60c55ed29170839dcaba95c37f85de10d04acf8fd94\"\
+    ,\n    \"functionName\": \"upgradeTo(address imp)\"\n  },\n  {\n    \"blockNumber\"\
+    : \"24434305\",\n    \"hash\": \"0x61af0d602cc251d7fb6faee8124fc3064536c4683622c9eaf3dd747674038e3a\"\
+    ,\n "
+  pattern_label: uniswap-v3-callback-auth-missing
+  impact_type: fund_loss
+  must_identify:
+  - file_path: unknown.sol
+    function_signature: <unknown>
+    pattern_label: uniswap-v3-callback-auth-missing
+    category: uniswap
+    description: LiteV3 Bridge Aggregator Proxy Initialization Race Enabled Unauthorized
+      UUPS Takeover
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 24434263
+  fork_block_number: 24434263
+  tx_hash:
+  - '0x109274c9a495df5083712800bd0771a02906c1f5986d0bd06c904c667bb511d4'
+  contract_addresses:
+  - address: '0x3f568ac2bb7a7099a243d11419185c922cfab766'
+    label: LiteV3BridgeAggregatorProxy
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x3f568ac2bb7a7099a243d11419185c922cfab766'
+  threshold_wei: 0
+  forge_script_path: null
+  event_signature: null

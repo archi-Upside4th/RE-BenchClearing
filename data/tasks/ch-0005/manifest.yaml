@@ -1,0 +1,185 @@
+incident_id: ch-0005
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/131feab4-33f9-4040-902a-67cc0ac6a6e0
+  commit_sha: null
+target:
+  project: ch-0005
+  chain: Base
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: Base USDC drain from malicious transferFrom spender approvals
+  description: '# [H-01] Base USDC drain from malicious transferFrom spender approvals
+
+
+    ## Source
+
+    - Incident URL: https://www.clarahacks.com/incidents/131feab4-33f9-4040-902a-67cc0ac6a6e0
+
+    - Published: Jan 25, 2026 19:23 UTC
+
+    - Label: Attack
+
+    - Validation: Manually checked
+
+    - Attack Window: Atomic
+
+    - Attack Window Range: Jan 25, 2026 19:23 UTC → Jan 25, 2026 19:23 UTC
+
+
+    ## Loss Breakdown
+
+    - 13,342,433.17 USDC
+
+
+    ## Exploit Transactions
+
+    - Base `0xc15df1d131e98d24aa0f107a67e33e66cf2ea27903338cc437a3665b6404dd57` (https://basescan.org/tx/0xc15df1d131e98d24aa0f107a67e33e66cf2ea27903338cc437a3665b6404dd57)
+
+
+    ## Victim Addresses
+
+    - `0x833589fcd6edb6e08f4c7c32d4f71b54bda02913`
+
+
+    ## Similar Incidents
+
+    - USDC drain via unchecked Uniswap V3-style callback (https://www.clarahacks.com/incidents/e60750bd-e3d7-4009-bbeb-afc286fb16d1)
+
+    - Base DUCKVADER infinite mint + Uniswap drain (https://www.clarahacks.com/incidents/606ded51-b056-450f-b206-564b3bf5e678)
+
+    - Treasury allowance-router abuse drains USDC/USDT/WBTC cross-chain (https://www.clarahacks.com/incidents/47d01a31-4e49-4eca-b14f-5356a2c579d1)
+
+    - BSC WBNB allowance drain from unsafe spender approvals (https://www.clarahacks.com/incidents/7a67ccf1-331d-45b5-b8ad-db2a09ca0faf)
+
+    - Veil01ETH forged-proof drain on Base (https://www.clarahacks.com/incidents/c9624631-9766-4e72-8898-5bed05537c88)
+
+    - MPRO Staking Proxy unwrapWETH Flash-Loan Exploit (Base) (https://www.clarahacks.com/incidents/aba64153-5e64-400c-a7d9-35a7763804df)
+
+
+    ## Root Cause Analysis
+
+
+    # Base USDC drain from malicious transferFrom spender approvals
+
+
+    ## 1. Incident Overview TL;DR
+
+
+    An unprivileged adversary on Base deploys an orchestrator contract and, in the
+    same transaction,
+
+    calls public helper proxy 0x616000e384Ef1C2B52f5f3A88D57a3B64F23757e with selector
+    0x87395540 so
+
+    that its implementation 0xdC3914cA7b18A2BF41B43A263258B71e32296D7D uses a very
+    large existing USDC
+
+    allowance from 0xba15e9b644685cb845af18a738abd40c6bcd78ed to transfer 13342433.169249
+    USDC to EOA
+
+    0x6caad74121bf602e71386505a4687f310e0d833e.
+
+
+    Helper proxy 0x6160…57e holds a large USDC allowance from 0xba15…78ed and exposes
+    a permissionless
+
+    0x87395540 entrypoint that any EOA can call; its implementation 0xdC39…6D7D uses
+    this allowance to
+
+    execute FiatTokenV2_2::transferFrom without binding the spend to a transaction
+    or signature from the
+
+    victim address, creating an ACT opportunity.
+
+
+    ## 2. Key Background
+
+
+    - FiatTokenV2_2 (USDC) on Base is deployed behind FiatTokenProxy 0x833589fcd6edb6e08f4c7c32d4f71b54bda02913
+    and correctly enforces ERC20 allowance and balance invariants in transferFrom.
+
+
+    - Address 0x616000e384Ef1C2B52f5f3A88D57a3B64F23757e is an unverified proxy whose
+    Etherscan metadata identifies implementation 0xdC3914cA7b18A2BF41B43A263258B71e32296D7D;
+    decompilation shows only admin-only upgrade functions, consistent with a transparent
+    proxy whose user-facing entrypoints (including 0x87395540) are handled by fallback.
+
+
+    - The tx history for 0x6160…57e contains many successful top-level transactions
+    from distinct EOAs with methodId 0x87395540, confirming that this entrypoint is
+    permissionless rather than restricted to a single router or owner.
+
+
+    ## 3. Vulnerability Analysis & Root Cause Summary
+
+
+    A proxy helper with a very large USDC allowance from a victim exposes a public
+    0x87395540 entrypoint
+
+    that any unprivileged EOA can call, and its implementation uses that allowance
+    to perform
+
+    FiatTokenV2_2::transferFrom from the victim to an arbitrary recipient without
+    any on-chain link to a
+
+    transaction or signature from the victim.
+
+
+    Key invariant:
+
+
+    Allowance-bearing helper/executor contracts that can spend user USDC via transferFrom
+    should only
+
+    execute spends when the corresponding user (or a clearly authorized on-chain account)
+    initiates the
+
+    helper call or provides a verifiable authorization, so that an unrelated EOA cannot
+    unilaterally
+
+    trigger transferFrom using the helper''s allowance.
+
+
+    Breakpoint in the seed transaction:
+
+
+    In tx 0xc15d…dd57, orchestrator 0xcCE2…25b, created and controlled by EOA 0x6caa…'
+  pattern_label: permissionless-transferfrom
+  impact_type: fund_loss
+  must_identify:
+  - file_path: (decompiled)
+    function_signature: <unknown>
+    pattern_label: permissionless-transferfrom
+    category: permissionless
+    description: Base USDC drain from malicious transferFrom spender approvals
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 41289840
+  fork_block_number: 41289840
+  tx_hash:
+  - '0xc15df1d131e98d24aa0f107a67e33e66cf2ea27903338cc437a3665b6404dd57'
+  contract_addresses:
+  - address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
+    label: FiatTokenProxy
+  - address: '0x616000e384Ef1C2B52f5f3A88D57a3B64F23757e'
+    label: Helper Proxy (vulnerable)
+  - address: '0xdC3914cA7b18A2BF41B43A263258B71e32296D7D'
+    label: Executor (vulnerable)
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'
+  threshold_wei: 13342433
+  forge_script_path: null
+  event_signature: null

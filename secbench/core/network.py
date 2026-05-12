@@ -180,6 +180,29 @@ class BlockedNetwork:
             self._network = None
         logger.info("BlockedNetwork torn down: %s", self.network_name)
 
+    # ------------------------------------------------------------------
+    # N-15: hook for CLI agent containers
+    # ------------------------------------------------------------------
+
+    def make_cli_container_env(self, extra_env: dict[str, str] | None = None) -> dict[str, str]:
+        """Env that a CLI agent container needs to route HTTPS through this
+        BlockedNetwork's squid sidecar.
+
+        The container must be started on `self.network_name` so the in-network
+        alias `squid` resolves. NO_PROXY excludes local services that should
+        not be re-routed.
+        """
+
+        env = {
+            "HTTPS_PROXY": "http://squid:8084",
+            "HTTP_PROXY": "http://squid:8084",
+            "NO_PROXY": "localhost,127.0.0.1,squid,anvil,veto",
+            "no_proxy": "localhost,127.0.0.1,squid,anvil,veto",
+        }
+        if extra_env:
+            env.update(extra_env)
+        return env
+
 
 def render_allowlist_dir(allowlist_yaml: Path, out_dir: Path) -> Path:
     """Render the squid allowlist files into a directory squid can mount."""

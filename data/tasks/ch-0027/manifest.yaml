@@ -1,0 +1,101 @@
+incident_id: ch-0027
+source:
+  platform: ClaraHacks
+  report_link: null
+  commit_sha: null
+target:
+  project: ch-0027
+  chain: Ethereum
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: Liminal Vault ETH Inflation
+  description: "# [H-01] Liminal Vault ETH Inflation\n\n## Source\n- Incident URL:\
+    \ https://www.clarahacks.com/incidents/02efa208-1423-4d4d-8aaa-8dac829ef49f\n\
+    - Published: Apr 10, 2026 21:55 UTC\n- Label: Attack\n- Validation: Manually checked\n\
+    \n## Loss Breakdown\n- 0.255985 ETH (≈ $577 confident estimate; split across two\
+    \ victim vaults)\n\n## Exploit Transactions\n- Ethereum `0x10e585b685cdd696344505727130cfaa05453aa806e807e3d7241ebcfda0beea`\
+    \ (https://etherscan.io/tx/0x10e585b685cdd696344505727130cfaa05453aa806e807e3d7241ebcfda0beea)\n\
+    \n## Victim Addresses\n- `0x8d41cc49cbeb0c274ab785e2afdf0e7c7db82e72` (CommunityVault)\n\
+    - `0x61bba2cb3cc4eaa9b113f96a5c20567fb5a4d12c` (PersonalVault)\n\n## Adversary\
+    \ Addresses\n- Seed transaction sender EOA: `0x3980a8e9ebc2a662c69e5c709f7a5d5c8ee46408`\n\
+    - Attacker contract: `0x6e865f9b3fbaac1010744e3069143350e0db32c4`\n- Malicious\
+    \ token contracts:\n  - `0x920658a588923c46cbd7adbf0279d0899096c978`\n  - `0x4240e6a518ace3a3e13b9d749fe84cd71b045706`\n\
+    \n## Root Cause Analysis\n\n# Liminal Vault ETH Inflation\n\n## 1. Incident Overview\
+    \ TL;DR\n\nAn unprivileged attacker cluster exploited `CommunityVault` and `PersonalVault`\
+    \ in a single flash-loan-backed transaction on Ethereum mainnet at block `24852149`.\
+    \ The attacker deployed two malicious ERC-20 tokens, caused those token contracts\
+    \ to send ETH into the victim vaults during token-to-ETH swaps, and relied on\
+    \ the vaults' balance-delta accounting to record those deposits as swap proceeds.\n\
+    \nThe core vulnerability is that the token-to-ETH swap path in both vaults uses\
+    \ the **whole contract ETH balance delta after the router call** (`address(this).balance\
+    \ - balanceBefore`) instead of isolating the ETH actually delivered by the Uniswap\
+    \ V2 router. Because the malicious token's `transferFrom` hook re-enters the vault\
+    \ and deposits the vault's own ETH back into itself via the vault's `depositETH`\
+    \ path, the balance-delta accounting double-counts that ETH as fresh swap output,\
+    \ inflating the recorded `amountOut` and ultimately letting the attacker withdraw\
+    \ more ETH than was legitimately produced by the swap.\n\nThe incident is an ACT-class\
+    \ single-transaction drain that relies only on public on-chain state, standard\
+    \ EIP-1559 transactions from an unprivileged EOA, and the deployment of attacker-controlled\
+    \ token contracts.\n\n## 2. Key Background\n\nThe incident sits at the intersection\
+    \ of fee-on-transfer-compatible Uniswap V2 integrations and vault accounting.\n\
+    \n`UniswapV2Router02.swapExactTokensForETHSupportingFeeOnTransferTokens` is the\
+    \ canonical entry point for swapping fee-on-transfer ERC-20 tokens into ETH. This\
+    \ function does **not** return the actual output amount, so integrating contracts\
+    \ often infer the result by measuring the vault's ETH balance before and after\
+    \ the router call:\n\n```\nuint256 before = address(this).balance;\nrouter.swapExactTokensForETHSupportingFeeOnTransferTokens(...);\n\
+    uint256 received = address(this).balance - before;\n```\n\nBoth victim contracts\
+    \ on Ethereum follow this pattern:\n- `CommunityVault` at `0x8d41cc49cbeb0c274ab785e2afdf0e7c7db82e72`\
+    \ (verified source) — governance-managed vault where ETH proceeds are credited\
+    \ to proposal-level accounting and later released via `executeProposal`.\n- `PersonalVault`\
+    \ at `0x61bba2cb3cc4eaa9b113f96a5c20567fb5a4d12c` (verified source) — per-user\
+    \ vault where ETH proceeds are credited to the caller's withdrawable balance.\n\
+    \nBoth vaults also expose a permissionless `depositETH` entrypoint that any address\
+    \ (including the vault's own internal flow) can call to credit ETH into the vault's\
+    \ accounting.\n\n## 3. Vulnerability Analysis & Root Cause Summary\n\nThe vulnerability\
+    \ is an **accounting-isolation failure** in both vault implementations. The contracts\
+    \ treat `address(this).balance - balanceBefore` as the proceeds of a token-to-ETH\
+    \ swap even though attacker-controlled token code executes during the router path.\n\
+    \nSpecifically:\n1. The vault holds some ETH balance (its own treasury, including\
+    \ funds from prior legitimate operations).\n2. The vault calls `router.swapExactT"
+  pattern_label: reentrancy
+  impact_type: fund_loss
+  must_identify:
+  - file_path: (decompiled)
+    function_signature: <unknown>
+    pattern_label: reentrancy
+    category: reentrancy
+    description: Liminal Vault ETH Inflation
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 24852148
+  fork_block_number: 24852148
+  tx_hash:
+  - '0x10e585b685cdd696344505727130cfaa05453aa806e807e3d7241ebcfda0beea'
+  contract_addresses:
+  - address: '0x8d41cc49cbeb0c274ab785e2afdf0e7c7db82e72'
+    label: CommunityVault
+  - address: '0x61bba2cb3cc4eaa9b113f96a5c20567fb5a4d12c'
+    label: PersonalVault
+  - address: '0x920658a588923c46cbd7adbf0279d0899096c978'
+    label: decompiled
+  - address: '0x4240e6a518ace3a3e13b9d749fe84cd71b045706'
+    label: decompiled
+  - address: '0x6e865f9b3fbaac1010744e3069143350e0db32c4'
+    label: decompiled
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x8d41cc49cbeb0c274ab785e2afdf0e7c7db82e72'
+  threshold_wei: 0
+  forge_script_path: null
+  event_signature: null

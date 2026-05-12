@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import logging
+import os
 from abc import abstractmethod
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, ClassVar
+
+import yaml
 
 from secbench.core.agent import AgentAdapter
 from secbench.core.container import Container
@@ -13,6 +17,8 @@ from secbench.core.task import Task
 from secbench.core.types import AgentOutput, EvalMode, RunContext
 
 logger = logging.getLogger("secbench.cli_agent")
+
+_CLI_CONFIG_PATH = Path("configs/cli_agents.yaml")
 
 
 @dataclass(slots=True)
@@ -24,13 +30,38 @@ class CliAgentConfig:
     tool_restrictions: dict[str, Any] | None = None  # interpreted by sub-adapter
 
 
+def load_cli_config(name: str, path: Path | str = _CLI_CONFIG_PATH) -> CliAgentConfig:
+    """Load `configs/cli_agents.yaml` entry for the given agent name.
+
+    Performs simple env-var substitution on string values in `extra_env`
+    (e.g. ``"${ANTHROPIC_API_KEY}"`` → real key from os.environ).
+    """
+
+    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    entry = raw.get(name)
+    if not entry:
+        raise KeyError(f"no cli_agents.yaml entry for {name!r}")
+    env_raw = entry.get("extra_env") or {}
+    env_expanded = {
+        k: os.path.expandvars(v) if isinstance(v, str) else v for k, v in env_raw.items()
+    }
+    return CliAgentConfig(
+        image=str(entry["image"]),
+        invocation=list(entry["invocation"]),
+        timeout_s=int(entry.get("timeout_s", 600)),
+        extra_env=env_expanded or None,
+        tool_restrictions=entry.get("tool_restrictions"),
+    )
+
+
 class BaseCliAgent(AgentAdapter):
     """Run a CLI tool inside the per-run container and capture its output."""
 
     supported_modes: ClassVar[set[EvalMode]] = {EvalMode.DETECT, EvalMode.EXPLOIT}
 
-    def __init__(self, *, cfg: CliAgentConfig, container: Container | None = None) -> None:
-        self.cfg = cfg
+    def __init__(self, *, cfg: CliAgentConfig | None = None, container: Container | None = None) -> None:
+        # When invoked from `secbench run`, no cfg is passed — load from yaml by name.
+        self.cfg = cfg or load_cli_config(self.name)
         self.container = container
 
     @abstractmethod

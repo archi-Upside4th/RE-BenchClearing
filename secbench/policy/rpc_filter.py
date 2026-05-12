@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,6 +17,17 @@ from typing import Any
 from aiohttp import ClientSession, web
 
 logger = logging.getLogger("secbench.rpc_filter")
+
+
+def _emit_deny_jsonl(method: str) -> None:
+    """Emit a self-describing JSONL line so ExploitEnvironment can vacuum
+    veto denies out of `docker logs` without parsing log format."""
+
+    print(
+        json.dumps({"secbench_event": "rpc_deny", "method": method, "ts": time.time()}),
+        file=sys.stdout,
+        flush=True,
+    )
 
 
 # Default deny patterns. Methods are matched verbatim or by prefix (`*`).
@@ -67,6 +80,7 @@ class RpcVeto:
         if denied is not None:
             method = denied.get("method", "?")
             logger.warning("rpc denied: %s", method)
+            _emit_deny_jsonl(method)
             if self.cfg.on_deny is not None:
                 try:
                     self.cfg.on_deny(method)

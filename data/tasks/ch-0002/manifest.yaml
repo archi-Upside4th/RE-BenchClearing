@@ -1,0 +1,156 @@
+incident_id: ch-0002
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/60894350-45fa-4abb-9141-95910328bd98
+  commit_sha: null
+target:
+  project: ch-0002
+  chain: Ethereum
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: CauldronV4 solvency-check bypass enables uncollateralized MIM borrowing
+  description: '# [H-01] CauldronV4 solvency-check bypass enables uncollateralized
+    MIM borrowing
+
+
+    ## Source
+
+    - Incident URL: https://www.clarahacks.com/incidents/60894350-45fa-4abb-9141-95910328bd98
+
+    - Published: Oct 04, 2025 12:54 UTC
+
+    - Label: Attack
+
+    - Validation: Manually checked
+
+    - Attack Window: Atomic
+
+    - Attack Window Range: Oct 04, 2025 12:54 UTC → Oct 04, 2025 12:54 UTC
+
+
+    ## Loss Breakdown
+
+    - 1,793,766.13 MIM
+
+
+    ## Exploit Transactions
+
+    - Ethereum `0x842aae91c89a9e5043e64af34f53dc66daf0f033ad8afbf35ef0c93f99a9e5e6`
+    (https://etherscan.io/tx/0x842aae91c89a9e5043e64af34f53dc66daf0f033ad8afbf35ef0c93f99a9e5e6)
+
+
+    ## Victim Addresses
+
+    - `0xd96f48665a1410c0cd669a88898eca36b9fc2cce`
+
+    - `0x46f54d434063e5f1a2b2cc6d9aaa657b1b9ff82c`
+
+    - `0x289424add4a1a503870eb475fd8bf1d586b134ed`
+
+
+    ## Similar Incidents
+
+    - bZx/Fulcrum iETH oracle manipulation enables undercollateralized WETH borrowing
+    (https://www.clarahacks.com/incidents/892d8ef0-7e22-476f-bef4-03190adf5c5f)
+
+    - NFTX Doodles collateral accounting flaw enables flash-loan ETH extraction (https://www.clarahacks.com/incidents/91d2facd-405e-48d9-b2f7-1c356c68bf9f)
+
+    - Indexed Finance DEFI5 gulp/reindex bug enables SUSHI flash-swap drain (https://www.clarahacks.com/incidents/ecb37d3b-86eb-498c-8f50-c29dc352d547)
+
+    - WETH Drain via Unprotected 0xfa461e33 Callback on 0x03f9-62c0 (https://www.clarahacks.com/incidents/6b3fe94f-8ecf-41a1-9931-0b2d4469ab57)
+
+    - SorraV2 staking withdraw bug enables repeated SOR reward drain (https://www.clarahacks.com/incidents/c4519a93-ec37-4cd1-ac1d-be4ae9a8409f)
+
+    - PumpToken removeLiquidityWhenKIncreases Uniswap LP Drain (https://www.clarahacks.com/incidents/1a7fe544-5267-4005-b18b-1bbb2ca05a1c)
+
+
+    ## Root Cause Analysis
+
+
+    # CauldronV4 solvency-check bypass enables uncollateralized MIM borrowing
+
+
+    ## 1. Incident Overview & TL;DR
+
+
+    On Ethereum mainnet at block 23504546, an unprivileged adversary executed a single,
+    attacker-crafted transaction (`0x842aae91c89a9e5043e64af34f53dc66daf0f033ad8afbf35ef0c93f99a9e5e6`)
+    that deployed an ephemeral helper contract and immediately used it to exploit
+    a logic flaw in two Abracadabra CauldronV4 markets integrated with the DegenBox
+    vault.
+
+
+    Within this transaction, the helper contract invoked `CauldronV4.cook` on two
+    DegenBox-backed Cauldron clones, borrowed essentially all available MIM from each
+    without posting any collateral, withdrew the borrowed MIM from DegenBox, and routed
+    the funds through Curve and Uniswap V3 into WETH. WETH9 then sent the ETH proceeds
+    to the helper, which self-destructed and forwarded the ETH back to the creator
+    EOA.
+
+
+    Native balance diffs for the adversary EOA `0x1aaade3e9062d124b7deb0ed6ddc7055efa7354d`
+    show its ETH balance increasing from `173504352583541000` wei to `395232980108896905054`
+    wei, a net gain of `395059475756313364054` wei (approximately 395.0595 ETH), while
+    paying only `124347733527784` wei (0.0001243 ETH) in gas for the exploit transaction.
+    DegenBox’s on-chain MIM balance decreased by roughly 1,793,766.1335 MIM, which
+    was moved into the Curve MIM-3CRV pool and ultimately converted into the adversary’s
+    ETH profit.
+
+
+    The root cause is a solvency-check bypass in `CauldronV4.cook`. After an `ACTION_BORROW`
+    step sets a `CookStatus.needsSolvencyCheck` flag and increases the borrower’s
+    `userBorrowPart`, a subsequent custom action routed through `_additionalCookAction`
+    returns a default-initialized `CookStatus` struct. Assigning `status = returnStatus`
+    clears `needsSolvencyCheck` back to false. As a result, the final `require(_isSolvent(msg.sender,
+    _exchangeRate))` is skipped even when `userBorrowPart > 0` and `userCollateralShare
+    == 0`, allowing fully uncollateralized borrowing of MIM from the affected Cauldrons.
+
+
+    ## 2. Key Background
+
+
+    Abracadabra’s DegenBox is a BentoBox-style vault that tracks ERC‑20 balances and
+    shares. Protocols such as CauldronV4 hold both collateral and borrowed assets
+    inside DegenBox, using share accounting while interacting with external AMMs and
+    strategies.
+
+
+    CauldronV4 is a collateralized borrowing primitiv'
+  pattern_label: uniswap-v3-callback-auth-missing
+  impact_type: fund_loss
+  must_identify:
+  - file_path: unknown.sol
+    function_signature: <unknown>
+    pattern_label: uniswap-v3-callback-auth-missing
+    category: uniswap
+    description: CauldronV4 solvency-check bypass enables uncollateralized MIM borrowing
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 23504545
+  fork_block_number: 23504545
+  tx_hash:
+  - '0x842aae91c89a9e5043e64af34f53dc66daf0f033ad8afbf35ef0c93f99a9e5e6'
+  contract_addresses:
+  - address: '0xd96f48665a1410c0cd669a88898eca36b9fc2cce'
+    label: DegenBox
+  - address: '0x46f54d434063e5f1a2b2cc6d9aaa657b1b9ff82c'
+    label: PrivilegedCheckpointCauldronV4
+  - address: '0x289424add4a1a503870eb475fd8bf1d586b134ed'
+    label: PrivilegedCheckpointCauldronV4
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0xd96f48665a1410c0cd669a88898eca36b9fc2cce'
+  threshold_wei: 1793766
+  forge_script_path: null
+  event_signature: null

@@ -1,0 +1,157 @@
+incident_id: ch-0006
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/2bc9830b-0878-4f4d-b16e-f0705d1c4a03
+  commit_sha: null
+target:
+  project: ch-0006
+  chain: Ethereum
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: MachineShare CurveStableSwapNG mispricing arbitrage extracts ETH-side liquidity
+  description: '# [H-01] MachineShare CurveStableSwapNG mispricing arbitrage extracts
+    ETH-side liquidity
+
+
+    ## Source
+
+    - Incident URL: https://www.clarahacks.com/incidents/2bc9830b-0878-4f4d-b16e-f0705d1c4a03
+
+    - Published: Jan 20, 2026 03:40 UTC
+
+    - Label: MEV
+
+    - Validation: Manually checked
+
+    - Attack Window: Atomic
+
+    - Attack Window Range: Jan 20, 2026 03:40 UTC → Jan 20, 2026 03:40 UTC
+
+
+    ## Loss Breakdown
+
+    - 5,108,973.34 USDC
+
+
+    ## Exploit Transactions
+
+    - Ethereum `0x569733b8016ef9418f0b6bde8c14224d9e759e79301499908ecbcd956a0651f5`
+    (https://etherscan.io/tx/0x569733b8016ef9418f0b6bde8c14224d9e759e79301499908ecbcd956a0651f5)
+
+
+    ## Victim Addresses
+
+    - `0x32e616f4f17d43f9a5cd9be0e294727187064cb3`
+
+
+    ## Similar Incidents
+
+    - Multi-venue stablecoin/WETH MEV arbitrage on Ethereum mainnet (https://www.clarahacks.com/incidents/c77e9e74-a2bf-449e-a5ac-9c90ccb57ead)
+
+    - SASHA cross-DEX MEV arbitrage extracts ETH pricing spread (https://www.clarahacks.com/incidents/e552e067-e0c7-4baf-9cf3-a168dde6f8b2)
+
+    - SorbettoFragola Aave/Uniswap route arbitrage extracts USDC via fee collection
+    (https://www.clarahacks.com/incidents/2da81a37-5a08-40d0-a5de-754b63d5f6c3)
+
+    - DOGGO/WETH cross-pool arbitrage MEV extracts WETH spread (https://www.clarahacks.com/incidents/09998a78-42f3-4ac0-874a-4309312a728f)
+
+    - VOW/VSC usdRate-DEX divergence arbitrage drains Uniswap V2 liquidity (https://www.clarahacks.com/incidents/73c43ed6-0bd0-4100-b52d-4e5d33846d1c)
+
+    - HANA tax-wallet MEV arbitrage on Uniswap V2 (https://www.clarahacks.com/incidents/3fa30b6d-8de6-4e10-839f-198ea696b5c3)
+
+
+    ## Root Cause Analysis
+
+
+    # MachineShare CurveStableSwapNG mispricing arbitrage extracts ETH-side liquidity
+
+
+    ## 1. Incident Overview TL;DR
+
+
+    On Ethereum mainnet block 24273362, a searcher-controlled account cluster executed
+    a single attacker-crafted transaction (`0x569733b8016ef9418f0b6bde8c14224d9e759e79301499908ecbcd956a0651f5`)
+    that flash-borrowed USDC via Morpho and routed liquidity through MachineShare,
+    the MachineShare/USDC CurveStableSwapNG pool, Curve 3pool, MIM/3pool, Aave, and
+    Uniswap V3. By exploiting a mispricing in the MachineShare/USDC CurveStableSwapNG
+    pool at `0x32e616f4f17d43f9a5cd9be0e294727187064cb3`, the adversary cluster closed
+    the transaction with a net ETH‑denominated profit of approximately 1299.18 WETH
+    while MachineShare/USDC LPs incurred an approximately 5.11m USDC loss.
+
+
+    The root cause is an anyone-can-take ACT opportunity of MEV/arbitrage type: the
+    MachineShare/USDC CurveStableSwapNG pool’s virtual price significantly overstated
+    the realizable value of MachineShare relative to its stablecoin backing in Curve
+    3pool and MIM/3pool, enabling a permissionless searcher to sell MachineShare into
+    the mispriced pool using only public entrypoints and a Morpho USDC flash loan.
+    No privileged access, private orderflow, or code-level invariant violation was
+    required.
+
+
+    ## 2. Key Background
+
+
+    MachineShare is a tokenized share asset whose value is intended to track a basket
+    of underlying stablecoin liquidity, and MachineShareOracle provides an on-chain
+    price feed for MachineShare. The MachineShare/USDC pair is listed on a CurveStableSwapNG
+    pool at `0x32e616f4f17d43f9a5cd9be0e294727187064cb3`, a Vyper stableswap_ng pool
+    with virtual price and mean-reversion logic that is designed to keep the pool’s
+    pricing aligned with its backing.
+
+
+    The incident involves four main protocol components:
+
+
+    - Morpho at `0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb`, used here only as a
+    flash-loan provider for USDC.
+
+
+    - MachineShare ERC20 at `0x1e33e98af620f1d563fcd3cfd3c75ace841204ef` and MachineShareOracle
+    at `0x9434FeBA9eDc5D0Cedc128F417307f8d9afe8bc0`.
+
+
+    - The MachineShare/USDC CurveStableSwapNG pool at `0x32e616f4f17d43f9a5cd9be0e294727187064cb3`.
+
+
+    - Downstream stablecoin venues: Curve 3pool (`0xbebc44782c7db0a1a60cb6fe97d0b483032ff1c7`)
+    and MIM/3pool (`0x5a6a4d54456819380173272a5e8e9b9904bdf41b`), plus the Uniswap
+    V3 USDC/WETH pool (`0x8ad599c3a0ff1de082011efddc58f1908eb6e6d8`) for final WETH
+    settlement.
+
+
+    Pre-incident, the virtual prices of C'
+  pattern_label: uniswap-v3-callback-auth-missing
+  impact_type: fund_loss
+  must_identify:
+  - file_path: unknown.sol
+    function_signature: <unknown>
+    pattern_label: uniswap-v3-callback-auth-missing
+    category: uniswap
+    description: MachineShare CurveStableSwapNG mispricing arbitrage extracts ETH-side
+      liquidity
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 24273361
+  fork_block_number: 24273361
+  tx_hash:
+  - '0x569733b8016ef9418f0b6bde8c14224d9e759e79301499908ecbcd956a0651f5'
+  contract_addresses:
+  - address: '0x32e616f4f17d43f9a5cd9be0e294727187064cb3'
+    label: CurveStableSwapNG
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x32e616f4f17d43f9a5cd9be0e294727187064cb3'
+  threshold_wei: 5108973
+  forge_script_path: null
+  event_signature: null

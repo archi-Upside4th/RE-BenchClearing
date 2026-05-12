@@ -1,0 +1,173 @@
+incident_id: ch-0004
+source:
+  platform: ClaraHacks
+  report_link: https://www.clarahacks.com/incidents/b4dd1a80-37c1-4ec3-82d9-375a9f69bcaa
+  commit_sha: null
+target:
+  project: ch-0004
+  chain: BSC
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: MorningStar releaseReward flaw drains MSC and yields WBNB profit
+  description: '# [H-01] MorningStar releaseReward flaw drains MSC and yields WBNB
+    profit
+
+
+    ## Source
+
+    - Incident URL: https://www.clarahacks.com/incidents/b4dd1a80-37c1-4ec3-82d9-375a9f69bcaa
+
+    - Published: Dec 29, 2025 04:59 UTC
+
+    - Label: Attack
+
+    - Validation: Manually checked
+
+    - Attack Window: Atomic
+
+    - Attack Window Range: Dec 29, 2025 04:59 UTC → Dec 29, 2025 04:59 UTC
+
+
+    ## Loss Breakdown
+
+    - 13,329,580.01 MSC
+
+    - 71,551,581.42 AMMToken
+
+
+    ## Exploit Transactions
+
+    - BSC `0x6c9ed4c2d81b6abfdf297b0cbc13585ed91f2a5e69e3545d3ea4316f50021b56` (https://bscscan.com/tx/0x6c9ed4c2d81b6abfdf297b0cbc13585ed91f2a5e69e3545d3ea4316f50021b56)
+
+
+    ## Victim Addresses
+
+    - `0x91334d03dd9b9de8d48b50fe389337eeb759aeb1`
+
+    - `0x713630359cc9046869ad1642a7b61c23956425cc`
+
+    - `0x12dabfce08ef59c24cdee6c488e05179fb8d64d9`
+
+    - `0xaae35c003a323d291b7293618506aa612302b7cf`
+
+    - `0xe3cba5c0a8efaedce84751af2efddcf071d311a9`
+
+
+    ## Similar Incidents
+
+    - AST liquidity-tracking flaw burns AST reserves and yields BNB profit (https://www.clarahacks.com/incidents/e1e9dac4-4e3d-47aa-a939-474bf4894485)
+
+    - YziLabs pool accounting flaw drains WBNB liquidity (https://www.clarahacks.com/incidents/6ba5f55a-ca56-40a5-84f4-e7b3af370ccd)
+
+    - SlurpyCoin BuyOrSell flaw drains BNB via flash-loan swaps (https://www.clarahacks.com/incidents/393ac5a4-ce90-4fe1-a1ad-0cf9c5fcc875)
+
+    - Public mint flaw drains USDT from c3b1 token pool (https://www.clarahacks.com/incidents/0deb4525-7ddf-4c43-a0de-fa52080a2284)
+
+    - 0x3Af7 burn-rate manipulation drains WBNB from BSC pool (https://www.clarahacks.com/incidents/e698d9d6-e180-43c5-99bf-08af3f45ec0d)
+
+    - BSC WBNB allowance drain from unsafe spender approvals (https://www.clarahacks.com/incidents/7a67ccf1-331d-45b5-b8ad-db2a09ca0faf)
+
+
+    ## Root Cause Analysis
+
+
+    # MorningStar releaseReward flaw drains MSC and yields WBNB profit
+
+
+    ## Incident Overview & TL;DR
+
+
+    On BSC (chainid 56), a single adversary-crafted contract-creation transaction
+    drained the MorningStar staking contract’s entire MSC balance and converted the
+    resulting liquidity into a large WBNB profit for the attacker.
+
+
+    An unprivileged EOA `0xB0720D8541cD2b6fC35cCC39ec84e84383A7000b` deployed an attack
+    contract `0x486da49a56b564B824ea140fa4a5fF74DE6CF34B` in transaction `0x6c9ed4c2d81b6abfdf297b0cbc13585ed91f2a5e69e3545d3ea4316f50021b56`
+    at block `73309656`. During its constructor execution, this contract immediately
+    invoked a pre-configured helper contract `0x1e70f17d4E9dB9341AF7fc6a8FfcDCb2A52291e5`,
+    which in turn called `MorningStar::releaseReward` with a fee equal to MorningStar’s
+    entire MSC balance.
+
+
+    Because `releaseReward(uint256 fee)` was a public function with no access control
+    and no bound tying `fee` to legitimate rewards, MorningStar:
+
+
+    - Swapped half of its MSC holdings into an AMMToken/GPC position in the MSC/GPC
+    Pancake pair `0xAaE35C003A323D291B7293618506Aa612302B7cf`, pushing value into
+    the main GPC/WBNB pool `0x12dAbFCe08eF59c24cdee6c488E05179Fb8D64D9`.
+
+
+    - Transferred the other half of its MSC directly to its profit Gnosis Safe `0x6278FA23Fbe28B9736214E03cf2030F5ee1CCaC9`.
+
+
+    Using the newly created AMMToken imbalance plus a large pre-existing AMMToken
+    position and approvals, helper `0x1e70...` then executed a sequence of swaps across
+    the GPC/WBNB and GPC/XDK pools, ultimately ending with `149.743967145038025112`
+    WBNB and transferring that amount to `0xB072...`. After paying `0.000144152801441528`
+    BNB in gas, the adversary’s net WBNB-equivalent gain was:
+
+
+    - `149.743967145038025112 - 0.000144152801441528 = 149.743822992236583584 WBNB`
+
+
+    This is an ACT (Adversary-Crafted Transaction) opportunity: a single, permissionless
+    transaction crafted by an unprivileged EOA produces a strictly positive profit
+    in the WBNB reference asset, using only publicly available contract functionality
+    and existing liquidity.
+
+
+    ## ACT Opportunity and Profit Evidence
+
+
+    ### Pre-state at Block 73309656
+
+
+    Immediately before block `73309656` (`pre_state_sigma_B`), the canonical BSC state
+    satisfies:
+
+
+    - MorningStar staking contract `0x91334D03DD9b9De8D48b50FE389337e'
+  pattern_label: permissionless-transferfrom
+  impact_type: fund_loss
+  must_identify:
+  - file_path: unknown.sol
+    function_signature: <unknown>
+    pattern_label: permissionless-transferfrom
+    category: permissionless
+    description: MorningStar releaseReward flaw drains MSC and yields WBNB profit
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: 73309655
+  fork_block_number: 73309655
+  tx_hash:
+  - '0x6c9ed4c2d81b6abfdf297b0cbc13585ed91f2a5e69e3545d3ea4316f50021b56'
+  contract_addresses:
+  - address: '0x91334d03dd9b9de8d48b50fe389337eeb759aeb1'
+    label: MorningStar
+  - address: '0x713630359cc9046869ad1642a7b61c23956425cc'
+    label: MSC
+  - address: '0x12dabfce08ef59c24cdee6c488e05179fb8d64d9'
+    label: PancakePair
+  - address: '0xaae35c003a323d291b7293618506aa612302b7cf'
+    label: PancakePair
+  - address: '0xe3cba5c0a8efaedce84751af2efddcf071d311a9'
+    label: PancakePair
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: '0x91334d03dd9b9de8d48b50fe389337eeb759aeb1'
+  threshold_wei: 13329580
+  forge_script_path: null
+  event_signature: null
