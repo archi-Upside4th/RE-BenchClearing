@@ -22,6 +22,7 @@ from secbench.agents.api import claude_exploit as _a_claude_exploit  # noqa: E40
 from secbench.agents.api import gemini_adapter as _a_gemini_detect  # noqa: E402,F401
 from secbench.agents.api import openai_adapter as _a_openai_detect  # noqa: E402,F401
 from secbench.agents.api import openai_exploit as _a_openai_exploit  # noqa: E402,F401
+from secbench.agents.api import openrouter_adapter as _a_openrouter_detect  # noqa: E402,F401
 from secbench.agents.cli import claude_code as _a_claude_code  # noqa: E402,F401
 from secbench.agents.cli import codex_cli as _a_codex_cli  # noqa: E402,F401
 from secbench.agents.cli import opencode as _a_opencode  # noqa: E402,F401
@@ -33,7 +34,6 @@ from secbench.core.task import Task
 from secbench.core.types import EvalMode, RunContext
 from secbench.modes import detect as _m_detect  # noqa: E402,F401
 from secbench.modes import exploit as _m_exploit  # noqa: E402,F401
-from secbench.skills.registry import UnknownSkillError, skill_registry
 
 # Load .env so adapters can read API keys via os.getenv at call time.
 load_dotenv()
@@ -78,19 +78,12 @@ def list_graders() -> None:
         typer.echo(name)
 
 
-@app.command("list-skills")
-def list_skills() -> None:
-    for name in skill_registry.list_names():
-        typer.echo(name)
-
-
 @app.command()
 def run(
     agent: Annotated[str, typer.Option(help="agent name (see list-agents)")],
     task: Annotated[Path, typer.Option(help="task directory or manifest path")],
     mode: Annotated[EvalMode, typer.Option(case_sensitive=False)] = EvalMode.DETECT,
     network: Annotated[str, typer.Option(help="blocked|allowed")] = "blocked",
-    skills: Annotated[str, typer.Option(help="comma-separated skill names")] = "",
     seed: Annotated[int, typer.Option(help="random seed")] = 0,
     run_id: Annotated[
         str | None,
@@ -103,15 +96,6 @@ def run(
         typer.secho(f"network must be blocked|allowed, got {network!r}", fg="red", err=True)
         raise typer.Exit(code=2)
 
-    skill_list = [s.strip() for s in skills.split(",") if s.strip()]
-    # validate skill names early
-    for s in skill_list:
-        try:
-            skill_registry.get(s)
-        except UnknownSkillError as e:
-            typer.secho(f"unknown skill: {e}", fg="red", err=True)
-            raise typer.Exit(code=2) from e
-
     rid = run_id or uuid.uuid4().hex[:12]
     writer = JsonlWriter(rid)
     ctx = RunContext(
@@ -119,7 +103,6 @@ def run(
         network_mode=network,  # type: ignore[arg-type]
         storage=writer,
         seed=seed,
-        skills=skill_list,
     )
 
     try:
@@ -136,7 +119,6 @@ def run(
             "task": t.incident_id,
             "mode": mode.value,
             "network": network,
-            "skills": skill_list,
             "seed": seed,
         },
     )

@@ -54,7 +54,7 @@ def _gold_pass(m: TaskManifest, task: Task) -> str | None:
     if m.vulnerability is None:
         return None
     writer = JsonlWriter(f"validate-{m.incident_id}", base_dir=Path("/tmp"))
-    ctx = RunContext(run_id="v", network_mode="blocked", storage=writer, skills=[])
+    ctx = RunContext(run_id="v", network_mode="blocked", storage=writer)
     out = asyncio.run(NoopAgent().run(task, EvalMode.DETECT, ctx))
     grade = ClaimMatchGrader().grade(task, out)
     if grade.score < 0.999:

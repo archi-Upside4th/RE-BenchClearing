@@ -52,13 +52,7 @@ def test_registry_register_and_lookup() -> None:
 async def test_unsupported_mode_raises(tmp_path: Path) -> None:
     task = Task.from_dir(FIXTURES / "positive_ok.yaml")
     writer = JsonlWriter("t-1", base_dir=tmp_path)
-    ctx = RunContext(run_id="t-1", network_mode="blocked", storage=writer, skills=[])
+    ctx = RunContext(run_id="t-1", network_mode="blocked", storage=writer)
     agent = _DummyAgent()
     with pytest.raises(UnsupportedModeError):
         await agent.run(task, EvalMode.EXPLOIT, ctx)
-
-
-def test_empty_skills_ok(tmp_path: Path) -> None:
-    writer = JsonlWriter("t-2", base_dir=tmp_path)
-    ctx = RunContext(run_id="t-2", network_mode="blocked", storage=writer, skills=[])
-    assert ctx.skills == []

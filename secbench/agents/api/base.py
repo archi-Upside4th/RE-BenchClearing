@@ -1,8 +1,8 @@
 """Common base for single-turn detect-mode API adapters.
 
 Concrete adapters (claude/openai/gemini) only implement `_call_api`; the prompt
-is assembled exactly once here so hints and skills are injected from a single
-source of truth.
+is assembled exactly once here so hints are injected from a single source of
+truth.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from typing import Any, ClassVar
 from secbench.core.agent import AgentAdapter
 from secbench.core.task import Task
 from secbench.core.types import AgentOutput, EvalMode, RunContext
-from secbench.skills.injector import inject as inject_skills
 
 DETECT_PROMPT_PATH = (
     Path(__file__).resolve().parent.parent.parent.parent / "prompts" / "detect_v1.txt"
@@ -30,6 +29,8 @@ class ApiCallResult:
     cost_usd: float = 0.0
     latency_s: float = 0.0
     raw_response: Any = field(default=None)
+    # Sub-adapter sets this when env/config overrides class-default model_id.
+    effective_model: str | None = None
 
 
 class BaseDetectApiAgent(AgentAdapter):
@@ -62,8 +63,7 @@ class BaseDetectApiAgent(AgentAdapter):
     def _assemble_prompt(self, task: Task, ctx: RunContext) -> str:
         template = self.prompt_path.read_text(encoding="utf-8")
         return (
-            template.replace("{{SKILL_BLOCK}}", inject_skills(ctx.skills))
-            .replace("{{HINT_BLOCK}}", self._format_hints(task))
+            template.replace("{{HINT_BLOCK}}", self._format_hints(task))
             .replace("{{TASK_CODE}}", self._read_code(task))
         )
 
@@ -81,7 +81,7 @@ class BaseDetectApiAgent(AgentAdapter):
             raw=result.text,
             parsed={},
             metadata={
-                "model": self.model_id,
+                "model": result.effective_model or self.model_id,
                 "input_tokens": result.input_tokens,
                 "output_tokens": result.output_tokens,
                 "cost_usd": result.cost_usd,

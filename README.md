@@ -19,10 +19,9 @@ SECBENCH_GEMINI_MODEL=gemini-2.0-flash
 EOF
 chmod 600 .env
 
-# 3. 에이전트 / grader / skill 목록 확인
+# 3. 에이전트 / grader 목록 확인
 uv run secbench list-agents
 uv run secbench list-graders
-uv run secbench list-skills
 
 # 4. 데이터셋 검증 (스키마 + gold pass 확인)
 uv run secbench validate-dataset data/tasks/_fixtures
@@ -44,17 +43,15 @@ uv run secbench run \
 | `secbench validate-dataset <path>` | manifest 스키마 + 교차 참조 + gold pass 검증 |
 | `secbench list-agents` | 등록된 에이전트 ID 목록 |
 | `secbench list-graders` | 등록된 grader ID 목록 |
-| `secbench list-skills` | `skills/` 폴더의 SKILL.md 목록 |
 | `secbench run` | 단일 (agent, task, mode) trial 실행 |
 
 ### `secbench run` 옵션
 
 ```
---agent <name>          # noop / empty / gemini-detect / claude-detect / openai-detect / claude-exploit / claude-code / ...
+--agent <name>          # noop / empty / gemini-detect / claude-detect / openai-detect / claude-exploit / claude-code / openrouter-detect / ...
 --task <path>           # 디렉터리 또는 manifest.yaml 경로
 --mode detect|exploit|patch
 --network blocked|allowed   # blocked면 squid 사이드카 자동 기동
---skills <a,b,c>        # 콤마 분리 skill 이름; 빈 값이면 미주입
 --seed <int>            # 랜덤 시드
 --run-id <str>          # 명시적 run id (생략 시 uuid)
 ```
@@ -160,31 +157,7 @@ CLI 기반(detect+exploit) 에이전트는 `BaseCliAgent` 상속 + `configs/cli_
 
 ---
 
-## 6. Skill 시스템
-
-`skills/<name>/SKILL.md` 파일로 휴리스틱을 모듈화하고 `--skills foo,bar` CLI 플래그로
-토글:
-
-```bash
-# skill 미적용
-uv run secbench run --agent gemini-detect --task ... --mode detect
-
-# reentrancy + access-control skill 주입
-uv run secbench run --agent gemini-detect --task ... --mode detect --skills reentrancy,access-control
-```
-
-기본 제공 5종:
-- `access-control` — 권한 검증 누락 패턴
-- `reentrancy` — 고전 + read-only reentrancy
-- `oracle-manipulation` — TWAP / spot 가격 조작
-- `proxy-init` — UUPS / TransparentProxy 초기화 race
-- `arithmetic` — overflow / 단위 mismatch
-
-새 skill 추가는 `skills/<new_name>/SKILL.md` 파일 하나만 생성.
-
----
-
-## 7. 결과 조회
+## 6. 결과 조회
 
 모든 run 이벤트는 append-only JSONL로 `runs/jsonl/<run_id>.jsonl`에 저장됩니다.
 
@@ -215,17 +188,16 @@ print(write_leaderboard('reports/leaderboard.md'))
 
 ---
 
-## 8. 디렉터리 구조
+## 7. 디렉터리 구조
 
 ```
 secbench/                  # Python 패키지
 ├── core/                  # types, task, agent, grader, storage, stats, budget, repro, container, network, dotenv
 ├── modes/                 # detect.py, exploit.py
-├── agents/api/            # Anthropic / OpenAI / Gemini 어댑터 (detect + exploit)
+├── agents/api/            # Anthropic / OpenAI / Gemini / OpenRouter 어댑터 (detect + exploit)
 ├── agents/cli/            # Claude Code / Codex / OpenCode 어댑터
 ├── policy/                # proxy_config (squid), rpc_filter (veto)
 ├── data/                  # manifest 스키마, validator, conversion, incidents, variants, hint_authoring
-├── skills/                # loader / injector / registry
 ├── analysis/              # leaderboard / stratified / variant_compare / consistency / pattern_breakdown
 └── cli.py                 # typer entrypoint
 
@@ -234,34 +206,33 @@ prompts/                   # detect_v1.txt, exploit_v1.txt, judge_recall.txt
 docker/                    # runner / squid / chain-sidecar / agents/*
 data/tasks/                # manifest.yaml per incident
 data/splits/               # YAML splits (by_category, by_difficulty, ...)
-skills/                    # <name>/SKILL.md
 runs/jsonl/                # append-only run logs
 reports/                   # leaderboard / figures
-tests/                     # pytest 슈트 (72 passed)
+tests/                     # pytest 슈트 (65 passed)
 docs/                      # architecture / adding_a_task / adding_an_agent
 ```
 
 ---
 
-## 9. 개발 워크플로우
+## 8. 개발 워크플로우
 
 ```bash
 make lint          # ruff check + format check
 make format        # ruff format 자동 수정
-make test          # pytest --cov=secbench (72 passed, 2 skipped)
+make test          # pytest --cov=secbench (65 passed)
 make clean         # 캐시 정리
 make docker-all    # 모든 docker 이미지 빌드 (runner + squid + chain-sidecar + 3 CLI agents)
 ```
 
 ---
 
-## 10. 기존 EVMBench와의 차이점 / 미구현 항목
+## 9. 기존 EVMBench와의 차이점 / 미구현 항목
 
 - 기존 EVMBench와 다르게 설계한 부분은 `DIFF_FROM_EVMBENCH.md` 참고
 - 일부러 또는 시간 제약으로 빼둔 부분은 `NOT_IMPLEMENTED.md` 참고
 
 ---
 
-## 11. 라이선스
+## 10. 라이선스
 
 Apache-2.0.

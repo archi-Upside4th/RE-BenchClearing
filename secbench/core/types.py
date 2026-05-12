@@ -26,7 +26,6 @@ class RunContext:
     storage: JsonlWriter
     budget: Budget | None = None
     seed: int = 0
-    skills: list[str] = field(default_factory=list)  # v3: skills selected via --skills
 
 
 @dataclass(slots=True)

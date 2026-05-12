@@ -28,7 +28,7 @@ http_access deny all
 visible_hostname secbench-squid
 cache deny all
 # squid runs as `proxy` user in the Ubuntu package and can't write /dev/stdout.
-access_log none
+access_log /var/log/squid/access.log squid
 cache_log /var/log/squid/cache.log
 forwarded_for off
 via off

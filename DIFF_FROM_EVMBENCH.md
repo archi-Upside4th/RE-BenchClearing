@@ -85,7 +85,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 |---|---|---|
 | AgentAdapter ABC | 있음 | 있음 + **`supported_modes` ClassVar 강제** + `UnsupportedModeError` |
 | Registry | dict 기반 | **`AgentRegistry` 클래스** + 이름 충돌 검출 + `list_names()` |
-| Detect base의 hint/skill 주입 | 어댑터별로 산재 | **base.py 단일 지점** — `{{HINT_BLOCK}}` / `{{SKILL_BLOCK}}` placeholder, 중복 주입 방지 |
+| Detect base의 hint 주입 | 어댑터별로 산재 | **base.py 단일 지점** — `{{HINT_BLOCK}}` placeholder, 중복 주입 방지 |
 | Multi-turn exploit base | 있음 | 있음 + **turn마다 budget check_and_charge / reconcile** (D.5 신규 API) |
 | CLI 어댑터 옵션 | Python 코드에 하드코딩 | **`configs/cli_agents.yaml`로 분리** — Python 코드에 CLI 플래그 한 줄도 박혀있지 않음 |
 
@@ -104,18 +104,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ---
 
-## I. Skill 시스템 (v3 신규)
-
-| 항목 | EVMBench | secbench |
-|---|---|---|
-| 기능 | 없음 | **`skills/<name>/SKILL.md`** + frontmatter + body |
-| CLI 토글 | — | **`--skills foo,bar`** → `RunContext.skills` |
-| 주입 지점 | — | base.py 단일 (B.8/C.6 모두) — 중복 주입 방지 assert |
-| 기본 제공 | — | access-control / reentrancy / oracle-manipulation / proxy-init / arithmetic 5종 |
-
----
-
-## J. 데이터셋 (Negative + Variant + Contamination)
+## I. 데이터셋 (Negative + Variant + Contamination)
 
 | 항목 | EVMBench | secbench |
 |---|---|---|
@@ -126,7 +115,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ---
 
-## K. 분석 / 리포트
+## J. 분석 / 리포트
 
 | 항목 | EVMBench | secbench |
 |---|---|---|
@@ -138,7 +127,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ---
 
-## L. 스토리지 / 재현성
+## K. 스토리지 / 재현성
 
 | 항목 | EVMBench | secbench |
 |---|---|---|
@@ -148,7 +137,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ---
 
-## M. 운영 / 디버깅
+## L. 운영 / 디버깅
 
 | 항목 | EVMBench | secbench |
 |---|---|---|
@@ -158,7 +147,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ---
 
-## N. 코드 라인 수 (참고)
+## M. 코드 라인 수 (참고)
 
 | 모듈 | LOC (대략) |
 |---|---|
@@ -166,7 +155,6 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 | `secbench/modes/detect.py` + `exploit.py` | ~400 |
 | `secbench/agents/*` (5 API + 3 CLI + base들) | ~500 |
 | `secbench/policy/` (proxy_config + rpc_filter) | ~250 |
-| `secbench/skills/` | ~100 |
 | `secbench/analysis/` | ~250 |
 | `secbench/data/` (manifest + validator + conversion + adversarial + variants + hint_authoring + scraper + contamination) | ~500 |
 | 테스트 | ~700 |

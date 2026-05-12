@@ -84,6 +84,7 @@ class GeminiDetectAgent(BaseDetectApiAgent):
                 cost_usd=cost,
                 latency_s=elapsed,
                 raw_response=data,
+                effective_model=model,
             )
 
         return ApiCallResult(text="(rate-limited; retries exhausted)")

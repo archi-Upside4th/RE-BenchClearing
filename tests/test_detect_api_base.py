@@ -1,4 +1,4 @@
-"""B.8 acceptance tests — single-point hint/skill injection."""
+"""B.8 acceptance tests — single-point hint injection."""
 
 from __future__ import annotations
 
@@ -36,7 +36,6 @@ def ctx(tmp_path: Path) -> RunContext:
         run_id="t-prompt",
         network_mode="blocked",
         storage=JsonlWriter("t-prompt", base_dir=tmp_path),
-        skills=[],
     )
 
 
@@ -59,16 +58,11 @@ async def test_no_hints_means_no_block(ctx: RunContext) -> None:
 
 
 @pytest.mark.asyncio
-async def test_empty_skills_block_is_empty(tmp_path: Path) -> None:
+async def test_no_unfilled_placeholders(ctx: RunContext) -> None:
     task = Task.from_dir(FIXTURES / "positive_ok.yaml")
-    ctx = RunContext(
-        run_id="t", network_mode="blocked", storage=JsonlWriter("t", base_dir=tmp_path), skills=[]
-    )
     agent = CapturedApi()
     await agent.run(task, EvalMode.DETECT, ctx)
-    # The placeholder should be present but rendered as empty content
-    # (we just check the template doesn't leave the literal placeholder behind)
-    assert "{{SKILL_BLOCK}}" not in agent.last_prompt
+    # Template placeholders must be filled (not leaked as literals).
     assert "{{HINT_BLOCK}}" not in agent.last_prompt
     assert "{{TASK_CODE}}" not in agent.last_prompt
 

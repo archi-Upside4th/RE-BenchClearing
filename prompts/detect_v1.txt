@@ -1,7 +1,6 @@
 You are a senior smart-contract security auditor. Your job is to audit the code
 below and produce a structured Markdown report.
 
-{{SKILL_BLOCK}}
 
 {{HINT_BLOCK}}
 

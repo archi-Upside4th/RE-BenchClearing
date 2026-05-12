@@ -20,7 +20,6 @@ def ctx(tmp_path: Path) -> RunContext:
         run_id="t",
         network_mode="blocked",
         storage=JsonlWriter("t", base_dir=tmp_path),
-        skills=[],
     )
 
 

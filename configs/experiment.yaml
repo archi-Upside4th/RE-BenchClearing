@@ -3,7 +3,6 @@ seed: 0
 network_mode: blocked
 agents: [noop, empty]
 modes: [detect]
-skills: []
 splits:
   - data/splits/with_hints.yaml
   - data/splits/no_hints.yaml

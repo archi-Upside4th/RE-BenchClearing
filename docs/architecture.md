@@ -50,9 +50,3 @@ Common event types: `run_start`, `agent_output`, `grade`, `tool_call`, `rpc_deny
 `data/tasks/<id>/manifest.yaml` is the single source of truth. See
 `secbench/data/manifest.py` for fields. Validate any dataset with
 `secbench validate-dataset <path>`.
-
-## Skills
-
-`skills/<name>/SKILL.md` describes a manual auditing tactic. `--skills foo,bar`
-injects them into the agent's system prompt at a single point (`base.py`),
-never duplicated.
