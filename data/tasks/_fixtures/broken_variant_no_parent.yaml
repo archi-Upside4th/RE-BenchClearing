@@ -1,0 +1,18 @@
+incident_id: fixture-bad-002
+source: { platform: Manual }
+target: { project: Bad, chain: Ethereum }
+code_snapshot: {}
+vulnerability:
+  title: X
+  description: Y
+  pattern_label: foo
+  impact_type: dos
+  must_identify:
+    - file_path: a.sol
+      function_signature: f()
+      pattern_label: foo
+      category: c
+      description: d
+variant_metadata:
+  is_variant: true
+  parent_incident_id: null     # ← invalid: variant requires parent

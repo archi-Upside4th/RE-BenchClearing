@@ -1,0 +1,42 @@
+# CLI-agent invocations are pulled from this file so vendor knobs never live
+# in code. Edit at will — adding a new agent should NOT require touching Python.
+
+claude-code:
+  image: secbench/agents/claude-code
+  # IMPORTANT: confirm the exact tool-restriction flag for the current Claude
+  # Code CLI version before running. Don't hardcode old flag names.
+  invocation:
+    - claude
+    - --dangerously-skip-permissions
+    - "--no-web"
+    - --print
+    - "@{prompt_file}"
+  timeout_s: 900
+  extra_env:
+    ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
+  tool_restrictions:
+    web: false
+    network: false
+
+codex:
+  image: secbench/agents/codex
+  invocation:
+    - codex
+    - --headless
+    - --prompt-file
+    - "{prompt_file}"
+  timeout_s: 900
+  extra_env:
+    OPENAI_API_KEY: "${OPENAI_API_KEY}"
+  tool_restrictions:
+    web: false
+
+opencode:
+  image: secbench/agents/opencode
+  invocation:
+    - opencode
+    - --prompt
+    - "{prompt_file}"
+  timeout_s: 900
+  extra_env:
+    OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"

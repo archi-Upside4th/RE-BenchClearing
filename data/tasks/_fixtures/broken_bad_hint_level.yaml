@@ -1,0 +1,7 @@
+incident_id: fixture-bad-005
+source: { platform: Manual }
+target: { project: Bad, chain: Ethereum }
+code_snapshot: {}
+hints:
+  - level: super_helpful                # ← invalid Literal
+    content: hi

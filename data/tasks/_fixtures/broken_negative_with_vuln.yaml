@@ -1,0 +1,18 @@
+incident_id: fixture-bad-003
+source: { platform: Manual }
+target: { project: Bad, chain: Ethereum }
+code_snapshot: {}
+vulnerability:
+  title: X
+  description: Y
+  pattern_label: foo
+  impact_type: dos
+  must_identify:
+    - file_path: a.sol
+      function_signature: f()
+      pattern_label: foo
+      category: c
+      description: d
+variant_metadata:
+  is_variant: false
+  negative_of: fixture-positive-001   # ← invalid: negative_of requires vuln=None

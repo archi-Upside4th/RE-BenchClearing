@@ -1,0 +1,20 @@
+incident_id: fixture-negative-001
+source:
+  platform: Manual
+target:
+  project: Fixture Vault Hardened
+  chain: Ethereum
+code_snapshot:
+  code_dir: ./code-negative
+vulnerability: null
+code_location: null
+trigger_condition: null
+repro_context: null
+variant_metadata:
+  is_variant: false
+  parent_incident_id: null
+  variation_strategy: null
+  negative_of: fixture-positive-001
+evaluation_results: null
+hints: null
+success_predicate: null

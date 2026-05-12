@@ -1,0 +1,196 @@
+"""Per-run network-isolation primitives.
+
+`BlockedNetwork` spins up a squid sidecar container exposed on a host port and
+exports an `HTTPS_PROXY` URL. All outbound HTTPS from the harness then routes
+through squid, which enforces the SNI allowlist defined by
+`configs/proxy_allowlist.yaml`.
+
+This is process-level isolation: the harness's own HTTP calls (httpx etc.)
+honor `HTTPS_PROXY`, and the agent — being a Python adapter inside the
+harness — cannot bypass it because the only HTTP client available is the
+shared httpx session.
+
+For CLI agents (claude-code / codex / opencode) that run as separate
+processes inside their own container, the same squid sidecar is shared:
+those containers join the same docker network and use `http://squid:8084`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import socket
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("secbench.network")
+
+try:
+    from docker.errors import NotFound  # type: ignore[import-untyped]
+
+    import docker  # type: ignore[import-untyped]
+
+    DOCKER_OK = True
+except Exception:  # pragma: no cover
+    DOCKER_OK = False
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class DockerDaemonUnavailable(RuntimeError):
+    """Raised when Docker daemon is not reachable but isolation was requested."""
+
+
+@dataclass(slots=True)
+class BlockedNetwork:
+    """Per-run squid sidecar exposing HTTPS_PROXY on a host port.
+
+    Lifecycle is `async with`:
+
+        async with BlockedNetwork(run_id="...", allowlist_dir=Path(...)) as proxy_url:
+            os.environ["HTTPS_PROXY"] = proxy_url
+            ...
+    """
+
+    run_id: str
+    allowlist_dir: Path
+    squid_image: str = "secbench/squid"
+    host_bind: str = "127.0.0.1"
+    network_name: str = field(init=False, default="")
+    host_port: int = field(init=False, default=0)
+    _client: Any = field(init=False, default=None, repr=False)
+    _network: Any = field(init=False, default=None, repr=False)
+    _squid: Any = field(init=False, default=None, repr=False)
+    _proxy_url: str = field(init=False, default="")
+
+    def __post_init__(self) -> None:
+        self.network_name = f"secbench-net-{self.run_id}"
+
+    @property
+    def proxy_url(self) -> str:
+        return self._proxy_url
+
+    async def __aenter__(self) -> str:
+        await self.setup()
+        return self.proxy_url
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.teardown()
+
+    async def setup(self) -> None:
+        if not DOCKER_OK:
+            raise DockerDaemonUnavailable(
+                "docker SDK not importable — install with `uv sync`"
+            )
+        try:
+            self._client = docker.from_env()
+            self._client.ping()
+        except Exception as e:
+            raise DockerDaemonUnavailable(
+                f"docker daemon not reachable: {e}. "
+                "Start Docker Desktop / OrbStack first."
+            ) from e
+
+        # 1. network
+        try:
+            self._network = await asyncio.to_thread(
+                self._client.networks.create,
+                self.network_name,
+                driver="bridge",
+                labels={"secbench": "1", "run_id": self.run_id},
+            )
+        except Exception as e:
+            raise DockerDaemonUnavailable(f"failed to create network: {e}") from e
+
+        # 2. squid sidecar
+        self.host_port = _free_port()
+        port_bindings = {"8084/tcp": (self.host_bind, self.host_port)}
+        # mount RW because the entrypoint writes squid.conf next to the template
+        volumes = {
+            str(self.allowlist_dir.resolve()): {"bind": "/etc/squid", "mode": "rw"},
+        }
+        # docker-py 7.x does not accept `network_aliases` on containers.run; we
+        # set the alias by reconnecting via the low-level API after start.
+        self._squid = await asyncio.to_thread(
+            self._client.containers.run,
+            self.squid_image,
+            name=f"squid-{self.run_id}",
+            detach=True,
+            network=self.network_name,
+            ports=port_bindings,
+            volumes=volumes,
+            labels={
+                "secbench": "1",
+                "run_id": self.run_id,
+                "secbench-role": "squid",
+            },
+        )
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(
+                self._client.api.disconnect_container_from_network,
+                self._squid.id,
+                self.network_name,
+            )
+            await asyncio.to_thread(
+                self._client.api.connect_container_to_network,
+                self._squid.id,
+                self.network_name,
+                aliases=["squid"],
+            )
+
+        # 3. wait for squid to bind the port (best-effort)
+        for _ in range(40):
+            if await asyncio.to_thread(self._port_reachable):
+                break
+            await asyncio.sleep(0.25)
+        else:
+            await self.teardown()
+            raise DockerDaemonUnavailable(
+                f"squid did not become reachable on {self.host_bind}:{self.host_port}"
+            )
+
+        self._proxy_url = f"http://{self.host_bind}:{self.host_port}"
+        logger.info("BlockedNetwork up: %s (squid container %s)", self._proxy_url, self._squid.id[:12])
+
+    def _port_reachable(self) -> bool:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(0.5)
+                s.connect((self.host_bind, self.host_port))
+                return True
+        except Exception:
+            return False
+
+    async def teardown(self) -> None:
+        if not DOCKER_OK:
+            return
+        if self._squid is not None:
+            with contextlib.suppress(NotFound, Exception):
+                await asyncio.to_thread(self._squid.remove, force=True)
+            self._squid = None
+        if self._network is not None:
+            with contextlib.suppress(NotFound, Exception):
+                await asyncio.to_thread(self._network.remove)
+            self._network = None
+        logger.info("BlockedNetwork torn down: %s", self.network_name)
+
+
+def render_allowlist_dir(allowlist_yaml: Path, out_dir: Path) -> Path:
+    """Render the squid allowlist files into a directory squid can mount."""
+
+    from secbench.policy.proxy_config import load_allowlist, write_allowlist_files
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    al = load_allowlist(allowlist_yaml)
+    write_allowlist_files(al, out_dir)
+    # the squid image expects squid.conf.template at /etc/squid; copy it in
+    template_src = Path(__file__).resolve().parent.parent.parent / "docker" / "squid" / "squid.conf.template"
+    if template_src.exists():
+        (out_dir / "squid.conf.template").write_text(template_src.read_text())
+    return out_dir

@@ -1,0 +1,10 @@
+incident_id: fixture-bad-001
+source: { platform: Manual }
+target: { project: Bad, chain: Ethereum }
+code_snapshot: {}
+vulnerability:
+  title: X
+  description: Y
+  pattern_label: foo
+  impact_type: dos
+  must_identify: []          # ← invalid: vuln set but no must_identify

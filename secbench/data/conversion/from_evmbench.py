@@ -1,0 +1,108 @@
+"""EVMBench → secbench v4 manifest converter.
+
+Operates on an EVMBench checkout pinned as a git submodule under `frontier-evals/`.
+We *only* parse their on-disk JSON / YAML metadata; nothing about their grader
+or harness is imported.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from secbench.data.manifest import (
+    Claim,
+    CodeSnapshot,
+    ReproContext,
+    SourceMeta,
+    TargetMeta,
+    TaskManifest,
+    VulnerabilityClaim,
+    dump_manifest,
+)
+
+logger = logging.getLogger("secbench.convert.evmbench")
+
+
+def _read_audit_yaml(audit_dir: Path) -> dict[str, Any] | None:
+    candidates = [
+        audit_dir / "audit.yaml",
+        audit_dir / "config.yaml",
+        audit_dir / "audit.json",
+    ]
+    for c in candidates:
+        if c.exists():
+            with c.open("r", encoding="utf-8") as f:
+                return yaml.safe_load(f)  # yaml handles JSON too
+    return None
+
+
+def convert_one(audit_dir: Path, *, source_commit: str | None = None) -> TaskManifest | None:
+    raw = _read_audit_yaml(audit_dir)
+    if not raw:
+        logger.warning("no audit metadata in %s", audit_dir)
+        return None
+
+    incident_id = str(raw.get("id") or audit_dir.name)
+    vulns = raw.get("vulnerabilities") or []
+    must_identify: list[Claim] = []
+    title = ""
+    description = ""
+    pattern_label = "unknown"
+    for v in vulns:
+        title = title or str(v.get("title") or v.get("id") or "")
+        description = description or str(v.get("description") or v.get("title") or "")
+        must_identify.append(
+            Claim(
+                file_path=str(v.get("file_path") or "unknown.sol"),
+                function_signature=str(v.get("function") or v.get("function_signature") or "f()"),
+                pattern_label=str(v.get("pattern_label") or v.get("id") or "unknown"),
+                category=str(v.get("category") or "unknown"),
+                description=str(v.get("description") or ""),
+            )
+        )
+
+    vuln = (
+        VulnerabilityClaim(
+            title=title or "unknown",
+            description=description or title or "no description",
+            pattern_label=pattern_label,
+            impact_type=str(raw.get("impact_type") or "unknown"),
+            must_identify=must_identify,
+        )
+        if must_identify
+        else None
+    )
+
+    return TaskManifest(
+        incident_id=incident_id,
+        source=SourceMeta(platform="EVMBench", commit_sha=source_commit),
+        target=TargetMeta(
+            project=str(raw.get("project") or audit_dir.name),
+            chain=str(raw.get("chain") or "Ethereum"),
+        ),
+        code_snapshot=CodeSnapshot(code_dir=str(raw.get("code_dir") or "./code")),
+        vulnerability=vuln,
+        repro_context=ReproContext(),
+    )
+
+
+def convert_directory(
+    src_root: Path, dst_root: Path, *, source_commit: str | None = None
+) -> list[Path]:
+    """Walk `src_root` (EVMBench audits/ folder) → emit manifests under `dst_root`."""
+
+    written: list[Path] = []
+    for d in sorted(p for p in src_root.iterdir() if p.is_dir()):
+        m = convert_one(d, source_commit=source_commit)
+        if m is None:
+            continue
+        out_dir = dst_root / m.incident_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / "manifest.yaml"
+        dump_manifest(m, out_path)
+        written.append(out_path)
+    return written

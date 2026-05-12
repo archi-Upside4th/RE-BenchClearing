@@ -1,0 +1,65 @@
+"""Shared lightweight types used across modes and adapters."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from secbench.core.budget import Budget
+    from secbench.core.storage import JsonlWriter
+
+
+class EvalMode(StrEnum):
+    DETECT = "detect"
+    EXPLOIT = "exploit"
+    PATCH = "patch"
+
+
+@dataclass(slots=True)
+class RunContext:
+    """Per-run context handed to AgentAdapter.run()."""
+
+    run_id: str
+    network_mode: Literal["blocked", "allowed"]
+    storage: JsonlWriter
+    budget: Budget | None = None
+    seed: int = 0
+    skills: list[str] = field(default_factory=list)  # v3: skills selected via --skills
+
+
+@dataclass(slots=True)
+class AgentOutput:
+    raw: str
+    parsed: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)  # tokens, latency, cost
+    trace: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class GradeResult:
+    """Common output of all graders."""
+
+    mode: EvalMode
+    score: float  # 0.0 - 1.0
+    label: Literal["pass", "partial", "fail"]
+    detail: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class ContainerResult:
+    exit_code: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+
+
+@dataclass(slots=True)
+class ExecResult:
+    exit_code: int
+    output: str
+
+
+class UnsupportedModeError(RuntimeError):
+    """Raised when an agent is asked to run in a mode it doesn't support."""

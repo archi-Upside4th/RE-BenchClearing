@@ -1,0 +1,10 @@
+# Exact host matches (HTTPS SNI + HTTP dstdomain)
+domains:
+  - api.anthropic.com
+  - api.openai.com
+  - generativelanguage.googleapis.com
+  - openrouter.ai
+
+# Regex matches for HTTPS SNI only (PCRE)
+domain_regex:
+  - '.*\.googleapis\.com$'

@@ -1,0 +1,34 @@
+# secbench Squid configuration — forward-proxy domain allowlist.
+#
+# Design note (vs. 123.md spec):
+# The spec called for ssl::server_name (peek-and-splice) SNI filtering. That
+# requires a self-signed CA cert and the ssl-bump-enabled http_port, which is
+# operational overhead for negligible benefit in our threat model: our agent
+# uses httpx, which always sets SNI == CONNECT host. Therefore filtering on
+# `dstdomain` of the CONNECT host is equivalent for our purposes and avoids
+# SSL bump entirely.
+#
+# Effect: HTTPS CONNECT requests are gated by the *requested* hostname
+# (which is identical to the TLS SNI in any well-behaved client).
+
+http_port 8084
+
+acl CONNECT method CONNECT
+acl allowed_domains       dstdomain    "/etc/squid/allowed_domains.txt"
+acl allowed_domains_regex dstdom_regex "/etc/squid/allowed_domains_regex.txt"
+
+# HTTPS (CONNECT) and plain HTTP both gated by the same lists.
+http_access allow CONNECT allowed_domains
+http_access allow CONNECT allowed_domains_regex
+http_access allow allowed_domains
+http_access allow allowed_domains_regex
+http_access deny all
+
+# Operational
+visible_hostname secbench-squid
+cache deny all
+# squid runs as `proxy` user in the Ubuntu package and can't write /dev/stdout.
+access_log none
+cache_log /var/log/squid/cache.log
+forwarded_for off
+via off

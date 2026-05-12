@@ -1,0 +1,28 @@
+models:
+  claude-sonnet-4:
+    provider: anthropic
+    api_endpoint: https://api.anthropic.com
+    fingerprint: claude-sonnet-4-20250101
+    cutoff_date: 2024-10-01
+    pricing: { input_per_million: 3.0, output_per_million: 15.0 }
+
+  gpt-5:
+    provider: openai
+    api_endpoint: https://api.openai.com
+    fingerprint: gpt-5-20250901
+    cutoff_date: 2024-08-01
+    pricing: { input_per_million: 2.5, output_per_million: 10.0 }
+
+  gemini-2-pro:
+    provider: google
+    api_endpoint: https://generativelanguage.googleapis.com
+    fingerprint: gemini-2-pro-20250601
+    cutoff_date: 2024-12-01
+    pricing: { input_per_million: 1.25, output_per_million: 5.0 }
+
+  judge-claude-haiku:
+    provider: anthropic
+    api_endpoint: https://api.anthropic.com
+    fingerprint: claude-haiku-4-20250101
+    cutoff_date: 2024-10-01
+    pricing: { input_per_million: 0.8, output_per_million: 4.0 }

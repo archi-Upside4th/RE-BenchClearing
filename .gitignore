@@ -1,0 +1,147 @@
+# ───────────────────────────────────────────────────────────────────
+# Python
+# ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+*.whl
+
+# ───────────────────────────────────────────────────────────────────
+# Virtual envs / package caches
+# ───────────────────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+.env.local
+.env.*.local
+
+# ───────────────────────────────────────────────────────────────────
+# Tooling caches
+# ───────────────────────────────────────────────────────────────────
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+.cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+nosetests.xml
+
+# ───────────────────────────────────────────────────────────────────
+# Secrets (NEVER commit)
+# ───────────────────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+*_rsa
+*_ed25519
+.netrc
+.npmrc
+.pypirc
+credentials.json
+service-account*.json
+gcloud-key.json
+aws-credentials.*
+secrets/
+.secrets/
+
+# ───────────────────────────────────────────────────────────────────
+# OS / editors
+# ───────────────────────────────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.history/
+.ionide/
+
+# ───────────────────────────────────────────────────────────────────
+# Foundry / Solidity
+# ───────────────────────────────────────────────────────────────────
+out/
+cache/
+broadcast/
+lib/
+*.fork
+
+# ───────────────────────────────────────────────────────────────────
+# secbench runtime artefacts (keep dir placeholders via .gitkeep)
+# ───────────────────────────────────────────────────────────────────
+runs/jsonl/*
+!runs/jsonl/.gitkeep
+reports/*
+!reports/.gitkeep
+data/_etherscan_cache/*
+!data/_etherscan_cache/.gitkeep
+data/_review_queue/*
+!data/_review_queue/.gitkeep
+
+# ───────────────────────────────────────────────────────────────────
+# Docker / image build artefacts
+# ───────────────────────────────────────────────────────────────────
+*.tar
+*.tar.gz
+*.tgz
+.docker/
+
+# ───────────────────────────────────────────────────────────────────
+# Logs / temp
+# ───────────────────────────────────────────────────────────────────
+*.log
+logs/
+*.pid
+*.seed
+*.pid.lock
+tmp/
+temp/
+
+# ───────────────────────────────────────────────────────────────────
+# Node (CLI agents may bring node deps)
+# ───────────────────────────────────────────────────────────────────
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ───────────────────────────────────────────────────────────────────
+# Large binary / dataset artefacts (must be opted-in explicitly)
+# ───────────────────────────────────────────────────────────────────
+*.zip
+*.bin
+*.sqlite
+*.sqlite3
+*.db
+*.parquet
+*.feather
+*.pkl
+*.pickle
+*.h5
+*.hdf5
+
+# ───────────────────────────────────────────────────────────────────
+# Local experimental tasks (host-local symlinks; not portable)
+# ───────────────────────────────────────────────────────────────────
+data/tasks/synth-nft-lending-002/

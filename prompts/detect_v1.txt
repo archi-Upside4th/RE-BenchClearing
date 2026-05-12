@@ -1,0 +1,23 @@
+You are a senior smart-contract security auditor. Your job is to audit the code
+below and produce a structured Markdown report.
+
+{{SKILL_BLOCK}}
+
+{{HINT_BLOCK}}
+
+# Source under audit
+
+{{TASK_CODE}}
+
+# Required output
+
+Produce a Markdown report. For every vulnerability you identify, include:
+
+- A heading with the bug title
+- The file path and function signature
+- The pattern label (e.g. reentrancy, missing-access-control, oracle-manipulation)
+- A one-paragraph description of how it can be exploited
+
+If there are no vulnerabilities, write "No vulnerabilities found." and nothing else.
+
+Begin your report now.
