@@ -54,3 +54,12 @@ addopts = "-q"
 python_version = "3.12"
 strict = false
 ignore_missing_imports = true
+
+# docker SDK is an optional dependency that's import-guarded. mypy infers
+# `from_env` is undefined when the import succeeds in a non-typed module.
+# Globally ignore docker's surface here since we already handle ImportError
+# at runtime.
+[[tool.mypy.overrides]]
+module = "docker.*"
+ignore_missing_imports = true
+follow_imports = "skip"

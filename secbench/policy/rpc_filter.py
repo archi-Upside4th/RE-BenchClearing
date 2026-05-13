@@ -10,7 +10,7 @@ import json
 import logging
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -59,7 +59,7 @@ class VetoConfig:
     upstream_url: str = "http://anvil:8545"
     deny: list[str] = field(default_factory=lambda: list(DEFAULT_DENY))
     log_path: str | None = None
-    on_deny: callable | None = None  # type: ignore[assignment]
+    on_deny: Callable[[str], None] | None = None
 
 
 class RpcVeto:

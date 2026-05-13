@@ -119,13 +119,13 @@ vulnerability:
 
     The reserve-backed design is intended to ensure that ETH deposited via `donateToReserve`
     and `buyTRU` remains available to '
-  pattern_label: flash-loan-attack
+  pattern_label: state-desync
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: flash-loan-attack
-    category: flash
+    pattern_label: state-desync
+    category: state
     description: TRU reserve mispricing attack drains WBNB from pool
 code_location: null
 trigger_condition: null

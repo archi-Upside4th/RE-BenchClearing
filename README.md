@@ -35,12 +35,18 @@ uv run secbench list-graders     # 5개: claim-match, hybrid, recall-judge, forg
 uv run secbench validate-dataset data/tasks
 
 # 5. noop 에이전트로 sanity (격리 X, 한 줄 끝)
+# 기본 grader는 hybrid + multi-vendor judge라 키가 없으면 LLM 호출이 전부 실패해서
+# fail이 나옵니다. 첫 sanity는 LLM 호출 0인 claim-only 모드로 돌리세요:
 uv run secbench run \
   --agent noop \
-  --task data/tasks/ch-0001 \
+  --task data/tasks/_fixtures/positive_ok.yaml \
   --mode detect \
-  --network allowed
+  --network allowed \
+  --judge claim-only
 # → grade: pass (score=1.000) via hybrid
+
+# API 키 다 있을 때는 multi-vendor로 (기본):
+# uv run secbench run --agent noop --task ... --mode detect --network allowed
 ```
 
 ---

@@ -131,13 +131,13 @@ vulnerability:
 
     This is an accounting / asset-isolation bug in the foreclosure payout calculation.
     The protocol stores multiple loans'
-  pattern_label: unknown
+  pattern_label: state-desync
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: unknown
-    category: unknown
+    pattern_label: state-desync
+    category: state
     description: Loan Foreclosure Drains Pooled ETH Via Global Balance Distribution
 code_location: null
 trigger_condition: null

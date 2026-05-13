@@ -126,6 +126,34 @@ _PATTERN_LABEL_HINTS: tuple[tuple[str, str, int], ...] = (
     # Signature / replay
     ("signature replay", "signature-replay", 4),
     ("replay attack", "signature-replay", 3),
+
+    # Accounting / state-desync — ch-0019-style pooled-balance bugs where the
+    # protocol distributes a global balance rather than a per-position one.
+    ("global balance", "state-desync", 3),
+    ("pooled eth", "state-desync", 3),
+    ("pooled balance", "state-desync", 3),
+    ("global etherbalance", "state-desync", 3),
+    ("balance distribution", "state-desync", 3),
+    ("per-loan", "state-desync", 2),
+    ("accounting flaw", "state-desync", 4),
+    ("accounting error", "state-desync", 4),
+    ("accounting bug", "state-desync", 4),
+    ("foreclosure", "state-desync", 2),
+
+    # Slippage / sandwich
+    ("missing slippage", "missing-slippage-check", 4),
+    ("no slippage", "missing-slippage-check", 4),
+    ("sandwich", "sandwich-attack", 4),
+
+    # First depositor / vault inflation
+    ("first depositor", "first-depositor-inflation", 4),
+    ("inflation attack", "first-depositor-inflation", 4),
+    ("donation attack", "first-depositor-inflation", 4),
+
+    # DoS
+    ("denial of service", "denial-of-service", 4),
+    ("griefing", "denial-of-service", 3),
+    ("gas limit", "denial-of-service", 2),
 )
 
 

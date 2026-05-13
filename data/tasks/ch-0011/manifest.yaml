@@ -59,13 +59,13 @@ vulnerability:
     \ == 0) {\n        return rewardPerTokenStored;\n    }\n\n    return\n       \
     \ rewardPerTokenStored\n        + ((lastTimeRewardApplicable() - lastUpdateTime)\
     \ * rewar"
-  pattern_label: permissionless-transferfrom
+  pattern_label: state-desync
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: permissionless-transferfrom
-    category: permissionless
+    pattern_label: state-desync
+    category: state
     description: PRXVT Staking Transfer Accounting Flaw Drains Reward Pool
 code_location: null
 trigger_condition: null

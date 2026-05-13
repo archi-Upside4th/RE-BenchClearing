@@ -219,7 +219,9 @@ def run(
             proxy_allowlist_path=Path("configs/proxy_allowlist.yaml"),
         ).to_payload(),
     )
-    async def _go() -> object:
+    from secbench.core.types import AgentOutput as _AgentOutput
+
+    async def _go() -> _AgentOutput:
         if network == "blocked" and agent not in ("noop", "empty"):
             # Bring up squid sidecar; route harness HTTPS through it.
             from secbench.core.network import (

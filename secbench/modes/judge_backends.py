@@ -264,7 +264,11 @@ class OpenRouterJudgeBackend(JudgeBackend):
 # --------------------------------------------------------------------------- #
 
 
-_BACKEND_CTORS = {
+# Constructors are heterogeneous (each subclass takes `model_id=`, which is
+# not part of the abstract base's __init__), so type as `Any` rather than
+# `type[JudgeBackend]` to keep mypy quiet without dropping the abstract gate
+# on JudgeBackend itself.
+_BACKEND_CTORS: dict[str, Any] = {
     "claude": ClaudeJudgeBackend,
     "openai": OpenAIJudgeBackend,
     "gemini": GeminiJudgeBackend,
