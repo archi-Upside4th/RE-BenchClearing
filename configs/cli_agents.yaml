@@ -1,5 +1,17 @@
 # CLI-agent invocations are pulled from this file so vendor knobs never live
 # in code. Edit at will — adding a new agent should NOT require touching Python.
+#
+# Security note. CLI agents that disable interactive permission prompts
+# (Claude Code's `--dangerously-skip-permissions`, codex' `--headless`, etc.)
+# rely entirely on container-level isolation for safety. That means:
+#   1. The squid forward-proxy allowlist (configs/proxy_allowlist.yaml) MUST
+#      be tight — no wildcard storage/messaging sinks.
+#   2. The agent container MUST be on an internal=True docker network so it
+#      can only egress via squid (see bench_clear/core/network.py).
+#   3. Bind mounts MUST be read-only for source/manifests and limited to the
+#      run-output directory for writes.
+# Loosening any of those three turns "skip-permissions" into a free pass
+# for prompt-injection-driven exfiltration.
 
 claude-code:
   image: bench-clear/agents/claude-code
@@ -7,7 +19,7 @@ claude-code:
   # Code CLI version before running. Don't hardcode old flag names.
   invocation:
     - claude
-    - --dangerously-skip-permissions
+    - --dangerously-skip-permissions    # see security note at top of file
     - "--no-web"
     - --print
     - "@{prompt_file}"

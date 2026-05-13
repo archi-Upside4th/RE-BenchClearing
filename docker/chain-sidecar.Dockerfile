@@ -1,10 +1,18 @@
 # Anvil sidecar for exploit mode.
 # Listens on :8545. Behind veto (C.2) — agents must never reach it directly.
+#
+# Pinned to a specific tag for reproducibility: anvil behavior drifts
+# between nightlies (gas, impersonateAccount, EOF). Bump deliberately,
+# not silently.
+FROM ghcr.io/foundry-rs/foundry:v1.7.1
 
-FROM ghcr.io/foundry-rs/foundry:latest
-
+# Install healthcheck deps as root, then drop back to the unprivileged
+# `foundry` user shipped by the base image. The previous revision left
+# USER=root for the entrypoint, which meant anvil listened on 0.0.0.0:8545
+# as root — combine with a container escape and that's host-root.
 USER root
 RUN apk add --no-cache curl jq || true
+USER foundry
 
 EXPOSE 8545
 

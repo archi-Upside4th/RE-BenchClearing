@@ -46,3 +46,27 @@ def test_no_proxy_includes_extras() -> None:
     assert "veto" in env["NO_PROXY"].split(",")
     assert "anvil" in env["NO_PROXY"].split(",")
     assert "localhost" in env["NO_PROXY"].split(",")
+
+
+@pytest.mark.asyncio
+async def test_run_network_is_internal(tmp_path) -> None:
+    """Egress must go through squid only — verify the docker network is
+    created with internal=True so containers have no direct internet route.
+
+    This is a regression test for the audit finding that RunNetwork used to
+    create a default bridge with NAT, letting agents bypass the allowlist
+    whenever blocked=False slipped through.
+    """
+
+    net = RunNetwork(run_id="t-internal", blocked=False)
+    await net.setup()
+    try:
+        # docker SDK exposes the attrs dict; the IPAM/Internal field on the
+        # network reflects the create-time flag.
+        details = net._network.attrs
+        assert details.get("Internal") is True, (
+            "RunNetwork must be internal=True so agents can't NAT-egress "
+            "directly to the host network."
+        )
+    finally:
+        await net.teardown()

@@ -22,7 +22,12 @@ sync-evmbench:
 	uv run python -m bench_clear.data.conversion.from_evmbench
 
 docker-runner:
-	docker build -f docker/runner.Dockerfile -t bench-clear/runner --build-arg FOUNDRY_SHA= .
+	docker build -f docker/runner.Dockerfile -t bench-clear/runner .
+
+# Override the pinned foundry release explicitly:
+#   make docker-runner-pin FOUNDRY_VERSION=v1.7.2
+docker-runner-pin:
+	docker build -f docker/runner.Dockerfile -t bench-clear/runner --build-arg FOUNDRY_VERSION=$(FOUNDRY_VERSION) .
 
 docker-squid:
 	docker build -f docker/squid.Dockerfile -t bench-clear/squid docker/

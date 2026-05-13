@@ -1,10 +1,17 @@
-# Exact host matches (HTTPS SNI + HTTP dstdomain)
+# Exact host matches (HTTPS SNI + HTTP dstdomain).
+# Keep this list MINIMAL — every entry is a potential exfiltration sink for a
+# compromised agent. Add a new model provider only after auditing whether the
+# same host also serves general-purpose storage / messaging (Google Cloud,
+# AWS, etc.). Wildcard regex is intentionally absent below.
 domains:
   - api.anthropic.com
   - api.openai.com
-  - generativelanguage.googleapis.com
+  - generativelanguage.googleapis.com   # Gemini API only — NOT *.googleapis.com
   - openrouter.ai
 
-# Regex matches for HTTPS SNI only (PCRE)
-domain_regex:
-  - '.*\.googleapis\.com$'
+# Regex matches for HTTPS SNI only (PCRE).
+# Intentionally empty. The previous entry `.*\.googleapis\.com$` exposed
+# Google Cloud Storage / Drive / Pub/Sub as one-shot exfil sinks for any
+# agent with a free GCP token. If you reintroduce a regex, prove it can't
+# match a writable bucket / messaging endpoint.
+domain_regex: []

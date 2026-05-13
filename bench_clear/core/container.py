@@ -54,10 +54,16 @@ class RunNetwork:
         if not DOCKER_OK:
             raise RuntimeError("docker SDK not available — install with `uv sync`")
         self._client = docker.from_env()
+        # Always create an *internal* docker network. The squid forward-proxy
+        # is the ONLY way out — agent containers have no route to the host
+        # network or the internet. The previous default (`internal=False`)
+        # silently gave agents NAT-based egress whenever the harness chose
+        # the non-blocked path, defeating the allowlist.
         self._network = await asyncio.to_thread(
             self._client.networks.create,
             self.network_name,
             driver="bridge",
+            internal=True,
             labels={"bench_clear": "1", "run_id": self.run_id},
         )
         if self.blocked:
@@ -77,6 +83,13 @@ class RunNetwork:
             network=self.network_name,
             network_aliases=["squid"],
             volumes=volumes,
+            # Cap squid resource usage so a malformed allowlist or DoS-style
+            # request burst can't OOM the host.
+            mem_limit="512m",
+            nano_cpus=1_000_000_000,  # 1 vCPU
+            pids_limit=256,
+            cap_drop=["ALL"],
+            cap_add=["NET_BIND_SERVICE"],
             labels={"bench_clear": "1", "run_id": self.run_id, "bench-clear-role": "squid"},
         )
 

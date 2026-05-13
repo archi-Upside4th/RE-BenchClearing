@@ -1,9 +1,15 @@
 # Agent + grader base image.
-# Build with: docker build -f docker/runner.Dockerfile -t bench-clear/runner --build-arg FOUNDRY_SHA=<sha> .
+# Build with: docker build -f docker/runner.Dockerfile -t bench-clear/runner
+# Override foundry version with: --build-arg FOUNDRY_VERSION=<tag-or-sha>
+# (e.g. --build-arg FOUNDRY_VERSION=v1.7.1, or a 40-char commit SHA).
 
 FROM python:3.12-slim
 
-ARG FOUNDRY_SHA=""
+# Pin foundry to a known release by default. Reproducibility requires this:
+# anvil semantics drift between nightlies (gas accounting, impersonate
+# behaviour, EOF rules). If you need a different version, override at build
+# time — don't change the default casually.
+ARG FOUNDRY_VERSION="v1.7.1"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
@@ -20,13 +26,19 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
-# Foundry (pinned commit via FOUNDRY_SHA build arg)
+# Foundry (pinned — see FOUNDRY_VERSION above)
 RUN curl -L https://foundry.paradigm.xyz | bash
 ENV PATH="/root/.foundry/bin:${PATH}"
-RUN foundryup ${FOUNDRY_SHA:+--commit ${FOUNDRY_SHA}}
+# foundryup understands either a SemVer tag (--version v1.7.1) or a commit
+# SHA (--commit <sha>). Pick the right flag based on the value shape.
+RUN if echo "${FOUNDRY_VERSION}" | grep -Eq '^[0-9a-f]{40}$'; then \
+        foundryup --commit "${FOUNDRY_VERSION}"; \
+    else \
+        foundryup --version "${FOUNDRY_VERSION}"; \
+    fi
 
-# Slither
-RUN pip install --no-cache-dir slither-analyzer
+# Slither — pin to a known release for reproducibility.
+RUN pip install --no-cache-dir slither-analyzer==0.10.4
 
 # Non-root user
 RUN useradd --create-home --shell /bin/bash runner \
