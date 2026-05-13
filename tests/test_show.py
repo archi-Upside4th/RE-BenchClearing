@@ -150,8 +150,7 @@ def test_show_run_renders_without_error(tmp_path: Path) -> None:
     out = console.export_text()
     assert "single" in out                # run id
     assert "test-agent" in out
-    # Label rendered in Korean now ("partial" → "부분 통과").
-    assert "부분 통과" in out
+    assert "partial" in out                # label rendered as-is
     assert "fake:m1" in out                # backend appears in per-backend votes
     assert "synthetic vote 1" in out
 
@@ -179,12 +178,11 @@ def test_show_runs_table_renders_multiple_runs(tmp_path: Path) -> None:
     out = console.export_text()
     assert "r1" in out
     assert "r2" in out
-    # Labels rendered in Korean.
-    assert "통과" in out
-    assert "실패" in out
-    # aggregate footer present (now in Korean: "합계: ... 평균 점수=...")
-    assert "합계" in out
-    assert "평균 점수" in out
+    assert "pass" in out
+    assert "fail" in out
+    # aggregate footer present ("totals: ... avg score=...")
+    assert "totals" in out
+    assert "avg score" in out
 
 
 def test_show_runs_table_with_one_bad_run(tmp_path: Path) -> None:
