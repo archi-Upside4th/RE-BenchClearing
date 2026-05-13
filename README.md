@@ -45,49 +45,190 @@ uv run secbench run \
 
 ---
 
-## 2. CLI 명령
+## 2. CLI 명령 — 전체 옵션 레퍼런스
+
+### 글로벌 옵션 (모든 명령에 적용)
+
+```
+-v, --verbose             # verbose 로그 (현재는 placeholder)
+--help                    # 명령별 도움말
+```
+
+### 명령 목록
 
 | 명령 | 동작 |
 |---|---|
 | `secbench validate-dataset <path>` | manifest 스키마 + 교차 참조 검증 |
-| `secbench list-agents` | 등록된 에이전트 ID 목록 |
-| `secbench list-graders` | 등록된 grader ID 목록 |
+| `secbench list-agents` | 등록된 에이전트 ID 목록 (11개) |
+| `secbench list-graders` | 등록된 grader ID 목록 (5개) |
 | `secbench run` | 단일 (agent, task, mode) trial 실행 + 자동 grading |
 | `secbench batch` | split YAML의 task 다수를 N trial씩 fan-out |
 | `secbench convert-clarahacks` | ReEVMBench ClaraHacks dataset → secbench manifest |
 | `secbench convert-evmbench` | EVMBench `audits/` → secbench manifest (patch_path_mapping까지 추출) |
 
-### `secbench run` 옵션
+### `secbench run`
 
 ```
---agent <name>          # noop / empty / claude-detect / openai-detect / gemini-detect / openrouter-detect / claude-exploit / openai-exploit / claude-code / codex-cli / opencode
---task <path>           # 디렉터리 또는 manifest.yaml 경로
---mode detect|exploit|patch
---network blocked|allowed   # blocked면 squid 사이드카 자동 기동
---seed <int>            # 랜덤 시드
---run-id <str>          # 명시적 run id (생략 시 uuid)
---grader <name>         # 기본값: detect→hybrid, exploit→forge-test, patch→patch-string
---no-grade              # grading 단계 건너뛰기 (raw agent_output만)
---judge <mode>          # detect mode 한정 — multi-vendor (Claude+GPT+Gemini 평균, 기본) / stub (오프라인) / claim-only (LLM 호출 없이 deterministic만)
---judge-ensemble <name> # configs/judges.yaml의 ensemble 이름 (default/cheap/paranoid)
+--agent <name>                 # 필수. noop / empty / claude-detect / openai-detect /
+                               #       gemini-detect / openrouter-detect /
+                               #       claude-exploit / openai-exploit /
+                               #       claude-code / codex-cli / opencode
+--task <path>                  # 필수. 디렉터리 또는 manifest.yaml 경로
+--mode detect|exploit|patch    # 기본 detect
+--network blocked|allowed      # 기본 blocked. blocked면 squid 사이드카 자동 기동
+--seed <int>                   # 기본 0. 랜덤 시드
+--run-id <str>                 # 명시적 run id. 생략 시 uuid 자동 생성
+--grader <name>                # grader 명시. 기본: mode별 자동 선택
+                               #   detect  → hybrid
+                               #   exploit → forge-test
+                               #   patch   → patch-string
+--no-grade                     # grading 단계 건너뛰기 (raw agent_output만 기록)
+--judge <mode>                 # detect 한정. 기본 multi-vendor.
+                               #   multi-vendor  Claude+GPT+Gemini ensemble 평균
+                               #   stub          오프라인 (CI/테스트)
+                               #   claim-only    LLM 호출 0, deterministic ClaimMatch만
+--judge-ensemble <name>        # 기본 default. configs/judges.yaml에 정의된 이름
+                               #   default       Claude + OpenAI + Gemini (cross-vendor)
+                               #   cheap         Gemini만 (프로토타이핑)
+                               #   paranoid      top-tier 3-vendor (claude-opus / gpt-5 / gemini-2.5-pro)
+                               #   available-keys Gemini + OpenRouter 2 routes (Anthropic/OpenAI 키 없을 때)
 ```
 
-### `secbench batch` 옵션
+### `secbench batch`
+
+`run`의 fan-out 버전 — split YAML의 task 전부를 N trial씩 돌립니다.
+`run`이 받는 모든 grading 옵션을 그대로 전달합니다 (`v0.2.0+`):
 
 ```
---agent <name>          # 위 list-agents 중 하나
---split <path>          # YAML 파일 ({split: [ch-0001, ...]})
---mode detect|exploit|patch
---network blocked|allowed
---trials <int>          # task당 반복 횟수 (기본 1)
---dataset-root <path>   # 기본 data/tasks
---seed-base <int>       # seed = seed_base + trial_idx
---run-id-prefix <str>   # 기본 batch-<timestamp>
+--agent <name>                 # 필수
+--split <path>                 # 필수. YAML 파일 ({split: [ch-0001, ...]})
+--mode detect|exploit|patch    # 기본 detect
+--network blocked|allowed      # 기본 blocked
+--trials <int>                 # task당 반복 횟수, 기본 1
+--dataset-root <path>          # 기본 data/tasks. manifest 검색 root
+--seed-base <int>              # seed = seed_base + trial_idx, 기본 0
+--run-id-prefix <str>          # 기본 'batch-<timestamp>'
+--grader <name>                # run과 동일
+--no-grade                     # run과 동일
+--judge <mode>                 # run과 동일
+--judge-ensemble <name>        # run과 동일
+```
+
+### `secbench convert-clarahacks`
+
+```
+--src <path>                   # 필수. ReEVMBench clarahacks root
+--dst <path>                   # 기본 data/tasks. 출력 디렉터리
+--only <ch-id>                 # ch-XXXX allow-list (반복 사용 가능, 생략 시 전부)
+```
+
+예시:
+```bash
+# 전체 변환
+uv run secbench convert-clarahacks --src /path/to/ReEVMBench --dst data/tasks
+
+# 특정 사고만
+uv run secbench convert-clarahacks --src ... --only ch-0001 --only ch-0007 --only ch-0015
+```
+
+### `secbench convert-evmbench`
+
+```
+--src <path>                   # 필수. EVMBench audits/ root
+--dst <path>                   # 기본 data/tasks
+--source-commit <sha>          # EVMBench source commit SHA (수동 pin용)
 ```
 
 ---
 
-## 3. 격리(blocked) 모드 동작
+## 3. 환경 변수 (.env)
+
+`secbench.core.dotenv.load_dotenv()`가 CLI 시작 시 자동 호출됩니다.
+
+### API 키 (vendor별)
+
+```
+ANTHROPIC_API_KEY=sk-ant-...        # Claude detect/exploit 어댑터 + Claude judge
+OPENAI_API_KEY=sk-...               # OpenAI detect/exploit 어댑터 + OpenAI judge
+GEMINI_API_KEY=AIzaSy...            # Gemini detect 어댑터 + Gemini judge
+OPENROUTER_API_KEY=sk-or-v1-...     # OpenRouter detect 어댑터 + OpenRouter judge route
+```
+
+### 모델 ID 오버라이드 (vendor lock-in 회피)
+
+코드의 `model_id` ClassVar 기본값을 env로 덮어쓸 수 있습니다.
+
+```
+# Detect / Exploit 에이전트용
+SECBENCH_CLAUDE_MODEL=claude-sonnet-4-5
+SECBENCH_OPENAI_MODEL=gpt-5
+SECBENCH_GEMINI_MODEL=gemini-2.0-flash
+SECBENCH_OPENROUTER_MODEL=openai/gpt-oss-120b:free
+
+# Judge 백엔드용 (별도)
+SECBENCH_CLAUDE_JUDGE_MODEL=claude-sonnet-4-5
+SECBENCH_OPENAI_JUDGE_MODEL=gpt-5
+SECBENCH_GEMINI_JUDGE_MODEL=gemini-2.5-flash
+SECBENCH_OPENROUTER_JUDGE_MODEL=openai/gpt-oss-120b:free
+```
+
+> Agent용과 Judge용을 분리해둔 이유: detect agent가 gpt-5를 쓰면서 self-judge bias를
+> 피하려면 judge에서 GPT를 빼야 하는데, 모델 ID가 같으면 env로 분리가 안 됨. agent와
+> judge 모델을 독립적으로 잡을 수 있도록 두 변수군을 분리.
+
+---
+
+## 4. configs/ 파일
+
+코드에 박혀있던 vendor/모델/플래그를 모두 YAML로 분리 — 코드 변경 없이 실험 조건을 갈아낄 수 있습니다.
+
+| 파일 | 용도 |
+|---|---|
+| `configs/judges.yaml` | LLM judge ensemble (default / cheap / paranoid / available-keys) |
+| `configs/proxy_allowlist.yaml` | squid가 허용할 외부 도메인 목록 |
+| `configs/cli_agents.yaml` | CLI 에이전트 (claude-code/codex/opencode)의 image + invocation + tool restriction |
+| `configs/models.yaml` | API 어댑터의 모델 ID 매핑 (env override 없을 때 fallback) |
+| `configs/budget.yaml` | per-run daily_limit_usd / total_limit_usd + 모델별 단가 |
+| `configs/experiment.yaml` | 실험 메타 (seed_base, trials, agents, splits 묶음) |
+| `configs/etherscan.yaml` | Etherscan API 키 + rate limit 설정 (contamination 분석용) |
+
+### `configs/judges.yaml` 예시
+
+```yaml
+default:                                  # cross-vendor 3-judge (기본)
+  - { vendor: claude, model: claude-sonnet-4-5 }
+  - { vendor: openai, model: gpt-5 }
+  - { vendor: gemini, model: gemini-2.0-flash }
+
+cheap:                                    # 프로토타이핑용 single-judge
+  - { vendor: gemini, model: gemini-2.0-flash }
+
+paranoid:                                 # 최상위 모델 3개
+  - { vendor: claude, model: claude-opus-4-1 }
+  - { vendor: openai, model: gpt-5 }
+  - { vendor: gemini, model: gemini-2.5-pro }
+
+available-keys:                           # Anthropic/OpenAI 키 없을 때
+  - { vendor: gemini, model: gemini-2.5-flash }
+  - { vendor: openrouter, model: openai/gpt-oss-120b:free }
+  - { vendor: openrouter, model: meta-llama/llama-3.3-70b-instruct:free }
+```
+
+### `configs/proxy_allowlist.yaml` 예시
+
+```yaml
+domains:                                  # 정확 일치 (HTTP + HTTPS CONNECT)
+  - api.anthropic.com
+  - api.openai.com
+  - generativelanguage.googleapis.com
+  - openrouter.ai
+domain_regex:                             # PCRE
+  - '.*\.googleapis\.com$'
+```
+
+---
+
+## 5. 격리(blocked) 모드 동작
 
 `--network blocked` + non-baseline 에이전트 조합 시:
 
@@ -97,21 +238,9 @@ uv run secbench run \
 3. secbench/squid 컨테이너를 위 네트워크에 띄우고 host 포트(random 127.0.0.1:N)에 노출
 4. 호스트 환경변수 HTTPS_PROXY=http://127.0.0.1:N 주입 → harness 내부 httpx가 사용
 5. CLI 에이전트(claude-code/codex/opencode)는 squid와 같은 docker network에 합류 +
-   HTTPS_PROXY=http://squid:8084 환경변수 주입 (N-15)
+   HTTPS_PROXY=http://squid:8084 환경변수 주입
 6. squid가 dstdomain CONNECT 필터로 허용 도메인만 통과
 7. 에이전트 종료 시 컨테이너 + 네트워크 자동 정리
-```
-
-allowlist는 `configs/proxy_allowlist.yaml`에서 관리:
-
-```yaml
-domains:                                # 정확 일치 (HTTP + HTTPS CONNECT)
-  - api.anthropic.com
-  - api.openai.com
-  - generativelanguage.googleapis.com
-  - openrouter.ai
-domain_regex:                           # PCRE
-  - '.*\.googleapis\.com$'
 ```
 
 **실제 격리 검증 증거**: `runs/jsonl/openrouter-clean-001.jsonl`은 OpenRouter 호출이
@@ -121,7 +250,60 @@ squid 사이드카(127.0.0.1:N)를 통해 라우팅된 trial 1개의 6개 이벤
 
 ---
 
-## 4. 새 task 추가
+## 6. Detect 모드 채점 정책
+
+**기본**: cross-vendor 3-judge ensemble (`--judge multi-vendor`) — Claude /
+OpenAI / Gemini가 같은 prompt에 각각 투표하고 평균낸 점수가 canonical score.
+Positive task(취약점 식별)와 Negative task(false-positive 안 했는지) 모두
+LLM ensemble을 통과합니다.
+
+- 1.0 (3/3) → `pass`
+- 2/3 또는 1/3 → `partial`
+- 0.0 → `fail`
+
+deterministic `ClaimMatchGrader`는 **gate가 아니라 auxiliary signal**입니다.
+strong PASS(file basename + 함수명 동시 hit, negation 가드 통과)만
+deterministic match로 기록하고, 결과는 `grade.detail.claim_match`에 저장됩니다.
+`claim_judge_agreement: false`가 보이면 LLM judge와 deterministic이 어긋난
+케이스 — judge calibration 분석에 활용.
+
+### 자주 쓰는 조합
+
+```bash
+# 실험 — 3-vendor 기본
+secbench run --agent claude-detect --task data/tasks/ch-0001 \
+  --mode detect --judge multi-vendor --judge-ensemble default
+
+# 프로토타이핑 — Gemini 한 개만 (저렴)
+secbench run ... --judge multi-vendor --judge-ensemble cheap
+
+# CI / 로컬 dev — LLM 0콜
+secbench run ... --judge claim-only
+
+# Anthropic/OpenAI 키 없을 때
+secbench run ... --judge multi-vendor --judge-ensemble available-keys
+
+# Top-tier 모델 3개 평균
+secbench run ... --judge multi-vendor --judge-ensemble paranoid
+```
+
+### API credit 받았을 때 교체
+
+vendor lock-in 회피 설계 — 코드 변경 0으로 vendor를 갈아낄 수 있습니다.
+
+```bash
+# .env에 키 추가/교체만 하면 끝
+ANTHROPIC_API_KEY=sk-ant-xxx
+OPENAI_API_KEY=sk-xxx
+GEMINI_API_KEY=AIzaSy-xxx
+
+# 그리고 default ensemble (이미 Claude+OpenAI+Gemini로 설정됨) 그대로 사용:
+secbench run ... --judge multi-vendor          # --judge-ensemble default가 기본
+```
+
+---
+
+## 7. 새 task 추가
 
 최소 케이스 — manifest 하나 + 소스 디렉터리만 추가:
 
@@ -180,7 +362,7 @@ n = make_trusted_callee_negative(parent_manifest)      # trusted-callee 음성 (
 
 ---
 
-## 5. 외부 데이터셋 가져오기
+## 8. 외부 데이터셋 가져오기
 
 ### ClaraHacks (ReEVMBench)
 
@@ -189,6 +371,9 @@ uv run secbench convert-clarahacks \
   --src /path/to/ReEVMBench \
   --dst data/tasks
 # 27개 ch-XXXX 사고가 data/tasks/ 아래 manifest로 생성됨
+
+# 특정 사고만 필터
+uv run secbench convert-clarahacks --src ... --only ch-0001 --only ch-0007
 ```
 
 ### EVMBench (OpenAI Frontier Evals 어댑테이션)
@@ -203,7 +388,10 @@ git submodule update --init --remote frontier-evals
 uv run secbench convert-evmbench --src frontier-evals/audits --dst data/tasks
 
 # 옵션 B: 외부 checkout 직접 지정
-uv run secbench convert-evmbench --src /path/to/EVMBench/audits --dst data/tasks
+uv run secbench convert-evmbench \
+  --src /path/to/EVMBench/audits \
+  --dst data/tasks \
+  --source-commit 4240445e         # 출처 commit pin (선택)
 ```
 
 ReEVMBench audits 41개에 대해 변환 + validate 통과 확인 완료
@@ -211,7 +399,7 @@ ReEVMBench audits 41개에 대해 변환 + validate 통과 확인 완료
 
 ---
 
-## 6. 새 에이전트 추가
+## 9. 새 에이전트 추가
 
 API 기반(detect) 에이전트:
 
@@ -243,61 +431,7 @@ CLI 기반(detect+exploit) 에이전트는 `BaseCliAgent` 상속 + `configs/cli_
 
 ---
 
-## 7. Detect 모드 채점 정책
-
-**기본**: cross-vendor 3-judge ensemble (`--judge multi-vendor`) — Claude /
-OpenAI / Gemini가 같은 prompt에 각각 투표하고 평균낸 점수가 canonical score.
-Positive task(취약점 식별)와 Negative task(false-positive 안 했는지) 모두
-LLM ensemble을 통과합니다.
-
-- 1.0 (3/3) → `pass`
-- 2/3 또는 1/3 → `partial`
-- 0.0 → `fail`
-
-deterministic `ClaimMatchGrader`는 **gate가 아니라 auxiliary signal**입니다.
-strong PASS(file basename + 함수명 동시 hit, negation 가드 통과)만
-deterministic match로 기록하고, 결과는 `grade.detail.claim_match`에 저장됩니다.
-`claim_judge_agreement: false`가 보이면 LLM judge와 deterministic이 어긋난
-케이스 — judge calibration 분석에 활용.
-
-### API credit 교체
-
-vendor lock-in 회피 설계 — 코드 변경 0으로 vendor를 갈아낄 수 있습니다.
-
-```bash
-# .env에 키 추가/교체만 하면 됨
-ANTHROPIC_API_KEY=sk-ant-xxx
-OPENAI_API_KEY=sk-xxx
-GEMINI_API_KEY=AIzaSy-xxx
-
-# 모델만 바꾸려면 env override
-SECBENCH_CLAUDE_JUDGE_MODEL=claude-opus-4-1
-SECBENCH_OPENAI_JUDGE_MODEL=gpt-5
-SECBENCH_GEMINI_JUDGE_MODEL=gemini-2.5-pro
-# 또는 configs/judges.yaml의 `paranoid` ensemble 사용:
-# secbench run ... --judge-ensemble paranoid
-```
-
-```yaml
-# configs/judges.yaml — vendor lock-in 방지
-default:                        # cross-vendor 3-judge (기본)
-  - { vendor: claude, model: claude-sonnet-4-5 }
-  - { vendor: openai, model: gpt-5 }
-  - { vendor: gemini, model: gemini-2.0-flash }
-cheap:                          # 프로토타이핑용 1-judge
-  - { vendor: gemini, model: gemini-2.0-flash }
-paranoid:                       # 최상위 모델 3개
-  - { vendor: claude, model: claude-opus-4-1 }
-  - { vendor: openai, model: gpt-5 }
-  - { vendor: gemini, model: gemini-2.5-pro }
-```
-
-CI나 비용 0으로 돌리고 싶을 땐 `--judge claim-only` — deterministic
-ClaimMatch만 사용하고 LLM 호출 0.
-
----
-
-## 8. 결과 조회 & 리더보드
+## 10. 결과 조회 & 리더보드
 
 모든 run 이벤트는 append-only JSONL로 `runs/jsonl/<run_id>.jsonl`에 저장됩니다.
 이벤트 종류: `run_start`, `repro`, `network_blocked_up`, `agent_output`, `grade`,
@@ -342,7 +476,7 @@ print(write_leaderboard('reports/leaderboard.md'))
 
 ---
 
-## 9. 디렉터리 구조
+## 11. 디렉터리 구조
 
 ```
 secbench/                  # Python 패키지
@@ -363,21 +497,22 @@ data/splits/               # YAML splits (by_difficulty, no_hints, smoke, ...)
 runs/jsonl/                # append-only run logs
 reports/                   # leaderboard / figures
 scripts/                   # oneshot 격리 검증, requirements export
-tests/                     # pytest 슈트 (95 passed)
+tests/                     # pytest 슈트 (99 passed)
 docs/                      # architecture / adding_a_task / adding_an_agent
 .gitmodules                # frontier-evals submodule (update=none, advisory)
+.env                       # API 키 + 모델 ID override (gitignored, chmod 600 권장)
 requirements.txt           # uv export, universal sys_platform-marked
 requirements-dev.txt       # 위 + pytest/ruff/mypy
 ```
 
 ---
 
-## 10. 개발 워크플로우
+## 12. 개발 워크플로우
 
 ```bash
 make lint                            # ruff check + format check
 make format                          # ruff format 자동 수정
-make test                            # pytest (95 passed)
+make test                            # pytest (99 passed)
 make clean                           # 캐시 정리
 make docker-all                      # 모든 docker 이미지 빌드 (runner + squid + chain-sidecar + 3 CLI agents)
 bash scripts/export_requirements.sh  # pyproject.toml 수정 후 pip 호환 lock 재생성
@@ -385,13 +520,13 @@ bash scripts/export_requirements.sh  # pyproject.toml 수정 후 pip 호환 lock
 
 ---
 
-## 11. 기존 EVMBench와의 차이점 / 미구현 항목
+## 13. 기존 EVMBench와의 차이점 / 미구현 항목
 
 - 기존 EVMBench와 다르게 설계한 부분은 `DIFF_FROM_EVMBENCH.md` 참고
 - 일부러 또는 시간 제약으로 빼둔 부분은 `NOT_IMPLEMENTED.md` 참고
 
 ---
 
-## 12. 라이선스
+## 14. 라이선스
 
 Apache-2.0.

@@ -370,6 +370,21 @@ def batch(
         str | None,
         typer.Option(help="explicit prefix; default: 'batch-<timestamp>'"),
     ] = None,
+    grader: Annotated[
+        str | None,
+        typer.Option(help="grader name; default: hybrid/forge-test/patch-string by mode"),
+    ] = None,
+    no_grade: Annotated[bool, typer.Option(help="skip grading")] = False,
+    judge: Annotated[
+        str,
+        typer.Option(
+            help="judge backend: 'multi-vendor' (Claude+GPT+Gemini ensemble), 'stub' (offline), 'claim-only' (no LLM)",
+        ),
+    ] = "multi-vendor",
+    judge_ensemble: Annotated[
+        str,
+        typer.Option(help="named ensemble in configs/judges.yaml (default/cheap/paranoid/available-keys)"),
+    ] = "default",
 ) -> None:
     """Fan out `agent` over every task in `split` for `trials` trials each."""
 
@@ -398,7 +413,8 @@ def batch(
         for k in range(trials):
             rid = f"{prefix}-{tid}-t{k}"
             try:
-                # Reuse `run`'s logic by direct invocation.
+                # Reuse `run`'s logic by direct invocation. Pass through
+                # every grading-relevant option so batch == repeated run.
                 run(
                     agent=agent,
                     task=task_dir,
@@ -406,6 +422,10 @@ def batch(
                     network=network,
                     seed=seed_base + k,
                     run_id=rid,
+                    grader=grader,
+                    no_grade=no_grade,
+                    judge=judge,
+                    judge_ensemble=judge_ensemble,
                 )
                 n_ok += 1
             except typer.Exit as e:
