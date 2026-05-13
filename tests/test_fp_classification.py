@@ -7,6 +7,10 @@ flag for downstream analysis.
 Phase 2: `bench_clear.analysis.confusion.build_confusion_matrix` aggregates
 grade events into agent × mode confusion rows with TP / FP / FN / TN
 counts plus precision / recall / fp_rate / accuracy.
+
+The judge cache is auto-disabled module-wide via tests/conftest.py
+because the cache key (sha256(prompt+model_id)) collides for stub
+backends that share name/model_id.
 """
 
 from __future__ import annotations

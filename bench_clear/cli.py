@@ -191,12 +191,19 @@ def run(
         str,
         typer.Option(help="named ensemble in configs/judges.yaml (default/cheap/paranoid)"),
     ] = "default",
+    no_judge_cache: Annotated[
+        bool,
+        typer.Option(help="bypass the on-disk judge response cache for this run"),
+    ] = False,
     show: Annotated[
         bool,
         typer.Option(help="print detailed result table after run completes"),
     ] = True,
 ) -> None:
     """Run a single (agent, task, mode) trial."""
+
+    if no_judge_cache:
+        os.environ["BENCH_CLEAR_NO_JUDGE_CACHE"] = "1"
 
     if network not in ("blocked", "allowed"):
         typer.secho(f"network must be blocked|allowed, got {network!r}", fg="red", err=True)
@@ -441,12 +448,19 @@ def batch(
         str,
         typer.Option(help="named ensemble in configs/judges.yaml (default/cheap/paranoid/available-keys)"),
     ] = "default",
+    no_judge_cache: Annotated[
+        bool,
+        typer.Option(help="bypass the on-disk judge response cache for this batch"),
+    ] = False,
     show: Annotated[
         bool,
         typer.Option(help="print one-row-per-run summary table after batch completes"),
     ] = True,
 ) -> None:
     """Fan out `agent` over every task in `split` for `trials` trials each."""
+
+    if no_judge_cache:
+        os.environ["BENCH_CLEAR_NO_JUDGE_CACHE"] = "1"
 
     ids = _resolve_split(split)
     if not ids:

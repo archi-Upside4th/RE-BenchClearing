@@ -399,8 +399,21 @@ class RecallJudge(Grader):
         verdict = "miss"
         matched = False
         rationale = ""
+        cache_hit = False
         try:
-            raw = backend.complete(prompt)
+            from bench_clear.modes import judge_cache
+
+            model_for_cache = str(
+                getattr(backend, "model_id", None)
+                or getattr(backend, "name", type(backend).__name__)
+            )
+            cached = judge_cache.get(prompt, model_for_cache)
+            if cached is not None:
+                raw = cached.response
+                cache_hit = True
+            else:
+                raw = backend.complete(prompt)
+                judge_cache.put(prompt, model_for_cache, raw)
             parsed = json.loads(raw)
             v = parsed.get("verdict")
             if v in ("match", "FP", "miss"):
@@ -450,6 +463,10 @@ class RecallJudge(Grader):
         base = getattr(backend, "name", type(backend).__name__)
         model = getattr(backend, "model_id", None)
         label = f"{base}:{model}" if model else base
+        if cache_hit:
+            # Mark visibly in the rationale so `bench-clear show` reflects
+            # which votes came from cache vs a fresh API call.
+            rationale = f"[cache hit] {rationale}"
         return matched, rationale, label, verdict
 
     def grade(self, task: Task, output: AgentOutput) -> GradeResult:

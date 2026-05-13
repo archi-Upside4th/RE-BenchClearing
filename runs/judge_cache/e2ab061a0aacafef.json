@@ -1,0 +1,6 @@
+{
+  "model_id": "verdict-stub",
+  "prompt_sha256": "e2ab061a0aacafef",
+  "response": "{\"verdict\": \"match\", \"rationale\": \"stub\"}",
+  "stored_at": "2026-05-13T23:02:25+0900"
+}
