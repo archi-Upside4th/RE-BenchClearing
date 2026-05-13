@@ -30,3 +30,11 @@ paranoid:                       # all three at top tier — slow + expensive
     model: gpt-5
   - vendor: gemini
     model: gemini-2.5-pro
+
+available-keys:                 # for environments with only Gemini + OpenRouter keys
+  - vendor: gemini
+    model: gemini-2.5-flash
+  - vendor: openrouter
+    model: openai/gpt-oss-120b:free
+  - vendor: openrouter
+    model: meta-llama/llama-3.3-70b-instruct:free

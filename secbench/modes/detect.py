@@ -186,6 +186,10 @@ def _match_one(claim: Claim, report: str) -> tuple[bool, str, dict[str, bool]]:
         kind = "weak:file+pattern"
     elif fn_hit and pat_hit:
         kind = "weak:function+pattern"
+    elif file_hit:
+        kind = "weak:file_only"
+    elif fn_hit:
+        kind = "weak:function_only"
     elif pat_hit:
         kind = "weak:pattern_only"
     elif cat_hit:
@@ -345,7 +349,13 @@ class RecallJudge(Grader):
         )
 
     def _single_vote(self, backend: JudgeBackend, prompt: str) -> tuple[bool, str, str]:
-        """Returns (matched, rationale, backend_name)."""
+        """Returns (matched, rationale, backend_label).
+
+        `backend_label` is `<name>:<model_id>` when the backend exposes a
+        `model_id`, otherwise just `<name>`. This disambiguates ensembles
+        that route two different models through the same vendor (e.g. two
+        OpenRouter entries hitting different underlying models).
+        """
 
         try:
             raw = backend.complete(prompt)
@@ -354,7 +364,10 @@ class RecallJudge(Grader):
             rationale = str(parsed.get("rationale", ""))
         except Exception as e:  # noqa: BLE001 — any judge failure → non-match
             matched, rationale = False, f"backend error: {e!r}"
-        return matched, rationale, getattr(backend, "name", type(backend).__name__)
+        base = getattr(backend, "name", type(backend).__name__)
+        model = getattr(backend, "model_id", None)
+        label = f"{base}:{model}" if model else base
+        return matched, rationale, label
 
     def grade(self, task: Task, output: AgentOutput) -> GradeResult:
         v = task.manifest.vulnerability

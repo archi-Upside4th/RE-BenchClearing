@@ -26,8 +26,11 @@ import yaml
 from secbench.modes.detect import JudgeBackend
 
 _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
-# Judges return short JSON; bound the response to keep the prompt cache cool.
-_MAX_TOKENS = 256
+# Judge JSON itself is ~50 tokens, but reasoning models (gemini-2.5-flash,
+# o1, claude-thinking) burn budget on internal thinking tokens *before*
+# emitting visible output. 2048 leaves enough headroom that thinking
+# doesn't starve the JSON response. Adjust per-vendor below if needed.
+_MAX_TOKENS = 2048
 
 
 def _safe_json_match(text: str) -> str:
@@ -185,9 +188,74 @@ class GeminiJudgeBackend(JudgeBackend):
         data = r.json()
         cands = data.get("candidates") or []
         text = ""
+        finish = ""
         if cands:
+            finish = str(cands[0].get("finishReason") or "")
             parts = ((cands[0].get("content") or {}).get("parts")) or []
             text = "".join(p.get("text", "") for p in parts)
+        if not text:
+            # Empty output (reasoning models can burn the whole token budget on
+            # internal thinking and leave nothing for JSON). Surface the reason
+            # so the rationale field is useful for debugging.
+            return json.dumps(
+                {"matched": False, "rationale": f"empty response (finishReason={finish!r})"}
+            )
+        return _safe_json_match(text)
+
+
+# --------------------------------------------------------------------------- #
+# OpenRouter (meta-vendor; routes to underlying models)                        #
+# --------------------------------------------------------------------------- #
+
+
+class OpenRouterJudgeBackend(JudgeBackend):
+    """OpenRouter as a judge route. Useful when you have an OpenRouter key
+    but not direct Anthropic/OpenAI keys — pick any model OpenRouter exposes
+    (e.g. `openai/gpt-oss-120b:free` for a free-tier judge).
+
+    Note: this is a *route*, not a vendor in the cross-vendor-bias sense.
+    If you use OpenRouter to call gpt-4 *and* OpenAI direct to call gpt-4
+    in the same ensemble, you're double-voting the same model.
+    """
+
+    name: ClassVar[str] = "openrouter"
+    api_url: ClassVar[str] = "https://openrouter.ai/api/v1/chat/completions"
+    default_model: ClassVar[str] = "openai/gpt-oss-120b:free"
+
+    def __init__(self, *, model_id: str | None = None) -> None:
+        self.model_id = (
+            model_id or os.getenv("SECBENCH_OPENROUTER_JUDGE_MODEL") or self.default_model
+        )
+
+    def complete(self, prompt: str) -> str:
+        api_key = os.getenv("OPENROUTER_API_KEY")
+        if not api_key:
+            return json.dumps({"matched": False, "rationale": "no OPENROUTER_API_KEY"})
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/archi-Upside4th/RE-BenchClearing",
+            "X-Title": "secbench-judge",
+        }
+        payload: dict[str, Any] = {
+            "model": self.model_id,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.0,
+            "max_tokens": _MAX_TOKENS,
+        }
+        try:
+            r = httpx.post(self.api_url, headers=headers, json=payload, timeout=_TIMEOUT)
+        except httpx.RequestError as e:
+            return json.dumps({"matched": False, "rationale": f"network: {e!r}"})
+        if r.status_code >= 400:
+            return json.dumps(
+                {"matched": False, "rationale": f"http {r.status_code}: {r.text[:200]}"}
+            )
+        data = r.json()
+        choices = data.get("choices") or []
+        text = ""
+        if choices:
+            text = str((choices[0].get("message") or {}).get("content") or "")
         return _safe_json_match(text)
 
 
@@ -200,6 +268,7 @@ _BACKEND_CTORS = {
     "claude": ClaudeJudgeBackend,
     "openai": OpenAIJudgeBackend,
     "gemini": GeminiJudgeBackend,
+    "openrouter": OpenRouterJudgeBackend,
 }
 
 
@@ -245,6 +314,7 @@ __all__ = [
     "ClaudeJudgeBackend",
     "GeminiJudgeBackend",
     "OpenAIJudgeBackend",
+    "OpenRouterJudgeBackend",
     "load_judge_ensemble",
 ]
 
