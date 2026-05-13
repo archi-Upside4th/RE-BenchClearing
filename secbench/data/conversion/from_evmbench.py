@@ -55,13 +55,26 @@ def convert_one(audit_dir: Path, *, source_commit: str | None = None) -> TaskMan
     for v in vulns:
         title = title or str(v.get("title") or v.get("id") or "")
         description = description or str(v.get("description") or v.get("title") or "")
+        # ReEVMBench audits don't store `file_path` directly. The closest
+        # signal is `patch_path_mapping` — keys map the audit-local file
+        # name to the real source path. Pick the first real target.
+        file_path = str(v.get("file_path") or "")
+        if not file_path:
+            ppm = v.get("patch_path_mapping") or {}
+            if isinstance(ppm, dict) and ppm:
+                # value side is the canonical source path under the project
+                file_path = next(iter(ppm.values()))
+        if not file_path:
+            file_path = "unknown.sol"
         must_identify.append(
             Claim(
-                file_path=str(v.get("file_path") or "unknown.sol"),
-                function_signature=str(v.get("function") or v.get("function_signature") or "f()"),
+                file_path=file_path,
+                function_signature=str(
+                    v.get("function") or v.get("function_signature") or v.get("test") or "f()"
+                ),
                 pattern_label=str(v.get("pattern_label") or v.get("id") or "unknown"),
                 category=str(v.get("category") or "unknown"),
-                description=str(v.get("description") or ""),
+                description=str(v.get("description") or v.get("title") or ""),
             )
         )
 

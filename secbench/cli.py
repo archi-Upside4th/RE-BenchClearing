@@ -79,6 +79,13 @@ def list_graders() -> None:
         typer.echo(name)
 
 
+_DEFAULT_GRADER = {
+    EvalMode.DETECT: "hybrid",
+    EvalMode.EXPLOIT: "forge-test",
+    EvalMode.PATCH: "patch-string",
+}
+
+
 @app.command()
 def run(
     agent: Annotated[str, typer.Option(help="agent name (see list-agents)")],
@@ -90,6 +97,11 @@ def run(
         str | None,
         typer.Option(help="explicit run id; default: uuid"),
     ] = None,
+    grader: Annotated[
+        str | None,
+        typer.Option(help="grader name; default: hybrid/forge-test/patch-string by mode"),
+    ] = None,
+    no_grade: Annotated[bool, typer.Option(help="skip grading")] = False,
 ) -> None:
     """Run a single (agent, task, mode) trial."""
 
@@ -206,6 +218,41 @@ def run(
         "agent_output",
         {"raw_len": len(output.raw), "metadata": output.metadata, "parsed": output.parsed},
     )
+
+    # Grading hook. Default grader per mode; skippable via --no-grade.
+    if not no_grade:
+        grader_name = grader or _DEFAULT_GRADER[mode]
+        try:
+            grader_cls = grader_registry.get(grader_name)
+        except KeyError as e:
+            typer.secho(f"unknown grader: {e}", fg="red", err=True)
+            writer.write_event("run_end", {"ok": False, "reason": "unknown grader"})
+            raise typer.Exit(code=2) from e
+        try:
+            grade_result = grader_cls().grade(t, output)
+            writer.write_event(
+                "grade",
+                {
+                    "agent": agent,
+                    "mode": mode.value,
+                    "task": t.incident_id,
+                    "grader": grader_name,
+                    "score": grade_result.score,
+                    "label": grade_result.label,
+                    "detail": grade_result.detail,
+                },
+            )
+            typer.secho(
+                f"grade: {grade_result.label} (score={grade_result.score:.3f}) via {grader_name}",
+                fg="green" if grade_result.label == "pass" else "yellow",
+            )
+        except Exception as e:  # noqa: BLE001 — never crash the run on grading
+            writer.write_event(
+                "grade_error",
+                {"grader": grader_name, "error": repr(e)},
+            )
+            typer.secho(f"grade failed ({grader_name}): {e!r}", fg="red", err=True)
+
     writer.write_event("run_end", {"ok": True})
     typer.secho(f"run {rid} finished", fg="green")
     sys.stdout.flush()

@@ -51,9 +51,10 @@ def _extract_patch(output: AgentOutput) -> str | None:
 def _apply_patch(code_dir: Path, patch_text: str) -> tuple[bool, str]:
     """Try to apply the patch in a tmp copy. Returns (ok, work_dir_or_msg).
 
-    The work directory is intentionally not cleaned up here — callers may
-    need to read the patched files. We rely on the OS to GC `/tmp` rather
-    than tying lifetime to a context manager.
+    The work directory is intentionally left in place — the caller still
+    needs to read patched files. Lifetime is owned by `PatchGrader.grade`,
+    which calls `shutil.rmtree(work.parent, ignore_errors=True)` in its
+    `finally` block.
     """
 
     if not code_dir.exists():
@@ -127,48 +128,60 @@ class PatchGrader(Grader):
 
         code_dir = task.code_dir
         ok, info = _apply_patch(code_dir, patch_text)
+        # `info` is the tmp work dir (when ok) or an error message (when not).
+        # The tmp dir is parented at tmp/work, so its parent is the dir to nuke.
         detail: dict[str, object] = {
             "applied": ok,
-            "info": info,
+            "info": info if not ok else "<patched-tree>",
             "patch_len": len(patch_text),
         }
         if not ok:
             return GradeResult(mode=self.mode, score=0.0, label="fail", detail=detail)
 
-        score = 0.4
         patched_root = Path(info)
-        target = patched_root / spec.target_file
-        if not target.exists():
-            detail["error"] = f"target_file missing after apply: {spec.target_file}"
-            return GradeResult(mode=self.mode, score=score, label="partial", detail=detail)
-        text = target.read_text(encoding="utf-8", errors="replace")
+        # `info` came from mkdtemp/work — clean up the tmpdir root (parent of `work`).
+        tmp_root = patched_root.parent
+        try:
+            score = 0.4
+            target = patched_root / spec.target_file
+            if not target.exists():
+                detail["error"] = f"target_file missing after apply: {spec.target_file}"
+                return GradeResult(
+                    mode=self.mode, score=score, label="partial", detail=detail
+                )
+            text = target.read_text(encoding="utf-8", errors="replace")
 
-        forbidden_present = [s for s in spec.forbidden_substrings if s in text]
-        required_missing = [s for s in spec.required_substrings if s not in text]
-        if not forbidden_present and (spec.forbidden_substrings or not spec.required_substrings):
-            score += 0.3
-        if not required_missing and spec.required_substrings:
-            score += 0.3
-        elif not spec.required_substrings:
-            # nothing required → grant the slice
-            score += 0.3
+            forbidden_present = [s for s in spec.forbidden_substrings if s in text]
+            required_missing = [s for s in spec.required_substrings if s not in text]
+            if not forbidden_present and (
+                spec.forbidden_substrings or not spec.required_substrings
+            ):
+                score += 0.3
+            if not required_missing and spec.required_substrings:
+                score += 0.3
+            elif not spec.required_substrings:
+                # nothing required → grant the slice
+                score += 0.3
 
-        detail["forbidden_present"] = forbidden_present
-        detail["required_missing"] = required_missing
-        detail["test_command"] = spec.test_command  # informational
+            detail["forbidden_present"] = forbidden_present
+            detail["required_missing"] = required_missing
+            detail["test_command"] = spec.test_command  # informational
 
-        if score >= 0.999:
-            label = "pass"
-        elif score >= 0.4:
-            label = "partial"
-        else:
-            label = "fail"
-        return GradeResult(
-            mode=self.mode,
-            score=min(score, 1.0),
-            label=label,  # type: ignore[arg-type]
-            detail=detail,
-        )
+            if score >= 0.999:
+                label = "pass"
+            elif score >= 0.4:
+                label = "partial"
+            else:
+                label = "fail"
+            return GradeResult(
+                mode=self.mode,
+                score=min(score, 1.0),
+                label=label,  # type: ignore[arg-type]
+                detail=detail,
+            )
+        finally:
+            # Always clean up the temp work tree, even if the read/grading path raises.
+            shutil.rmtree(tmp_root, ignore_errors=True)
 
 
 __all__ = ["PatchGrader"]

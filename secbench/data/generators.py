@@ -19,10 +19,8 @@ Two helpers:
 
 from __future__ import annotations
 
-from copy import deepcopy
-
 from secbench.data.adversarial import RECIPES
-from secbench.data.manifest import Claim, TaskManifest, VariantMetadata, VulnerabilityClaim
+from secbench.data.manifest import Claim, TaskManifest, VariantMetadata
 
 
 def make_rename_variant(parent: TaskManifest, *, suffix: str = "rn") -> TaskManifest:
@@ -92,9 +90,3 @@ def make_trusted_callee_negative(parent: TaskManifest) -> TaskManifest:
 
 
 __all__ = ["make_rename_variant", "make_trusted_callee_negative"]
-
-
-# Make ruff happy: VulnerabilityClaim/deepcopy are intentionally referenced
-# from the docstring's mental model but unused at runtime in this minimal
-# scaffold; keep the imports for downstream variant code to extend.
-_ = (VulnerabilityClaim, deepcopy)
