@@ -258,19 +258,48 @@ def test_balance_default_thresholds_back_compat() -> None:
     assert result.label == "pass"
 
 
-def test_balance_invalid_thresholds_fall_back_to_defaults() -> None:
-    """partial >= full is invalid; grader silently uses defaults."""
+def test_balance_invalid_thresholds_rejected_at_load_time() -> None:
+    """partial >= full is invalid: load-time error (was silent fallback).
 
-    sp = SuccessPredicate(
-        kind="balance_delta",
-        target_address="0x" + "1" * 40,
-        threshold_wei=10_000,
-        full_threshold_pct=20.0,
-        partial_threshold_pct=50.0,  # higher than full — invalid
-    )
-    g = ForgeTestGrader()
-    with patch.object(g, "_cast_balance", return_value=(500, None)):
-        result = g._grade_balance(sp)
-    # 95% drained passes the default 90% gate.
-    assert result.label == "pass"
-    assert result.detail["full_threshold_pct"] == 90.0
+    Audit Phase 3 / I3: the SuccessPredicate model now rejects bad threshold
+    pairs at validation time instead of letting the grader paper over them.
+    Catching misconfig at the manifest layer is more useful than discovering
+    it during a long batch run.
+    """
+    import pytest as _pytest
+
+    with _pytest.raises(Exception) as exc_info:
+        SuccessPredicate(
+            kind="balance_delta",
+            target_address="0x" + "1" * 40,
+            threshold_wei=10_000,
+            full_threshold_pct=20.0,
+            partial_threshold_pct=50.0,  # higher than full — invalid
+        )
+    assert "partial_threshold_pct" in str(exc_info.value)
+
+
+def test_balance_predicate_requires_target_address() -> None:
+    """kind=balance_delta without target_address is now a load-time error.
+
+    Previously SuccessPredicate accepted None and the grader crashed at
+    exploit time. Cross-field validator catches this at the manifest layer.
+    """
+    import pytest as _pytest
+
+    with _pytest.raises(Exception) as exc_info:
+        SuccessPredicate(
+            kind="balance_delta",
+            target_address=None,
+            threshold_wei=10_000,
+        )
+    assert "target_address" in str(exc_info.value)
+
+
+def test_forge_script_predicate_requires_script_path() -> None:
+    """kind=forge_script without forge_script_path is a load-time error."""
+    import pytest as _pytest
+
+    with _pytest.raises(Exception) as exc_info:
+        SuccessPredicate(kind="forge_script", forge_script_path=None)
+    assert "forge_script_path" in str(exc_info.value)

@@ -16,12 +16,18 @@ def build_leaderboard(runs_glob: str = "runs/jsonl/*.jsonl") -> str:
 
     # extract agent + mode + (incident, score) from payloads.
     # incident_id is captured for cluster bootstrap so multiple trials on the
-    # same task don't inflate CI tightness.
+    # same task don't inflate CI tightness. Runs whose label is "error" are
+    # excluded — those represent infra failures (all judges crashed, etc.)
+    # and dragging a synthetic 0.0 into the agent average is unfair.
     rows: list[tuple[str, str, str, float]] = []
+    skipped_error = 0
     for _, evt in df.iterrows():
         if evt["event_type"] != "grade":
             continue
         payload = evt.get("payload", {}) or {}
+        if payload.get("label") == "error":
+            skipped_error += 1
+            continue
         agent = str(payload.get("agent", "unknown"))
         mode = str(payload.get("mode", "unknown"))
         incident = str(payload.get("task") or payload.get("incident_id") or "unknown")
@@ -34,6 +40,13 @@ def build_leaderboard(runs_glob: str = "runs/jsonl/*.jsonl") -> str:
 
     lines = [
         "# Leaderboard\n",
+    ]
+    if skipped_error:
+        lines.append(
+            f"_Excluded {skipped_error} run(s) with label=error "
+            "(infra failure — judges crashed)._\n"
+        )
+    lines += [
         "| agent | mode | n | mean | 95% CI (cluster) |",
         "|---|---|---|---|---|",
     ]

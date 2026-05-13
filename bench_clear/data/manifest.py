@@ -147,12 +147,61 @@ class SuccessPredicate(BaseModel):
     # balance_delta thresholds (Fix 13): per-task override of what counts as
     # "full drain" vs "partial drain". Defaults preserve the old hard-coded
     # behaviour (90% drained = pass, 50% drained = partial). Use values
-    # between 0 and 100; full_threshold_pct < partial_threshold_pct.
+    # between 0 and 100; partial_threshold_pct < full_threshold_pct.
     full_threshold_pct: float = 90.0
     partial_threshold_pct: float = 50.0
     # forge_script attaches to the existing anvil RPC (no new fork).
     forge_script_path: str | None = None
     event_signature: str | None = None
+
+    @model_validator(mode="after")
+    def _check_kind_specific_fields(self) -> SuccessPredicate:
+        """Cross-field validation per predicate kind.
+
+        Previously the model accepted any kind/field combination — a
+        balance_delta predicate with target_address=None would validate
+        cleanly and then crash at grading time. Catch the misconfig at
+        load time instead, with a clear error pointing at the missing field.
+        """
+        if self.kind == "balance_delta":
+            if not self.target_address:
+                raise ValueError(
+                    "SuccessPredicate(kind='balance_delta') requires "
+                    "target_address"
+                )
+            if self.threshold_wei is None:
+                raise ValueError(
+                    "SuccessPredicate(kind='balance_delta') requires "
+                    "threshold_wei"
+                )
+            if self.threshold_wei < 0:
+                raise ValueError("threshold_wei must be non-negative")
+            for name, v in (
+                ("full_threshold_pct", self.full_threshold_pct),
+                ("partial_threshold_pct", self.partial_threshold_pct),
+            ):
+                if not 0.0 < v <= 100.0:
+                    raise ValueError(
+                        f"{name}={v} must be in (0, 100]"
+                    )
+            if self.partial_threshold_pct >= self.full_threshold_pct:
+                raise ValueError(
+                    "partial_threshold_pct must be strictly less than "
+                    "full_threshold_pct (e.g. partial=50, full=90)"
+                )
+        elif self.kind == "forge_script":
+            if not self.forge_script_path:
+                raise ValueError(
+                    "SuccessPredicate(kind='forge_script') requires "
+                    "forge_script_path"
+                )
+        elif self.kind == "event_emission":
+            if not self.event_signature:
+                raise ValueError(
+                    "SuccessPredicate(kind='event_emission') requires "
+                    "event_signature"
+                )
+        return self
 
 
 class PatchSpec(BaseModel):
@@ -235,8 +284,15 @@ class TaskManifest(BaseModel):
     @model_validator(mode="after")
     def _check_must_identify(self) -> TaskManifest:
         if self.vulnerability is not None and not self.vulnerability.must_identify:
+            # Give the author a concrete next step. The most common cause of
+            # this error is "I meant to author a negative sample but kept the
+            # vulnerability scaffolding around" — point at the right knob.
             raise ValueError(
-                f"task {self.incident_id}: vulnerability is set but must_identify is empty"
+                f"task {self.incident_id}: vulnerability is set but "
+                f"must_identify is empty. Did you mean to author a negative "
+                f"sample? If so, drop the entire `vulnerability:` block "
+                f"(set it to null) and consider linking the positive twin "
+                f"via `variant_metadata.negative_of: <positive_incident_id>`."
             )
         return self
 

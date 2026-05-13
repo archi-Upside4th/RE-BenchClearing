@@ -152,9 +152,12 @@ class BlockedNetwork:
         # so it can reach the outside world.
         self.host_port = _free_port()
         port_bindings = {"8084/tcp": (self.host_bind, self.host_port)}
-        # mount RW because the entrypoint writes squid.conf next to the template
+        # Mount read-only: the entrypoint now renders squid.conf into a
+        # tmpfs runtime dir, so the host allowlist directory never needs
+        # to be writable from inside the container. This matches the
+        # tighter mode already used by bench_clear.core.container.RunNetwork.
         volumes = {
-            str(self.allowlist_dir.resolve()): {"bind": "/etc/squid", "mode": "rw"},
+            str(self.allowlist_dir.resolve()): {"bind": "/etc/squid", "mode": "ro"},
         }
         self._squid = await asyncio.to_thread(
             self._client.containers.run,
@@ -164,6 +167,13 @@ class BlockedNetwork:
             network=self.network_name,
             ports=port_bindings,
             volumes=volumes,
+            # Resource caps + capability drop: same as
+            # bench_clear.core.container.RunNetwork.
+            mem_limit="512m",
+            nano_cpus=1_000_000_000,  # 1 vCPU
+            pids_limit=256,
+            cap_drop=["ALL"],
+            cap_add=["NET_BIND_SERVICE"],
             labels={
                 "bench_clear": "1",
                 "run_id": self.run_id,

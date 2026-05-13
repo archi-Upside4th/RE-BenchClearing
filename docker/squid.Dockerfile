@@ -14,6 +14,14 @@ EXPOSE 8084
 # sensible default so the container can start even before the harness wires it.
 COPY squid/squid.conf.template /etc/squid/squid.conf.template
 COPY squid/entrypoint.sh /usr/local/bin/bench-clear-squid-entrypoint
-USER root
-RUN chmod +x /usr/local/bin/bench-clear-squid-entrypoint
+RUN chmod +x /usr/local/bin/bench-clear-squid-entrypoint \
+ && mkdir -p /run/squid \
+ && chown -R proxy:proxy /run/squid
+
+# Drop to the unprivileged `proxy` user that the squid-openssl package
+# already creates. Previous revision left USER=root for the entrypoint
+# and the live squid worker — an unnecessary privilege handed to a
+# network-exposed process. Port 8084 is unprivileged so no capability
+# adjustments are needed.
+USER proxy
 ENTRYPOINT ["/usr/local/bin/bench-clear-squid-entrypoint"]
