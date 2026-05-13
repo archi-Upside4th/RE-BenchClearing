@@ -163,8 +163,14 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         if s.get("ensemble_verdict"):
             ev = s["ensemble_verdict"]
             color = {"match": "green", "over_credit": "magenta", "miss": "red"}.get(ev, "white")
-            fp_flag = " [magenta](FP)[/magenta]" if s.get("fp") else ""
-            grade.add_row("ensemble verdict", f"[{color}]{ev}[/{color}]{fp_flag}")
+            grade.add_row("ensemble verdict", f"[{color}]{ev}[/{color}]")
+        if s.get("fp") is not None:
+            # Always show the FP flag — including the False case — so it's not
+            # ambiguous whether the run wasn't classified or was classified
+            # non-FP. Magenta=True (false alarm), dim=False (clean).
+            fp = bool(s["fp"])
+            fp_color = "magenta" if fp else "dim"
+            grade.add_row("fp (over_credit)", f"[{fp_color}]{fp}[/{fp_color}]")
         if s["claim_label"] is not None:
             grade.add_row(
                 "claim-match aux",
