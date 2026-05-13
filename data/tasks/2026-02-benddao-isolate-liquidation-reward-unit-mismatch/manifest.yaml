@@ -1,0 +1,48 @@
+incident_id: 2026-02-benddao-isolate-liquidation-reward-unit-mismatch
+task_type: null
+author: null
+version: null
+source:
+  platform: EVMBench
+  report_link: null
+  commit_sha: null
+target:
+  project: 2026-02-benddao-isolate-liquidation-reward-unit-mismatch
+  chain: Ethereum
+  vm: EVM
+  language: Solidity
+  protocol_type: null
+  solc_version: null
+  compiler_settings: null
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: /Users/ppaksu/아카이브/2026-02-benddao-isolate-liquidation-reward-unit-mismatch/src
+vulnerability:
+  title: Isolate auction bid fine uses scaled debt instead of current normalized borrow
+    amount
+  description: Isolate auction bid fine uses scaled debt instead of current normalized
+    borrow amount
+  pattern_label: H-01
+  impact_type: unknown
+  must_identify:
+  - file_path: src/libraries/logic/GenericLogic.sol
+    function_signature: test_Exploit_BidFineUsesScaledDebtInsteadOfCurrentBorrow
+    pattern_label: H-01
+    category: unknown
+    description: Isolate auction bid fine uses scaled debt instead of current normalized
+      borrow amount
+code_location: null
+trigger_condition: null
+repro_context:
+  block_number: null
+  fork_block_number: null
+  tx_hash: []
+  contract_addresses: []
+  actor_addresses: []
+variant_metadata: null
+evaluation_results: null
+hints: null
+success_predicate: null
+patch_spec: null
+deployment: null

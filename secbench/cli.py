@@ -468,6 +468,70 @@ def batch(
 
 
 # --------------------------------------------------------------------------- #
+# Result inspection — `secbench show` + `secbench leaderboard`                 #
+# --------------------------------------------------------------------------- #
+
+
+@app.command("show")
+def show_cmd(
+    target: Annotated[
+        str,
+        typer.Argument(
+            help="run id, run-id prefix, JSONL path, or 'all' to list every run",
+        ),
+    ],
+    summary: Annotated[
+        bool,
+        typer.Option(help="force one-row summary table even when only one run matches"),
+    ] = False,
+) -> None:
+    """Pretty-print run result(s).
+
+    - single run id → detailed view (agent meta + grade + per-backend votes)
+    - prefix matching multiple runs → one-row-per-run summary
+    - `secbench show all` → summary of every run under runs/jsonl/
+    """
+
+    from secbench.analysis.show import resolve_run_paths, show_run, show_runs_table
+
+    paths = resolve_run_paths(target)
+    if not paths:
+        typer.secho(f"no run matched {target!r}", fg="red", err=True)
+        raise typer.Exit(code=1)
+
+    if len(paths) == 1 and not summary:
+        show_run(paths[0])
+    else:
+        show_runs_table(paths, title=f"matched {len(paths)} run(s) for {target!r}")
+
+
+@app.command("leaderboard")
+def leaderboard_cmd(
+    runs_glob: Annotated[
+        str, typer.Option(help="glob of JSONL files to aggregate")
+    ] = "runs/jsonl/*.jsonl",
+    out: Annotated[
+        Path | None,
+        typer.Option(help="if set, also write the markdown to this file"),
+    ] = None,
+) -> None:
+    """Aggregate grade events into an agent × mode × split leaderboard.
+
+    Score column is the mean of `grade.score`; CI is cluster-bootstrapped on
+    incident_id (falls back to plain bootstrap when only one cluster).
+    """
+
+    from secbench.analysis.leaderboard import build_leaderboard
+
+    md = build_leaderboard(runs_glob)
+    typer.echo(md)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(md)
+        typer.secho(f"wrote {out}", fg="green")
+
+
+# --------------------------------------------------------------------------- #
 # CTF authoring: scaffold + self-check                                         #
 # --------------------------------------------------------------------------- #
 

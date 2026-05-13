@@ -40,6 +40,29 @@ def _read_audit_yaml(audit_dir: Path) -> dict[str, Any] | None:
     return None
 
 
+_SOURCE_DIR_CANDIDATES = ("src", "seed", "contracts", "code")
+
+
+def _detect_source_dir(audit_dir: Path) -> str | None:
+    """Find where the actual Solidity source lives inside an audit directory.
+
+    Probes common layouts: `src/`, `seed/`, `contracts/`, `code/`. Falls back
+    to any subdirectory that contains `.sol` files. Returns an absolute path
+    string (because the secbench manifest lives elsewhere, so a relative path
+    inside the audit dir would not resolve correctly from the task dir).
+    """
+
+    for cand in _SOURCE_DIR_CANDIDATES:
+        p = audit_dir / cand
+        if p.is_dir() and any(p.rglob("*.sol")):
+            return str(p.resolve())
+    # last resort — look for any subdir with .sol
+    for child in audit_dir.iterdir():
+        if child.is_dir() and any(child.rglob("*.sol")):
+            return str(child.resolve())
+    return None
+
+
 def convert_one(audit_dir: Path, *, source_commit: str | None = None) -> TaskManifest | None:
     raw = _read_audit_yaml(audit_dir)
     if not raw:
@@ -106,7 +129,11 @@ def convert_one(audit_dir: Path, *, source_commit: str | None = None) -> TaskMan
             project=str(raw.get("project") or audit_dir.name),
             chain=str(raw.get("chain") or "Ethereum"),
         ),
-        code_snapshot=CodeSnapshot(code_dir=str(raw.get("code_dir") or "./code")),
+        code_snapshot=CodeSnapshot(
+            code_dir=str(
+                raw.get("code_dir") or _detect_source_dir(audit_dir) or "./code"
+            )
+        ),
         vulnerability=vuln,
         repro_context=ReproContext(),
     )
@@ -115,9 +142,30 @@ def convert_one(audit_dir: Path, *, source_commit: str | None = None) -> TaskMan
 def convert_directory(
     src_root: Path, dst_root: Path, *, source_commit: str | None = None
 ) -> list[Path]:
-    """Walk `src_root` (EVMBench audits/ folder) → emit manifests under `dst_root`."""
+    """Convert EVMBench audit(s) → secbench manifests.
+
+    `src_root` can be either:
+    - A multi-audit folder (the usual EVMBench `audits/` layout) — every
+      subdirectory containing an audit.yaml / config.yaml is converted.
+    - A single audit directory itself (config.yaml directly under src_root)
+      — only that one is converted. Use this when you want to import a
+      single task without bringing along everything else in the parent
+      folder.
+    """
 
     written: list[Path] = []
+    # Single-audit shortcut: if src_root itself carries an audit manifest,
+    # treat it as the only thing to convert.
+    if _read_audit_yaml(src_root) is not None:
+        m = convert_one(src_root, source_commit=source_commit)
+        if m is not None:
+            out_dir = dst_root / m.incident_id
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = out_dir / "manifest.yaml"
+            dump_manifest(m, out_path)
+            written.append(out_path)
+        return written
+
     for d in sorted(p for p in src_root.iterdir() if p.is_dir()):
         m = convert_one(d, source_commit=source_commit)
         if m is None:

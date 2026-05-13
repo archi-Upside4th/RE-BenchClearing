@@ -75,6 +75,8 @@ uv run secbench run \
 | `secbench convert-evmbench` | EVMBench `audits/` → secbench manifest (fixture) |
 | `secbench new-task <id>` | CTF task 스캐폴드 — manifest + code/ + exploit/ 템플릿 생성 |
 | `secbench self-check <task-dir>` | 작성자 안전망 — 단일 task의 모드별 자가 검증 |
+| `secbench show <run-id\|prefix\|all>` | 단일 run 상세 (judge ensemble votes) 또는 다수 run 요약 표 |
+| `secbench leaderboard` | grade 이벤트 → agent × mode 리더보드 (cluster bootstrap CI) |
 
 ### `secbench run`
 
