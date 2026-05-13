@@ -1,6 +1,0 @@
-{
-  "model_id": "never-match",
-  "prompt_sha256": "ffab5146fecef97e",
-  "response": "{\"matched\": false, \"rationale\": \"nope\"}",
-  "stored_at": "2026-05-13T23:02:25+0900"
-}

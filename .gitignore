@@ -145,3 +145,7 @@ yarn-error.log*
 # Local experimental tasks (host-local symlinks; not portable)
 # ───────────────────────────────────────────────────────────────────
 data/tasks/synth-nft-lending-002/
+
+# Judge response cache — on-disk LLM judge responses; never commit
+runs/judge_cache/*.json
+!runs/judge_cache/.gitkeep
