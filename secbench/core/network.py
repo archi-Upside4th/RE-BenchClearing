@@ -62,15 +62,28 @@ class BlockedNetwork:
     allowlist_dir: Path
     squid_image: str = "secbench/squid"
     host_bind: str = "127.0.0.1"
+    # Egress mode:
+    # - 'strict' (default): agent network is `internal=True` so containers
+    #   on it CANNOT reach the outside world directly; the only path out is
+    #   the squid sidecar, which is dual-homed on a separate egress bridge.
+    #   This is the only mode that actually enforces the allowlist on
+    #   containerized CLI agents.
+    # - 'porous': single bridge with NAT — squid is *available* but agents
+    #   that ignore HTTPS_PROXY can bypass it. Kept for backward compat /
+    #   environments where docker-in-docker prevents `internal` networks.
+    egress_mode: str = "strict"
     network_name: str = field(init=False, default="")
+    egress_network_name: str = field(init=False, default="")
     host_port: int = field(init=False, default=0)
     _client: Any = field(init=False, default=None, repr=False)
     _network: Any = field(init=False, default=None, repr=False)
+    _egress_network: Any = field(init=False, default=None, repr=False)
     _squid: Any = field(init=False, default=None, repr=False)
     _proxy_url: str = field(init=False, default="")
 
     def __post_init__(self) -> None:
         self.network_name = f"secbench-net-{self.run_id}"
+        self.egress_network_name = f"secbench-egress-{self.run_id}"
 
     @property
     def proxy_url(self) -> str:
@@ -97,26 +110,52 @@ class BlockedNetwork:
                 "Start Docker Desktop / OrbStack first."
             ) from e
 
-        # 1. network
+        # 1. networks
+        #
+        # strict mode: two bridges.
+        #   - secbench-net-<rid>      : internal=True (no NAT). Agents live here.
+        #   - secbench-egress-<rid>   : default bridge (NAT to outside). Squid
+        #                               is dual-homed on both so it's the only
+        #                               way out.
+        # porous mode: single bridge with NAT (legacy behaviour).
         try:
+            strict = self.egress_mode == "strict"
             self._network = await asyncio.to_thread(
                 self._client.networks.create,
                 self.network_name,
                 driver="bridge",
-                labels={"secbench": "1", "run_id": self.run_id},
+                internal=strict,
+                labels={
+                    "secbench": "1",
+                    "run_id": self.run_id,
+                    "secbench-role": "agent-net",
+                    "secbench-egress": self.egress_mode,
+                },
             )
+            if strict:
+                self._egress_network = await asyncio.to_thread(
+                    self._client.networks.create,
+                    self.egress_network_name,
+                    driver="bridge",
+                    internal=False,
+                    labels={
+                        "secbench": "1",
+                        "run_id": self.run_id,
+                        "secbench-role": "egress-net",
+                    },
+                )
         except Exception as e:
             raise DockerDaemonUnavailable(f"failed to create network: {e}") from e
 
-        # 2. squid sidecar
+        # 2. squid sidecar — start on the agent (internal) network so its
+        # `squid` alias resolves there, then *also* attach the egress network
+        # so it can reach the outside world.
         self.host_port = _free_port()
         port_bindings = {"8084/tcp": (self.host_bind, self.host_port)}
         # mount RW because the entrypoint writes squid.conf next to the template
         volumes = {
             str(self.allowlist_dir.resolve()): {"bind": "/etc/squid", "mode": "rw"},
         }
-        # docker-py 7.x does not accept `network_aliases` on containers.run; we
-        # set the alias by reconnecting via the low-level API after start.
         self._squid = await asyncio.to_thread(
             self._client.containers.run,
             self.squid_image,
@@ -131,6 +170,7 @@ class BlockedNetwork:
                 "secbench-role": "squid",
             },
         )
+        # Reconnect on agent-net with alias=squid
         with contextlib.suppress(Exception):
             await asyncio.to_thread(
                 self._client.api.disconnect_container_from_network,
@@ -143,6 +183,14 @@ class BlockedNetwork:
                 self.network_name,
                 aliases=["squid"],
             )
+        # Attach squid to the egress bridge so it has a path to the internet.
+        if self.egress_mode == "strict" and self._egress_network is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(
+                    self._client.api.connect_container_to_network,
+                    self._squid.id,
+                    self.egress_network_name,
+                )
 
         # 3. wait for squid to bind the port (best-effort)
         for _ in range(40):
@@ -178,6 +226,10 @@ class BlockedNetwork:
             with contextlib.suppress(NotFound, Exception):
                 await asyncio.to_thread(self._network.remove)
             self._network = None
+        if self._egress_network is not None:
+            with contextlib.suppress(NotFound, Exception):
+                await asyncio.to_thread(self._egress_network.remove)
+            self._egress_network = None
         logger.info("BlockedNetwork torn down: %s", self.network_name)
 
     # ------------------------------------------------------------------

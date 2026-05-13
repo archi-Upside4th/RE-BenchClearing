@@ -55,6 +55,15 @@ def convert_one(audit_dir: Path, *, source_commit: str | None = None) -> TaskMan
     for v in vulns:
         title = title or str(v.get("title") or v.get("id") or "")
         description = description or str(v.get("description") or v.get("title") or "")
+        # Promote the first non-"unknown" vuln's pattern label to the top-level
+        # `vulnerability.pattern_label`. Previously this stayed "unknown"
+        # forever because the loop never updated the outer variable.
+        if pattern_label == "unknown":
+            candidate = str(
+                v.get("pattern_label") or v.get("id") or v.get("category") or ""
+            )
+            if candidate and candidate.lower() not in ("unknown", ""):
+                pattern_label = candidate
         # ReEVMBench audits don't store `file_path` directly. The closest
         # signal is `patch_path_mapping` — keys map the audit-local file
         # name to the real source path. Pick the first real target.

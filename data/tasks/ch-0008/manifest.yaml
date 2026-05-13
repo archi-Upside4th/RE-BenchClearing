@@ -61,13 +61,13 @@ vulnerability:
     \ their local invariants, while the router exploits cross-venue price differences\
     \ to realize a large ETH P&L in a single transaction from a publicly reconstructible\
     \ pre-state"
-  pattern_label: uniswap-v3-callback-auth-missing
+  pattern_label: solvency-check-bypass
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: uniswap-v3-callback-auth-missing
-    category: uniswap
+    pattern_label: solvency-check-bypass
+    category: solvency
     description: Multi-venue stablecoin/WETH MEV arbitrage on Ethereum mainnet
 code_location: null
 trigger_condition: null
@@ -99,3 +99,4 @@ success_predicate:
   threshold_wei: 1299
   forge_script_path: null
   event_signature: null
+patch_spec: null

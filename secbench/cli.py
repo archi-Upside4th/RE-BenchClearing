@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import sys
 import tempfile
@@ -53,15 +54,29 @@ def _main(verbose: Annotated[bool, VERBOSE_OPT] = False) -> None:
 
 
 @app.command("validate-dataset")
-def validate_dataset(path: Path) -> None:
-    """Validate every manifest under <path>."""
+def validate_dataset(
+    path: Path,
+    strict_code_dir: Annotated[
+        bool,
+        typer.Option(help="treat missing code_dir as an error (default: warning)"),
+    ] = False,
+) -> None:
+    """Validate every manifest under <path>.
 
-    from secbench.data.validator import validate_dataset as _vd  # lazy to avoid optional deps
+    `_fixtures/` and `__*` paths are skipped automatically (they're test
+    scaffolding, not real tasks).
+    """
 
-    bad = _vd(path)
-    if bad:
-        typer.secho(f"{len(bad)} invalid manifest(s):", fg=typer.colors.RED, err=True)
-        for p, msg in bad:
+    from secbench.data.validator import validate_dataset as _vd
+
+    errors, warnings = _vd(path, strict_code_dir=strict_code_dir)
+    if warnings:
+        typer.secho(f"{len(warnings)} warning(s):", fg=typer.colors.YELLOW, err=True)
+        for p, msg in warnings:
+            typer.echo(f"  {p}: {msg}", err=True)
+    if errors:
+        typer.secho(f"{len(errors)} invalid manifest(s):", fg=typer.colors.RED, err=True)
+        for p, msg in errors:
             typer.echo(f"  {p}: {msg}", err=True)
         raise typer.Exit(code=1)
     typer.secho("ok", fg=typer.colors.GREEN)
@@ -235,6 +250,7 @@ def run(
                         from secbench.agents.cli.base import BaseCliAgent
                         from secbench.core.container import Container, RunNetwork
 
+                        cli_container = None
                         if isinstance(agent_instance, BaseCliAgent):
                             run_net = RunNetwork(
                                 run_id=f"{rid}-cli",
@@ -246,13 +262,21 @@ def run(
                             cli_env = bn.make_cli_container_env(
                                 extra_env=agent_instance.cfg.extra_env,
                             )
-                            agent_instance.container = Container(
+                            cli_container = Container(
                                 image=agent_instance.cfg.image,
                                 network=run_net,
                                 env=cli_env,
                                 extra_no_proxy=["squid", "anvil", "veto"],
                             )
-                        return await agent_instance.run(t, mode, ctx)
+                            agent_instance.container = cli_container
+                        try:
+                            return await agent_instance.run(t, mode, ctx)
+                        finally:
+                            # Always tear down the CLI agent's container, even
+                            # if run() raised. Previously this was leaked.
+                            if cli_container is not None:
+                                with contextlib.suppress(Exception):
+                                    await cli_container.cleanup()
                     finally:
                         if prev_https is None:
                             os.environ.pop("HTTPS_PROXY", None)

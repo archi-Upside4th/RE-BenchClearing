@@ -230,18 +230,27 @@ domain_regex:                             # PCRE
 
 ## 5. 격리(blocked) 모드 동작
 
-`--network blocked` + non-baseline 에이전트 조합 시:
+`--network blocked` + non-baseline 에이전트 조합 시 (egress_mode="strict", 기본값):
 
 ```
 1. tmp 디렉터리에 configs/proxy_allowlist.yaml을 squid 포맷으로 렌더링
-2. docker network create secbench-net-<run_id>
-3. secbench/squid 컨테이너를 위 네트워크에 띄우고 host 포트(random 127.0.0.1:N)에 노출
-4. 호스트 환경변수 HTTPS_PROXY=http://127.0.0.1:N 주입 → harness 내부 httpx가 사용
-5. CLI 에이전트(claude-code/codex/opencode)는 squid와 같은 docker network에 합류 +
+2. docker network 두 개 생성:
+   - secbench-net-<rid>     (internal=True; NAT 없음 → agent 컨테이너의 유일한 외부 경로는 squid)
+   - secbench-egress-<rid>  (default bridge; squid만 attach해서 인터넷으로 나감)
+3. secbench/squid 컨테이너를 두 네트워크에 dual-home로 띄움:
+   - agent 네트워크에서 alias 'squid'로 노출
+   - egress 네트워크로 upstream 도달
+   - host 포트(127.0.0.1:N)에 8084 bind → harness 내부 httpx용
+4. 호스트 환경변수 HTTPS_PROXY=http://127.0.0.1:N 주입 → harness 내부 httpx 사용
+5. CLI 에이전트(claude-code/codex/opencode)는 agent 네트워크에 합류 (internal이라 squid 외 외부 도달 불가) +
    HTTPS_PROXY=http://squid:8084 환경변수 주입
 6. squid가 dstdomain CONNECT 필터로 허용 도메인만 통과
-7. 에이전트 종료 시 컨테이너 + 네트워크 자동 정리
+7. 에이전트 종료 시 컨테이너 + 두 네트워크 자동 정리
 ```
+
+**egress_mode="porous"** 옵션도 있습니다 (`BlockedNetwork(..., egress_mode="porous")`).
+이 경우 단일 bridge + NAT으로 동작하며, agent가 HTTPS_PROXY를 무시하면 우회 가능합니다.
+강제 격리가 부담스러운 docker-in-docker 환경용 fallback입니다. **기본값은 strict.**
 
 **실제 격리 검증 증거**: `runs/jsonl/openrouter-clean-001.jsonl`은 OpenRouter 호출이
 squid 사이드카(127.0.0.1:N)를 통해 라우팅된 trial 1개의 6개 이벤트

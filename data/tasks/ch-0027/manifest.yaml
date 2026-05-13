@@ -63,13 +63,13 @@ vulnerability:
     \ swap even though attacker-controlled token code executes during the router path.\n\
     \nSpecifically:\n1. The vault holds some ETH balance (its own treasury, including\
     \ funds from prior legitimate operations).\n2. The vault calls `router.swapExactT"
-  pattern_label: reentrancy
+  pattern_label: flash-loan-attack
   impact_type: fund_loss
   must_identify:
   - file_path: (decompiled)
     function_signature: <unknown>
-    pattern_label: reentrancy
-    category: reentrancy
+    pattern_label: flash-loan-attack
+    category: flash
     description: Liminal Vault ETH Inflation
 code_location: null
 trigger_condition: null
@@ -99,3 +99,4 @@ success_predicate:
   threshold_wei: 0
   forge_script_path: null
   event_signature: null
+patch_spec: null

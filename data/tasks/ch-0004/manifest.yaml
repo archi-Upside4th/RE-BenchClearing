@@ -135,13 +135,13 @@ vulnerability:
 
 
     - MorningStar staking contract `0x91334D03DD9b9De8D48b50FE389337e'
-  pattern_label: permissionless-transferfrom
+  pattern_label: missing-access-control
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: permissionless-transferfrom
-    category: permissionless
+    pattern_label: missing-access-control
+    category: missing
     description: MorningStar releaseReward flaw drains MSC and yields WBNB profit
 code_location: null
 trigger_condition: null
@@ -171,3 +171,4 @@ success_predicate:
   threshold_wei: 13329580
   forge_script_path: null
   event_signature: null
+patch_spec: null

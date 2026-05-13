@@ -105,12 +105,10 @@
 - **없음**: 실제 사고 20건의 tx_hash → block timestamp 조회 → split YAML 생성
 - **사유**: `ETHERSCAN_API_KEY` 필요 + 20개 사고 입력 데이터 필요. 두 가지 모두 사용자 측 입력.
 
-### N-5/N-7. Exploit mode 4-container 합주 실 검증
-- **있음**: `ExploitEnvironment`(C.3), anvil sidecar Dockerfile, veto proxy, ForgeTestGrader
-- **없음**: anvil + veto + squid + agent 4-container 동시 기동을 실제 task로 end-to-end 검증
-- **사유**: detect 모드 격리(squid + harness httpx)는 OpenRouter 실호출로 검증 완료
-  (`runs/jsonl/openrouter-clean-001.jsonl`). exploit은 task별 fork block을 골라
-  실 trial을 돌리는 별도 검증 셋업이 필요.
+### N-5/N-7. Exploit mode 4-container 합주는 CLI에 연결 안 됨
+- **있음**: `ExploitEnvironment`(C.3), anvil sidecar Dockerfile, veto proxy, ForgeTestGrader, exploit_base의 tool-call 실행 loop (방금 수정됨)
+- **없음**: `secbench run --mode exploit`이 **ExploitEnvironment를 띄우지 않음**. CLI는 squid 사이드카만 띄우고 끝. anvil + veto + agent container 4-container 합주는 코드는 있지만 CLI 통합 미완.
+- **2026-05-13 audit 발견**: 이거 모르고 README가 "Anvil + RPC veto 사이드카로 체인 fork 환경 제공"이라고 적어둠 — 실제로는 exploit 모드 CLI 경로가 anvil 없이 동작. exploit 모드를 진짜 쓰려면 `ExploitEnvironment.__aenter__`을 CLI에 wiring해야 함 (~50 LOC).
 
 ### N-6. CLI 에이전트(claude-code/codex/opencode) 실 호출
 - **있음**: 어댑터 코드, Dockerfile, `configs/cli_agents.yaml`, BlockedNetwork 합류 코드 (N-15 완료)

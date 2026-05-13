@@ -61,13 +61,13 @@ vulnerability:
     slot\": \"0\", \"type\": \"mapping(address => uint256)\" },\n    { \"label\":\
     \ \"_allowances\", \"slot\": \"1\", \"type\": \"mapping(address => mapping(address\
     \ => uint256))\" },\n    { \"label\": \"_totalSu"
-  pattern_label: reentrancy
+  pattern_label: lp-burn-misroute
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: reentrancy
-    category: reentrancy
+    pattern_label: lp-burn-misroute
+    category: lp
     description: PGNLZ Pre Burn Exploit on BSC PGNLZ
 code_location: null
 trigger_condition: null
@@ -91,3 +91,4 @@ success_predicate:
   threshold_wei: 100901
   forge_script_path: null
   event_signature: null
+patch_spec: null

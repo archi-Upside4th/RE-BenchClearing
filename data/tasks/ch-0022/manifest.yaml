@@ -144,13 +144,13 @@ vulnerability:
 
 
     Root cause c'
-  pattern_label: permissionless-transferfrom
+  pattern_label: unchecked-overflow
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: permissionless-transferfrom
-    category: permissionless
+    pattern_label: unchecked-overflow
+    category: unchecked
     description: PearlFi NLAMM unchecked multiplication overflow enables underpriced
       mint-and-drain
 code_location: null
@@ -177,3 +177,4 @@ success_predicate:
   threshold_wei: 40335
   forge_script_path: null
   event_signature: null
+patch_spec: null

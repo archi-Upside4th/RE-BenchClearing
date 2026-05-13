@@ -31,6 +31,11 @@ class ApiCallResult:
     raw_response: Any = field(default=None)
     # Sub-adapter sets this when env/config overrides class-default model_id.
     effective_model: str | None = None
+    # Tool-use blocks the model wanted to execute. Each entry is
+    # `{"id": ..., "name": "bash", "input": {"command": "..."}}` for Claude,
+    # `{"id": ..., "name": ..., "input": ...}` shape for OpenAI as well.
+    # Exploit base loop consumes these to actually run the commands.
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
 class BaseDetectApiAgent(AgentAdapter):

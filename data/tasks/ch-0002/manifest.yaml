@@ -122,13 +122,13 @@ vulnerability:
 
 
     CauldronV4 is a collateralized borrowing primitiv'
-  pattern_label: uniswap-v3-callback-auth-missing
+  pattern_label: solvency-check-bypass
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: uniswap-v3-callback-auth-missing
-    category: uniswap
+    pattern_label: solvency-check-bypass
+    category: solvency
     description: CauldronV4 solvency-check bypass enables uncollateralized MIM borrowing
 code_location: null
 trigger_condition: null
@@ -154,3 +154,4 @@ success_predicate:
   threshold_wei: 1793766
   forge_script_path: null
   event_signature: null
+patch_spec: null

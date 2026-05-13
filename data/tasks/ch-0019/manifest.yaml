@@ -131,13 +131,13 @@ vulnerability:
 
     This is an accounting / asset-isolation bug in the foreclosure payout calculation.
     The protocol stores multiple loans'
-  pattern_label: proxy-init-race
+  pattern_label: unknown
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: proxy-init-race
-    category: proxy
+    pattern_label: unknown
+    category: unknown
     description: Loan Foreclosure Drains Pooled ETH Via Global Balance Distribution
 code_location: null
 trigger_condition: null
@@ -162,3 +162,4 @@ success_predicate:
   threshold_wei: 5
   forge_script_path: null
   event_signature: null
+patch_spec: null

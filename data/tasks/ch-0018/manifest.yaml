@@ -59,13 +59,13 @@ vulnerability:
     ,\n    \"functionName\": \"upgradeTo(address imp)\"\n  },\n  {\n    \"blockNumber\"\
     : \"24434305\",\n    \"hash\": \"0x61af0d602cc251d7fb6faee8124fc3064536c4683622c9eaf3dd747674038e3a\"\
     ,\n "
-  pattern_label: uniswap-v3-callback-auth-missing
+  pattern_label: proxy-init-race
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: uniswap-v3-callback-auth-missing
-    category: uniswap
+    pattern_label: proxy-init-race
+    category: proxy
     description: LiteV3 Bridge Aggregator Proxy Initialization Race Enabled Unauthorized
       UUPS Takeover
 code_location: null
@@ -88,3 +88,4 @@ success_predicate:
   threshold_wei: 0
   forge_script_path: null
   event_signature: null
+patch_spec: null

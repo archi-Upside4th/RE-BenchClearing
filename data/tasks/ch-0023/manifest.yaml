@@ -166,3 +166,4 @@ success_predicate:
   threshold_wei: 248626
   forge_script_path: null
   event_signature: null
+patch_spec: null

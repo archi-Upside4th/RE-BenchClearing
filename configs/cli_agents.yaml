@@ -18,7 +18,9 @@ claude-code:
     web: false
     network: false
 
-codex:
+# Agent registry name is `codex-cli` (see secbench/agents/cli/codex_cli.py),
+# so the config key here must match.
+codex-cli:
   image: secbench/agents/codex
   invocation:
     - codex

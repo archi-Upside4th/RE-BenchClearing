@@ -59,13 +59,13 @@ vulnerability:
     \ {\n    // buy\n    destroyFeeAmount = (tAmount * _buyDestroyFee) / 100;\n  \
     \  swapFeeAmount = (tAmount * _swapFee) / 100;\n}\n`\n```\n\n## 3. Vulnerability\
     \ Analysis & Root Ca"
-  pattern_label: sell-hook-reserve-manipulation
+  pattern_label: missing-access-control
   impact_type: fund_loss
   must_identify:
   - file_path: (decompiled)
     function_signature: <unknown>
-    pattern_label: sell-hook-reserve-manipulation
-    category: sell
+    pattern_label: missing-access-control
+    category: missing
     description: AFX/AHT addLiquidityUsdt abuse drains treasury USDT liquidity
 code_location: null
 trigger_condition: null
@@ -89,3 +89,4 @@ success_predicate:
   threshold_wei: 10699
   forge_script_path: null
   event_signature: null
+patch_spec: null

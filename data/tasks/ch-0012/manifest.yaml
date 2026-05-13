@@ -116,13 +116,13 @@ vulnerability:
 
     - SYP/WETH pool `0xd0b53d9277642d899df5c87a3966a349a798f224`, which lends WETH
     to the helper via a flash-loan-like interface and later receives SYP for swap'
-  pattern_label: uniswap-v3-callback-auth-missing
+  pattern_label: flash-loan-attack
   impact_type: fund_loss
   must_identify:
   - file_path: (decompiled)
     function_signature: <unknown>
-    pattern_label: uniswap-v3-callback-auth-missing
-    category: uniswap
+    pattern_label: flash-loan-attack
+    category: flash
     description: SynapLogicErc20 Router Flash-Loan Over-Mint Exploit
 code_location: null
 trigger_condition: null
@@ -146,3 +146,4 @@ success_predicate:
   threshold_wei: 27
   forge_script_path: null
   event_signature: null
+patch_spec: null

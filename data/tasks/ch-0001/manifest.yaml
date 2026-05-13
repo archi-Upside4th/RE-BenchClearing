@@ -58,13 +58,13 @@ vulnerability:
     \ tokens by calling `transferFrom` on a hard-coded token address, indicating it\
     \ is designed to orchestrate token flows for the origin EOA:\n\n`// Decompiled\
     \ helper 0x2a59... (excerpt)\nfallback() external payable {\n   "
-  pattern_label: reentrancy
+  pattern_label: uniswap-v3-callback-auth-missing
   impact_type: fund_loss
   must_identify:
   - file_path: (decompiled)
     function_signature: <unknown>
-    pattern_label: reentrancy
-    category: reentrancy
+    pattern_label: uniswap-v3-callback-auth-missing
+    category: uniswap
     description: USDC drain via unchecked Uniswap V3-style callback
 code_location: null
 trigger_condition: null
@@ -86,3 +86,4 @@ success_predicate:
   threshold_wei: 40000
   forge_script_path: null
   event_signature: null
+patch_spec: null

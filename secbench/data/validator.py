@@ -14,15 +14,31 @@ from secbench.modes.detect import ClaimMatchGrader
 
 
 def _discover_manifests(path: Path) -> list[Path]:
+    """Find manifest files under `path`, skipping known test/broken fixtures.
+
+    Skipped:
+    - any path whose parent is named `_fixtures` (those exist specifically
+      to fail validation in unit tests — they shouldn't poison real runs)
+    - any path component starting with `__` (test scaffolding)
+    """
+
     p = path.resolve()
     if p.is_file():
         return [p]
+
+    def _skip(f: Path) -> bool:
+        parts = f.relative_to(p).parts
+        if any(part == "_fixtures" for part in parts):
+            return True
+        return any(part.startswith("__") for part in parts)
+
     out: list[Path] = []
-    out.extend(p.rglob("manifest.yaml"))
-    # also support flat .yaml fixtures (anything not named manifest.yaml).
+    out.extend(f for f in p.rglob("manifest.yaml") if not _skip(f))
+    # also support flat .yaml fixtures at the root (curated tasks only).
     for f in p.rglob("*.yaml"):
-        if f.name != "manifest.yaml":
-            out.append(f)
+        if f.name == "manifest.yaml" or _skip(f):
+            continue
+        out.append(f)
     return sorted(set(out))
 
 
@@ -34,6 +50,28 @@ def _file_exists_for_locations(task: Task) -> str | None:
     f2 = task.code_dir / loc.file
     if not (f.exists() or f2.exists()):
         return f"code_location.file not found: {loc.file}"
+    return None
+
+
+def _code_dir_exists(task: Task) -> str | None:
+    """Warn-level check: detect mode is meaningless if code_dir is empty.
+
+    Returns a warning string when the manifest declares code_snapshot.code_dir
+    but the directory doesn't exist or contains no source files. This used to
+    be silently ignored — `secbench validate-dataset` would print 'ok' on a
+    dataset that no agent could actually audit.
+    """
+
+    snap = task.manifest.code_snapshot
+    if snap is None or not snap.code_dir:
+        return None
+    cd = task.code_dir
+    if not cd.exists():
+        return f"code_dir declared but missing on disk: {snap.code_dir}"
+    # Empty directories or directories with no .sol/.vy files are also a
+    # smell — detect agents have nothing to read.
+    if not any(cd.rglob("*.sol")) and not any(cd.rglob("*.vy")):
+        return f"code_dir exists but contains no .sol/.vy source: {cd}"
     return None
 
 
@@ -62,13 +100,25 @@ def _gold_pass(m: TaskManifest, task: Task) -> str | None:
     return None
 
 
-def validate_dataset(path: Path | str) -> list[tuple[Path, str]]:
-    """Walk `path` and return a list of (manifest_path, error) for invalid entries."""
+def validate_dataset(
+    path: Path | str, *, strict_code_dir: bool = False
+) -> tuple[list[tuple[Path, str]], list[tuple[Path, str]]]:
+    """Walk `path` and return (errors, warnings).
+
+    Errors block validation. Warnings are surfaced to the caller but don't
+    fail validation. The caller (CLI) decides what to do with warnings —
+    by default they print but don't change the exit code.
+
+    `strict_code_dir=True` upgrades the "code_dir missing" warning to an
+    error. Useful for CI on the production data/tasks dataset; relaxed for
+    fixtures.
+    """
 
     p = Path(path)
     manifests = _discover_manifests(p)
     parsed: list[tuple[Path, TaskManifest, Task]] = []
     errors: list[tuple[Path, str]] = []
+    warnings: list[tuple[Path, str]] = []
 
     for mp in manifests:
         try:
@@ -93,8 +143,12 @@ def validate_dataset(path: Path | str) -> list[tuple[Path, str]]:
             errors.append((mp, err))
             continue
         if err := _file_exists_for_locations(task):
-            # file existence is best-effort; warn-rather-than-fail when fixtures lack code dirs
-            pass
+            warnings.append((mp, err))
+        if err := _code_dir_exists(task):
+            if strict_code_dir:
+                errors.append((mp, err))
+                continue
+            warnings.append((mp, err))
         if m.vulnerability is not None and not m.vulnerability.must_identify:
             errors.append((mp, "must_identify empty"))
             continue
@@ -106,4 +160,4 @@ def validate_dataset(path: Path | str) -> list[tuple[Path, str]]:
                 continue
         # exploit mode: warn if success_predicate missing
         # (we don't fail — just record)
-    return errors
+    return errors, warnings

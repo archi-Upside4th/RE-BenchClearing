@@ -126,13 +126,13 @@ vulnerability:
 
 
     Pre-incident, the virtual prices of C'
-  pattern_label: uniswap-v3-callback-auth-missing
+  pattern_label: flash-loan-attack
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: uniswap-v3-callback-auth-missing
-    category: uniswap
+    pattern_label: flash-loan-attack
+    category: flash
     description: MachineShare CurveStableSwapNG mispricing arbitrage extracts ETH-side
       liquidity
 code_location: null
@@ -155,3 +155,4 @@ success_predicate:
   threshold_wei: 5108973
   forge_script_path: null
   event_signature: null
+patch_spec: null

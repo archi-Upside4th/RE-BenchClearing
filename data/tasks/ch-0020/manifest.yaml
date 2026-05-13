@@ -116,13 +116,13 @@ vulnerability:
     artifacts) shows that `flashLoan` transfers loan tokens out to an `IMorphoFlashLoanCallback`
     implementer and requires that the callback repay `amount + fee` before the call
     completes. Morpho tracks positions by market and borrowe'
-  pattern_label: reentrancy
+  pattern_label: flash-loan-attack
   impact_type: fund_loss
   must_identify:
   - file_path: (decompiled)
     function_signature: <unknown>
-    pattern_label: reentrancy
-    category: reentrancy
+    pattern_label: flash-loan-attack
+    category: flash
     description: Morpho-Pendle flash-loan liquidation MEV captures undercollateralized
       spread
 code_location: null
@@ -148,3 +148,4 @@ success_predicate:
   threshold_wei: 71682
   forge_script_path: null
   event_signature: null
+patch_spec: null

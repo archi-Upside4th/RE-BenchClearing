@@ -68,26 +68,91 @@ def _load_id_map(root: Path) -> dict[str, str]:
 
 
 _TITLE_RE = re.compile(r"^#\s*\[H-01\]\s*(.+)$", re.MULTILINE)
-_PATTERN_LABEL_HINTS = (
-    ("reentrancy", "reentrancy"),
-    ("sell-hook", "sell-hook-reserve-manipulation"),
-    ("transferfrom", "permissionless-transferfrom"),
-    ("uniswap v3", "uniswap-v3-callback-auth-missing"),
-    ("solvency", "solvency-check-bypass"),
-    ("overflow", "unchecked-overflow"),
-    ("oracle", "oracle-manipulation"),
-    ("groth16", "malformed-zk-verifier"),
-    ("init", "proxy-init-race"),
-    ("burn", "lp-burn-misroute"),
+
+# (keyword, label, weight). Higher weight wins ties. Title hits get an
+# additional 3x weight multiplier because the title is much more diagnostic
+# than incidental mentions in the body. Order is irrelevant — we score and
+# take the max.
+_PATTERN_LABEL_HINTS: tuple[tuple[str, str, int], ...] = (
+    # The general "reentrancy" keyword is weight=1 so a more specific match
+    # like "sell-hook" wins even if "reentrancy" also appears in the body.
+    ("reentrancy", "reentrancy", 1),
+    ("re-entrancy", "reentrancy", 1),
+    ("read-only reentrancy", "read-only-reentrancy", 4),
+
+    ("sell-hook", "sell-hook-reserve-manipulation", 3),
+    ("sell hook", "sell-hook-reserve-manipulation", 3),
+
+    ("transferfrom", "permissionless-transferfrom", 2),
+
+    ("uniswap v3 callback", "uniswap-v3-callback-auth-missing", 4),
+    ("uniswapv3 callback", "uniswap-v3-callback-auth-missing", 4),
+    ("uniswap v3", "uniswap-v3-callback-auth-missing", 1),  # generic, easily overridden
+
+    ("solvency", "solvency-check-bypass", 4),
+    ("uncollateralized", "solvency-check-bypass", 3),
+
+    ("overflow", "unchecked-overflow", 2),
+    ("underflow", "unchecked-overflow", 2),
+
+    ("oracle", "oracle-manipulation", 2),
+    ("price manipulation", "oracle-manipulation", 3),
+
+    ("groth16", "malformed-zk-verifier", 4),
+    ("zk verifier", "malformed-zk-verifier", 4),
+    ("zk proof", "malformed-zk-verifier", 3),
+
+    ("initialization race", "proxy-init-race", 4),
+    ("proxy initialization", "proxy-init-race", 4),
+    ("uninitialized proxy", "proxy-init-race", 4),
+    ("uups", "proxy-init-race", 2),
+
+    ("lp burn", "lp-burn-misroute", 3),
+    ("burn misroute", "lp-burn-misroute", 4),
+
+    # Sub-classes that override the bare "reentrancy" hit:
+    ("cross-function", "cross-function-reentrancy", 4),
+    ("cross function", "cross-function-reentrancy", 4),
+
+    # Access-control style bugs frequently in clarahacks:
+    ("onlyowner", "missing-access-control", 3),
+    ("missing access control", "missing-access-control", 4),
+    ("unauthorized", "missing-access-control", 2),
+
+    # Flash loan
+    ("flash loan", "flash-loan-attack", 3),
+    ("flashloan", "flash-loan-attack", 3),
+
+    # Signature / replay
+    ("signature replay", "signature-replay", 4),
+    ("replay attack", "signature-replay", 3),
 )
 
 
 def _guess_pattern_label(title: str, body: str) -> str:
-    blob = (title + " " + body).lower()
-    for needle, label in _PATTERN_LABEL_HINTS:
-        if needle in blob:
-            return label
-    return "unknown"
+    """Score each hint against title (3x) and body (1x); return the best match.
+
+    Previously: first matching substring in a fixed tuple order. This was
+    unstable — e.g. ch-0002 has 'solvency-check bypass' in its title but
+    'uniswap v3' is mentioned later in the body, so the old code labelled
+    it `uniswap-v3-callback-auth-missing`. The score-based approach picks
+    `solvency-check-bypass` because the title hit dominates.
+    """
+
+    title_lc = title.lower()
+    body_lc = body.lower()
+    scores: dict[str, int] = {}
+    for needle, label, weight in _PATTERN_LABEL_HINTS:
+        s = 0
+        if needle in title_lc:
+            s += 3 * weight
+        if needle in body_lc:
+            s += weight
+        if s > 0:
+            scores[label] = scores.get(label, 0) + s
+    if not scores:
+        return "unknown"
+    return max(scores.items(), key=lambda kv: kv[1])[0]
 
 
 def _extract_finding(finding_md_path: Path) -> tuple[str, str]:

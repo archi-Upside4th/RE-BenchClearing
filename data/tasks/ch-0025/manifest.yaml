@@ -142,13 +142,13 @@ vulnerability:
     `require(!nullifierHashes[_nullifierHash], "The note has been already spent");
 
     require(isKnownRoot(_root), "Cannot find your merkle roo'
-  pattern_label: permissionless-transferfrom
+  pattern_label: malformed-zk-verifier
   impact_type: fund_loss
   must_identify:
   - file_path: unknown.sol
     function_signature: <unknown>
-    pattern_label: permissionless-transferfrom
-    category: permissionless
+    pattern_label: malformed-zk-verifier
+    category: malformed
     description: Veil01ETH forged-proof drain on Base
 code_location: null
 trigger_condition: null
@@ -172,3 +172,4 @@ success_predicate:
   threshold_wei: 2
   forge_script_path: null
   event_signature: null
+patch_spec: null
