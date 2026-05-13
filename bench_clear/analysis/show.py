@@ -112,24 +112,42 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         return
     s = _summary(events)
 
+    # Plain-language labels translate the internal field names into short
+    # Korean phrases — same data, easier to scan during review.
+    _LABEL_KR = {"pass": "통과", "partial": "부분 통과", "fail": "실패"}
+    _VERDICT_KR = {
+        "match": "정답",
+        "FP": "오답 (다른 버그 신고)",
+        "miss": "못 찾음",
+        "ambiguous": "애매 (판정 갈림)",
+        "error": "판정 불가 (인프라 오류)",
+    }
+    _VERDICT_COLOR = {
+        "match": "green",
+        "FP": "magenta",
+        "miss": "red",
+        "ambiguous": "yellow",
+        "error": "dim",
+    }
+
     # Header table: one row per metadata field.
     header = Table(show_header=False, box=None, padding=(0, 1))
     header.add_column("key", style="cyan", no_wrap=True)
     header.add_column("value")
-    header.add_row("run", jsonl_path.stem)
-    header.add_row("agent", str(s["agent"]))
-    header.add_row("task", str(s["task"]))
-    header.add_row("mode / network", f"{s['mode']} / {s['network']}")
-    header.add_row("model", str(s["model"] or "—"))
+    header.add_row("실행 ID", jsonl_path.stem)
+    header.add_row("에이전트", str(s["agent"]))
+    header.add_row("문제", str(s["task"]))
+    header.add_row("모드 / 네트워크", f"{s['mode']} / {s['network']}")
+    header.add_row("모델", str(s["model"] or "—"))
     if s["input_tokens"] is not None:
         header.add_row(
-            "tokens in / out",
+            "토큰 (입력 / 출력)",
             f"{s['input_tokens']} / {s['output_tokens']}",
         )
     if s["latency_s"] is not None:
-        header.add_row("latency", f"{s['latency_s']:.2f}s")
+        header.add_row("소요 시간", f"{s['latency_s']:.2f}s")
     if s["stopped_reason"]:
-        header.add_row("stopped_reason", str(s["stopped_reason"]))
+        header.add_row("종료 사유", str(s["stopped_reason"]))
     console.print(header)
 
     # Grade summary
@@ -137,79 +155,97 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         label_color = {"pass": "green", "partial": "yellow", "fail": "red"}.get(
             s["label"], "white"
         )
-        score_str = f"[{label_color}]{s['label']} (score={s['score']:.3f})[/{label_color}]"
+        label_kr = _LABEL_KR.get(s["label"], s["label"])
+        score_str = (
+            f"[{label_color}]{label_kr}  (점수 {s['score']:.3f})[/{label_color}]"
+        )
         grade = Table(show_header=False, box=None, padding=(0, 1))
         grade.add_column("key", style="cyan", no_wrap=True)
         grade.add_column("value")
-        grade.add_row("result", score_str)
+        grade.add_row("결과", score_str)
         if s["matched_count"] is not None and s["n_backends"]:
-            grade.add_row(
-                "judge ensemble",
-                f"{s['matched_count']}/{s['n_backends']} matched",
-            )
+            n_active = s.get("n_active") or s["n_backends"]
+            n_err = s.get("n_errors") or 0
+            line = f"{s['matched_count']}/{n_active} 정답 판정"
+            if n_err:
+                line += f"  (오류 {n_err}건 제외)"
+            grade.add_row("LLM 판정", line)
         if s.get("verdict_counts"):
-            vc = s["verdict_counts"]
+            vc = dict(s["verdict_counts"])
             # Merge any legacy "over_credit" tally into "FP" for display.
             if "over_credit" in vc:
                 vc["FP"] = vc.get("FP", 0) + vc.pop("over_credit")
             parts = []
-            for k in ("match", "FP", "miss"):
+            for k in ("match", "FP", "miss", "error"):
                 v = vc.get(k, 0)
                 if v:
-                    color = {"match": "green", "FP": "magenta", "miss": "red"}[k]
-                    parts.append(f"[{color}]{k}={v}[/{color}]")
+                    color = _VERDICT_COLOR.get(k, "white")
+                    label = {
+                        "match": "정답",
+                        "FP": "오답",
+                        "miss": "못찾음",
+                        "error": "오류",
+                    }[k]
+                    parts.append(f"[{color}]{label} {v}[/{color}]")
             if parts:
-                grade.add_row("verdict tally", "  ".join(parts))
+                grade.add_row("판정 분포", "  ".join(parts))
+        # FP count — shown explicitly so the agreement column makes sense.
+        if s.get("verdict_counts") is not None:
+            vc = s["verdict_counts"]
+            fp_n = vc.get("FP", 0) + vc.get("over_credit", 0)
+            fp_color = "magenta" if fp_n > 0 else "dim"
+            grade.add_row(
+                "오답 신고 (FP)", f"[{fp_color}]{fp_n}건[/{fp_color}]"
+            )
         if s.get("ensemble_verdict"):
             ev = s["ensemble_verdict"]
             if ev == "over_credit":  # legacy verdict label
                 ev = "FP"
-            color = {"match": "green", "FP": "magenta", "miss": "red"}.get(ev, "white")
-            grade.add_row("ensemble verdict", f"[{color}]{ev}[/{color}]")
-        if s.get("fp") is not None:
-            # Always show the FP flag — including the False case — so it's not
-            # ambiguous whether the run wasn't classified or was classified
-            # non-FP. Magenta=True (false alarm), dim=False (clean).
-            fp = bool(s["fp"])
-            fp_color = "magenta" if fp else "dim"
-            grade.add_row("fp (false alarm)", f"[{fp_color}]{fp}[/{fp_color}]")
+            color = _VERDICT_COLOR.get(ev, "white")
+            text = _VERDICT_KR.get(ev, ev)
+            grade.add_row("최종 판정", f"[{color}]{text}[/{color}]")
         if s["claim_label"] is not None:
+            cm_label_kr = _LABEL_KR.get(s["claim_label"], s["claim_label"])
             grade.add_row(
-                "claim-match aux",
-                f"{s['claim_label']} (score={s['claim_score']:.3f})",
+                "규칙 채점 (보조)",
+                f"{cm_label_kr}  (점수 {s['claim_score']:.3f})",
             )
         if s["agreement"] is not None:
             agree_color = "green" if s["agreement"] else "yellow"
+            text = "일치" if s["agreement"] else "불일치"
             grade.add_row(
-                "agreement",
-                f"[{agree_color}]{s['agreement']}[/{agree_color}]",
+                "규칙 ↔ LLM 일치",
+                f"[{agree_color}]{text}[/{agree_color}]",
             )
         console.print()
         console.print(grade)
 
-    # Per-backend votes — show verdict (match/FP/miss) when present so
-    # false-alarm cases are obvious at a glance.
+    # Per-backend votes — show verdict so false-alarm cases are visible.
     if s["per_backend"]:
-        votes = Table(title="Per-backend votes", header_style="bold")
-        votes.add_column("backend", style="cyan", no_wrap=False)
-        votes.add_column("verdict", justify="center")
-        votes.add_column("rationale", overflow="fold")
+        votes = Table(title="LLM별 판정", header_style="bold")
+        votes.add_column("모델", style="cyan", no_wrap=False)
+        votes.add_column("판정", justify="center")
+        votes.add_column("이유", overflow="fold")
         for b in s["per_backend"]:
             verdict = b.get("verdict")
             if verdict == "over_credit":  # legacy
                 verdict = "FP"
             matched = b.get("matched")
             if verdict:
-                color = {
-                    "match": "green",
-                    "FP": "magenta",  # distinct from plain fail/red
-                    "miss": "red",
-                }.get(verdict, "white")
-                verdict_str = f"[{color}]{verdict}[/{color}]"
+                color = _VERDICT_COLOR.get(verdict, "white")
+                kr = {
+                    "match": "정답",
+                    "FP": "오답",
+                    "miss": "못찾음",
+                    "ambiguous": "애매",
+                    "error": "오류",
+                }.get(verdict, verdict)
+                verdict_str = f"[{color}]{kr}[/{color}]"
             else:
                 # legacy: only matched bool available
                 color = "green" if matched else "red"
-                verdict_str = f"[{color}]{matched!s}[/{color}]"
+                kr = "정답" if matched else "못찾음"
+                verdict_str = f"[{color}]{kr}[/{color}]"
             votes.add_row(
                 str(b.get("backend") or ""),
                 verdict_str,
@@ -233,16 +269,20 @@ def show_runs_table(
     """Render a one-row-per-run summary table."""
 
     console = console or Console()
-    table = Table(title=title or f"{len(jsonl_paths)} run(s)", header_style="bold")
-    table.add_column("run", style="cyan", no_wrap=True)
-    table.add_column("agent")
-    table.add_column("task", overflow="fold")
-    table.add_column("mode")
-    table.add_column("label", justify="center")
-    table.add_column("score", justify="right")
-    table.add_column("ens.", justify="right")
-    table.add_column("agree", justify="center")
-    table.add_column("tokens", justify="right")
+    _LABEL_KR = {"pass": "통과", "partial": "부분 통과", "fail": "실패"}
+    table = Table(
+        title=title or f"실행 {len(jsonl_paths)}건",
+        header_style="bold",
+    )
+    table.add_column("실행 ID", style="cyan", no_wrap=True)
+    table.add_column("에이전트")
+    table.add_column("문제", overflow="fold")
+    table.add_column("모드")
+    table.add_column("결과", justify="center")
+    table.add_column("점수", justify="right")
+    table.add_column("LLM 판정", justify="right")
+    table.add_column("규칙↔LLM", justify="center")
+    table.add_column("토큰 (입력/출력)", justify="right")
 
     n_pass = 0
     n_partial = 0
@@ -268,11 +308,12 @@ def show_runs_table(
         label_color = {"pass": "green", "partial": "yellow", "fail": "red"}.get(
             label, "white"
         )
+        label_kr = _LABEL_KR.get(label, label)
         agree = s["agreement"]
         agree_str = (
-            "✓"
+            "[green]일치[/green]"
             if agree is True
-            else ("✗" if agree is False else "—")
+            else ("[yellow]불일치[/yellow]" if agree is False else "—")
         )
         ens = (
             f"{s['matched_count']}/{s['n_backends']}"
@@ -289,7 +330,7 @@ def show_runs_table(
             str(s["agent"] or "—"),
             str(s["task"] or "—"),
             str(s["mode"] or "—"),
-            f"[{label_color}]{label}[/{label_color}]",
+            f"[{label_color}]{label_kr}[/{label_color}]",
             f"{score:.3f}" if isinstance(score, int | float) else "—",
             ens,
             agree_str,
@@ -300,8 +341,9 @@ def show_runs_table(
     if scores:
         mean = sum(scores) / len(scores)
         console.print(
-            f"\n[bold]aggregate:[/bold] n={len(scores)}  pass={n_pass}  "
-            f"partial={n_partial}  fail={n_fail}  mean_score={mean:.3f}"
+            f"\n[bold]합계:[/bold] 총 {len(scores)}건  "
+            f"통과={n_pass}  부분={n_partial}  실패={n_fail}  "
+            f"평균 점수={mean:.3f}"
         )
 
 
