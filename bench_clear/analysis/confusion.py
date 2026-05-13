@@ -100,6 +100,8 @@ def _infer_verdict(payload: dict) -> str:
         return "match"
     if label == "partial":
         return "match"  # at least one vote matched
+    if label == "error":
+        return "error"  # all judges crashed — bucketed to UNKNOWN downstream
     return "miss"
 
 

@@ -619,8 +619,8 @@ class RecallJudge(Grader):
             label = "partial"  # split jury — partial credit on score basis
         elif ensemble_verdict == "miss":
             label = "fail"
-        else:  # error
-            label = "fail"
+        else:  # error — all judges crashed; not the agent's fault
+            label = "error"
 
         # Judge internal consistency — Fleiss-style agreement across active
         # votes, expressed as the maximum verdict share among active votes.

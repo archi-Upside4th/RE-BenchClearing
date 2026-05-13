@@ -176,6 +176,24 @@ def test_recall_judge_multi_vendor_unanimous_fail() -> None:
     assert r.score == 0.0
 
 
+def test_recall_judge_all_backends_errored_label_is_error() -> None:
+    """If every judge crashes, the run is an infra error — NOT an agent fail.
+
+    Before this fix the run was labelled 'fail' with score 0.0, which made
+    rate-limit storms drag down agent averages. New contract: label='error',
+    ensemble_verdict='error', and the score is still 0.0 (callers that
+    aggregate scores should filter by label).
+    """
+
+    task = _task()
+    j = RecallJudge(backends=[_BrokenBackend(), _BrokenBackend()])
+    r = j.grade(task, AgentOutput(raw="anything"))
+    assert r.label == "error"
+    assert r.detail["ensemble_verdict"] == "error"
+    assert r.detail["n_active"] == 0
+    assert r.detail["n_errors"] == 2
+
+
 def test_recall_judge_broken_backend_excluded_from_denominator() -> None:
     """One broken backend out of three → verdict='error', NOT a miss vote.
 

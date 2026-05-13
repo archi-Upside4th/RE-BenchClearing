@@ -356,9 +356,15 @@ def run(
                     "detail": grade_result.detail,
                 },
             )
+            _label_fg = {
+                "pass": "green",
+                "partial": "yellow",
+                "fail": "red",
+                "error": "magenta",
+            }.get(grade_result.label, "yellow")
             typer.secho(
                 f"grade: {grade_result.label} (score={grade_result.score:.3f}) via {grader_name}",
-                fg="green" if grade_result.label == "pass" else "yellow",
+                fg=_label_fg,
             )
         except Exception as e:  # noqa: BLE001 — never crash the run on grading
             writer.write_event(

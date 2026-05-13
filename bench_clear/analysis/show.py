@@ -138,9 +138,12 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
 
     # Grade summary
     if s["label"] is not None:
-        label_color = {"pass": "green", "partial": "yellow", "fail": "red"}.get(
-            s["label"], "white"
-        )
+        label_color = {
+            "pass": "green",
+            "partial": "yellow",
+            "fail": "red",
+            "error": "dim",
+        }.get(s["label"], "white")
         score_str = f"[{label_color}]{s['label']} (score={s['score']:.3f})[/{label_color}]"
         grade = Table(show_header=False, box=None, padding=(0, 1))
         grade.add_column("key", style="cyan", no_wrap=True)
@@ -163,18 +166,29 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
             if "over_credit" in vc:
                 vc["FP"] = vc.get("FP", 0) + vc.pop("over_credit")
             parts = []
-            for k in ("match", "FP", "miss"):
+            verdict_colors = {
+                "match": "green",
+                "FP": "magenta",
+                "miss": "red",
+                "error": "dim",
+            }
+            for k in ("match", "FP", "miss", "error"):
                 v = vc.get(k, 0)
                 if v:
-                    color = {"match": "green", "FP": "magenta", "miss": "red"}[k]
-                    parts.append(f"[{color}]{k}={v}[/{color}]")
+                    parts.append(f"[{verdict_colors[k]}]{k}={v}[/{verdict_colors[k]}]")
             if parts:
                 grade.add_row("judge verdicts", "  ".join(parts))
         if s.get("ensemble_verdict"):
             ev = s["ensemble_verdict"]
             if ev == "over_credit":  # legacy verdict label
                 ev = "FP"
-            color = {"match": "green", "FP": "magenta", "miss": "red"}.get(ev, "white")
+            color = {
+                "match": "green",
+                "FP": "magenta",
+                "miss": "red",
+                "ambiguous": "yellow",
+                "error": "dim",
+            }.get(ev, "white")
             grade.add_row("outcome", f"[{color}]{ev}[/{color}]")
         if s.get("fp") is not None:
             # Always show the FP flag — including the False case — so it's not
@@ -257,6 +271,7 @@ def show_runs_table(
     n_pass = 0
     n_partial = 0
     n_fail = 0
+    n_error = 0
     scores: list[float] = []
 
     for p in jsonl_paths:
@@ -272,12 +287,20 @@ def show_runs_table(
             n_partial += 1
         elif label == "fail":
             n_fail += 1
+        elif label == "error":
+            n_error += 1
         score = s["score"]
-        if isinstance(score, int | float):
+        # Errored runs (all judges crashed) carry score=0.0 but that's an
+        # infra artefact, not the agent's performance — keep them out of
+        # the mean.
+        if isinstance(score, int | float) and label != "error":
             scores.append(float(score))
-        label_color = {"pass": "green", "partial": "yellow", "fail": "red"}.get(
-            label, "white"
-        )
+        label_color = {
+            "pass": "green",
+            "partial": "yellow",
+            "fail": "red",
+            "error": "dim",
+        }.get(label, "white")
         agree = s["agreement"]
         agree_str = (
             "✓"
@@ -309,10 +332,14 @@ def show_runs_table(
 
     if scores:
         mean = sum(scores) / len(scores)
-        console.print(
+        line = (
             f"\n[bold]aggregate:[/bold] n={len(scores)}  pass={n_pass}  "
-            f"partial={n_partial}  fail={n_fail}  mean_score={mean:.3f}"
+            f"partial={n_partial}  fail={n_fail}"
         )
+        if n_error:
+            line += f"  error={n_error}"
+        line += f"  mean_score={mean:.3f}"
+        console.print(line)
 
 
 # --------------------------------------------------------------------------- #

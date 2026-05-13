@@ -42,7 +42,7 @@ class GradeResult:
 
     mode: EvalMode
     score: float  # 0.0 - 1.0
-    label: Literal["pass", "partial", "fail"]
+    label: Literal["pass", "partial", "fail", "error"]
     detail: dict[str, Any] = field(default_factory=dict)
 
 
