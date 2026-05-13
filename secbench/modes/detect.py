@@ -100,23 +100,21 @@ def _label_normalize(label: str) -> str:
     return re.sub(r"[\s_-]+", " ", label.lower().strip()).strip()
 
 
-# Hand-curated synonyms for common pattern labels. Keep small — over-zealous
-# expansion lowers precision.
-_LABEL_SYNONYMS: dict[str, set[str]] = {
-    "reentrancy": {"reentrant", "re entrancy", "re entrant"},
-    "cross function reentrancy": {"cross fn reentrancy", "xfn reentrancy"},
-    "missing access control": {"unauthorized access", "no access control", "missing auth check"},
-    "oracle manipulation": {"price manipulation", "oracle attack"},
-    "unchecked overflow": {"integer overflow", "arithmetic overflow"},
-}
-
-
 def _expand_label(label: str) -> set[str]:
-    """Return the normalized label + any known synonyms."""
+    """Return the normalized label + every member of its synonym group.
 
-    norm = _label_normalize(label)
-    syns = _LABEL_SYNONYMS.get(norm, set())
-    return {norm} | {_label_normalize(s) for s in syns}
+    Delegates to `secbench.modes.label_synonyms`, which holds ~50 symmetric
+    equivalence classes covering reentrancy / access control / arithmetic /
+    oracle / flash loan / MEV / DoS / proxy / signature / token quirks /
+    time-based / liquidation / AMM / governance / bridge / callback / ZK /
+    logic categories. Add new groups by editing `SYNONYM_GROUPS` in that
+    module — the lookup index is symmetric, so `expand(canonical)` and
+    `expand(any_synonym)` both return the full set.
+    """
+
+    from secbench.modes.label_synonyms import expand as _expand
+
+    return _expand(label)
 
 
 # Negation guard: if any of these tokens appear within `N` chars *before* a
