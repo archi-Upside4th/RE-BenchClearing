@@ -38,3 +38,14 @@ available-keys:                 # for environments with only Gemini + OpenRouter
     model: openai/gpt-oss-120b:free
   - vendor: openrouter
     model: meta-llama/llama-3.3-70b-instruct:free
+
+no-gemini:                      # use when the agent itself is Gemini, to avoid
+                                # self-bias AND free-tier quota collision (the
+                                # same Gemini key powering the agent would be
+                                # called again for judging and 429 out).
+  - vendor: openrouter
+    model: openai/gpt-oss-120b:free
+  - vendor: openrouter
+    model: meta-llama/llama-3.3-70b-instruct:free
+  - vendor: openrouter
+    model: deepseek/deepseek-chat-v3.1:free

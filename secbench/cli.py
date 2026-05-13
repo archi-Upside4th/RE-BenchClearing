@@ -131,19 +131,34 @@ def _build_detect_grader(
 
             backends = load_judge_ensemble(name=ensemble)
             if not backends:
-                # ensemble resolved to empty → fall back to stub so the run
-                # doesn't silently mis-score.
-                return HybridGrader()
+                # CRITICAL: do NOT silently fall back to stub. The stub backend
+                # returns matched=True unconditionally, which would make every
+                # run pass with score=1.0 and look like a real evaluation. If
+                # the user asked for an ensemble that doesn't exist (or the
+                # config file is missing), surface that loudly so they can
+                # spot the misconfiguration immediately.
+                raise typer.BadParameter(
+                    f"judge ensemble {ensemble!r} resolved to zero backends — "
+                    f"either it's not defined in configs/judges.yaml, or every "
+                    f"vendor in it failed to load. Refusing to fall back to the "
+                    f"matched=true stub (would produce a fake pass)."
+                )
             return HybridGrader(judge=RecallJudge(backends=backends))
-        # Unknown judge value → behave like stub (safe default).
-        return HybridGrader()
+        # Unknown judge value → tell the user instead of silently stubbing.
+        raise typer.BadParameter(
+            f"unknown judge mode {judge!r} — expected multi-vendor / stub / claim-only"
+        )
 
     if grader_name == "recall-judge":
         if judge == "multi-vendor":
             from secbench.modes.judge_backends import load_judge_ensemble
 
             backends = load_judge_ensemble(name=ensemble)
-            return RecallJudge(backends=backends) if backends else RecallJudge()
+            if not backends:
+                raise typer.BadParameter(
+                    f"judge ensemble {ensemble!r} resolved to zero backends"
+                )
+            return RecallJudge(backends=backends)
         return RecallJudge()
 
     # All other graders take no args.
