@@ -54,6 +54,8 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         "grader": None,
         "matched_count": None,
         "n_backends": None,
+        "n_active": None,
+        "n_errors": None,
         "claim_label": None,
         "claim_score": None,
         "agreement": None,
@@ -86,6 +88,8 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             out["grader"] = p.get("grader")
             out["matched_count"] = d.get("matched_count")
             out["n_backends"] = d.get("n_backends")
+            out["n_active"] = d.get("n_active")
+            out["n_errors"] = d.get("n_errors")
             cm = d.get("claim_match") or {}
             out["claim_label"] = cm.get("label")
             out["claim_score"] = cm.get("score")
@@ -143,10 +147,16 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         grade.add_column("value")
         grade.add_row("result", score_str)
         if s["matched_count"] is not None and s["n_backends"]:
-            grade.add_row(
-                "LLM votes (matched)",
-                f"{s['matched_count']}/{s['n_backends']} matched",
-            )
+            # Show errors explicitly so '2/3' doesn't get confused with a
+            # partial verdict — a crashed judge isn't a 'no' vote, it's
+            # excluded from the denominator.
+            n_err = s.get("n_errors") or 0
+            line = f"{s['matched_count']}/{s['n_backends']}"
+            if n_err:
+                line += f" ({n_err} error{'s' if n_err != 1 else ''})"
+            else:
+                line += " matched"
+            grade.add_row("LLM votes (matched)", line)
         if s.get("verdict_counts"):
             vc = s["verdict_counts"]
             # Merge any legacy "over_credit" tally into "FP" for display.
