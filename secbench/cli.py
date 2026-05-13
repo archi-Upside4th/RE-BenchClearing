@@ -578,6 +578,39 @@ def leaderboard_cmd(
         typer.secho(f"wrote {out}", fg="green")
 
 
+@app.command("analyze-fp")
+def analyze_fp_cmd(
+    runs_glob: Annotated[
+        str, typer.Option(help="glob of JSONL files to aggregate")
+    ] = "runs/jsonl/*.jsonl",
+    dataset_root: Annotated[
+        Path,
+        typer.Option(help="manifest search root (needed to tell positive vs negative tasks)"),
+    ] = Path("data/tasks"),
+    out: Annotated[
+        Path | None,
+        typer.Option(help="if set, also write the markdown to this file"),
+    ] = None,
+) -> None:
+    """Per-agent × mode confusion matrix — TP / over_credit_FP / miss_FN / TN.
+
+    Distinguishes "agent missed the bug" (miss_FN) from "agent confidently
+    flagged a DIFFERENT bug" (over_credit_FP), so you can tell apart silence
+    from false alarms. precision / recall / fp_rate / accuracy are computed
+    per row.
+    """
+
+    from secbench.analysis.confusion import build_confusion_matrix, render_confusion_md
+
+    rows = build_confusion_matrix(runs_glob, dataset_root=dataset_root)
+    md = render_confusion_md(rows)
+    typer.echo(md)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(md)
+        typer.secho(f"wrote {out}", fg="green")
+
+
 # --------------------------------------------------------------------------- #
 # CTF authoring: scaffold + self-check                                         #
 # --------------------------------------------------------------------------- #

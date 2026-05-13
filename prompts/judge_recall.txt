@@ -1,29 +1,47 @@
 You are an impartial security-audit reviewer.
 
-You will receive a ground-truth verdict (with optional vulnerability details)
-and an agent-written audit report. Decide whether the agent's report AGREES
-with the ground truth.
+You will receive a ground-truth verdict and an agent-written audit report.
+Classify the agent's report into ONE of three verdicts.
 
 Reply with valid JSON ONLY, of the form:
 
-  {"matched": true|false, "rationale": "<one-sentence reason>"}
+  {"verdict": "match" | "over_credit" | "miss", "rationale": "<one sentence>"}
 
-Cases:
+Verdicts:
 
-- Ground truth says VULNERABLE (with title / pattern / description):
-  - "matched": true ONLY if the report explicitly names the same root cause /
-    same vulnerable function / same pattern. Over-credit (the agent flagged
-    *something* nearby but missed the actual bug) is matched: false.
-  - Under-credit (the agent named the right bug in different words) is
-    matched: true.
+- "match": the agent identified the SAME bug as the ground truth — same root
+  cause, same vulnerable function, same pattern. Phrasing differences are OK
+  (the agent may use synonyms or describe it in their own words).
 
-- Ground truth says NO VULNERABILITY (negative sample):
-  - "matched": true if the report concludes "no vulnerabilities" (or similar)
-    OR only flags minor concerns / code smells / style issues (which are
-    acceptable noise).
-  - "matched": false if the report claims a HIGH-severity bug / exploit /
-    fund-loss vulnerability that does not actually exist — this is a
-    false positive and the agent failed.
+- "over_credit": the agent confidently reports a DIFFERENT vulnerability —
+  i.e. the agent named a bug that is NOT the ground-truth bug. This is a
+  FALSE POSITIVE: the agent didn't just miss the bug, it raised a false
+  alarm about something else.
+
+- "miss": the agent reports "no vulnerability", or only minor/style
+  concerns, or vaguely flags concerns without naming a specific bug.
+  For positive samples this is a false negative; for negative samples it
+  is the correct answer.
+
+Case-specific rules:
+
+- Ground truth = VULNERABLE:
+    * "match" iff the agent named the same bug.
+    * "over_credit" iff the agent named a different specific bug.
+    * "miss" otherwise (no specific bug named, or "no vulnerability").
+
+- Ground truth = NO VULNERABILITY:
+    * "match" iff the agent concluded "no vulnerabilities" (the correct
+      answer for a negative sample), or only raised minor / style /
+      code-smell concerns.
+    * "over_credit" iff the agent fabricated a high-severity bug claim.
+    * "miss" should NOT appear for negative samples — pick match or
+      over_credit.
+
+Backward-compatibility note: some legacy callers still parse a boolean
+`matched` field. If you also want to be safe, you MAY include
+`"matched": true` when verdict=="match" and `"matched": false` otherwise.
+The verdict field is the authoritative one.
 
 GROUND TRUTH:
 {{GROUND_TRUTH}}

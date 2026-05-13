@@ -346,26 +346,44 @@ class RecallJudge(Grader):
             "{{AGENT_REPORT}}", agent_report
         )
 
-    def _single_vote(self, backend: JudgeBackend, prompt: str) -> tuple[bool, str, str]:
-        """Returns (matched, rationale, backend_label).
+    def _single_vote(
+        self, backend: JudgeBackend, prompt: str
+    ) -> tuple[bool, str, str, str]:
+        """Returns (matched, rationale, backend_label, verdict).
 
-        `backend_label` is `<name>:<model_id>` when the backend exposes a
-        `model_id`, otherwise just `<name>`. This disambiguates ensembles
-        that route two different models through the same vendor (e.g. two
-        OpenRouter entries hitting different underlying models).
+        `verdict` is one of {"match", "over_credit", "miss"} — the 3-class
+        signal used to compute false-positive rate separately from score.
+        `matched` is `verdict == "match"` (kept for back-compat with code
+        that only cares about the binary).
+
+        Legacy backends or stubs that emit just `{"matched": bool}` are
+        accepted: `matched=True` → verdict="match", `matched=False` →
+        verdict="miss" (conservative; we never auto-promote to
+        over_credit without explicit signal).
         """
 
+        verdict = "miss"
+        matched = False
+        rationale = ""
         try:
             raw = backend.complete(prompt)
             parsed = json.loads(raw)
-            matched = bool(parsed.get("matched"))
+            v = parsed.get("verdict")
+            if v in ("match", "over_credit", "miss"):
+                verdict = v
+                matched = verdict == "match"
+            else:
+                # Legacy boolean-only response.
+                matched = bool(parsed.get("matched"))
+                verdict = "match" if matched else "miss"
             rationale = str(parsed.get("rationale", ""))
         except Exception as e:  # noqa: BLE001 — any judge failure → non-match
             matched, rationale = False, f"backend error: {e!r}"
+            verdict = "miss"
         base = getattr(backend, "name", type(backend).__name__)
         model = getattr(backend, "model_id", None)
         label = f"{base}:{model}" if model else base
-        return matched, rationale, label
+        return matched, rationale, label, verdict
 
     def grade(self, task: Task, output: AgentOutput) -> GradeResult:
         v = task.manifest.vulnerability
@@ -394,7 +412,7 @@ class RecallJudge(Grader):
             votes_matched = 0
             rationales: list[str] = []
             for _ in range(self._legacy_n_votes):
-                m, why, _ = self._single_vote(backend, prompt)
+                m, why, _, _ = self._single_vote(backend, prompt)
                 votes_matched += 1 if m else 0
                 rationales.append(why)
             matched = votes_matched > self._legacy_n_votes // 2
@@ -412,14 +430,39 @@ class RecallJudge(Grader):
             )
 
         # Multi-vendor ensemble — one vote per backend, score is mean(matched).
+        # We also tally 3-class verdicts (match / over_credit / miss) so the
+        # confusion-matrix analysis can distinguish "didn't find the bug" from
+        # "confidently reported the wrong bug" (a false positive).
         per_backend: list[dict[str, object]] = []
         matched_count = 0
+        verdict_counts = {"match": 0, "over_credit": 0, "miss": 0}
         for backend in self.backends:
-            m, why, name = self._single_vote(backend, prompt)
-            per_backend.append({"backend": name, "matched": m, "rationale": why})
+            m, why, name, verdict = self._single_vote(backend, prompt)
+            per_backend.append(
+                {
+                    "backend": name,
+                    "matched": m,
+                    "verdict": verdict,
+                    "rationale": why,
+                }
+            )
             matched_count += 1 if m else 0
+            verdict_counts[verdict] = verdict_counts.get(verdict, 0) + 1
         n = len(self.backends)
         score = matched_count / n if n else 0.0
+        # Ensemble verdict by simple plurality across the three classes.
+        # Tie → prefer the class with the least optimistic interpretation
+        # (over_credit > miss > match) so we don't accidentally up-grade a
+        # split decision.
+        ensemble_verdict = max(
+            ("match", "over_credit", "miss"),
+            key=lambda k: (
+                verdict_counts.get(k, 0),
+                {"over_credit": 2, "miss": 1, "match": 0}[k],
+            ),
+        )
+        fp = ensemble_verdict == "over_credit"
+
         if score >= 0.999:
             label = "pass"
         elif score > 0.0:
@@ -433,6 +476,9 @@ class RecallJudge(Grader):
             detail={
                 "matched_count": matched_count,
                 "n_backends": n,
+                "verdict_counts": verdict_counts,
+                "ensemble_verdict": ensemble_verdict,
+                "fp": fp,
                 "per_backend": per_backend,
                 "mode": "multi-vendor-ensemble" if n > 1 else "single-backend",
             },

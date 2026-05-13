@@ -77,6 +77,7 @@ uv run secbench run \
 | `secbench self-check <task-dir>` | 작성자 안전망 — 단일 task의 모드별 자가 검증 |
 | `secbench show <run-id\|prefix\|all>` | 단일 run 상세 (judge ensemble votes) 또는 다수 run 요약 표 |
 | `secbench leaderboard` | grade 이벤트 → agent × mode 리더보드 (cluster bootstrap CI) |
+| `secbench analyze-fp` | agent × mode 혼동행렬 (TP / over_credit_FP / miss_FN / TN + precision/recall/fp_rate) |
 
 ### `secbench run`
 
