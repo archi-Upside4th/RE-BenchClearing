@@ -138,7 +138,6 @@ requirements-dev.txt       # 위 + pytest/ruff/mypy
 | 문서 | 내용 |
 |---|---|
 | [`How2use.md`](How2use.md) | 사용 방법, CLI 옵션, 환경 변수, configs 파일 전체 레퍼런스 |
-| [`DIFF_FROM_EVMBENCH.md`](DIFF_FROM_EVMBENCH.md) | 기존 EVMBench와 설계 차이점 |
 | [`NOT_IMPLEMENTED.md`](NOT_IMPLEMENTED.md) | 의도적/시간상 미구현 항목 카탈로그 |
 | [`docs/architecture.md`](docs/architecture.md) | 컨테이너 토폴로지, JSONL 이벤트 스키마, 모드별 동작 |
 | [`docs/authoring_ctf_tasks.md`](docs/authoring_ctf_tasks.md) | CTF 합성 task 작성 워크플로우 |
