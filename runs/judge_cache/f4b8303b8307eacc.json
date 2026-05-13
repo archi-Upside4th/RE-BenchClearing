@@ -1,6 +1,0 @@
-{
-  "model_id": "capture",
-  "prompt_sha256": "f4b8303b8307eacc",
-  "response": "{\"verdict\": \"match\", \"rationale\": \"ok\"}",
-  "stored_at": "2026-05-13T23:02:25+0900"
-}

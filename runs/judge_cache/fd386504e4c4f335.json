@@ -1,6 +1,0 @@
-{
-  "model_id": "claude-sonnet-4-5",
-  "prompt_sha256": "fd386504e4c4f335",
-  "response": "{\"matched\": false, \"rationale\": \"no ANTHROPIC_API_KEY\"}",
-  "stored_at": "2026-05-13T23:02:25+0900"
-}

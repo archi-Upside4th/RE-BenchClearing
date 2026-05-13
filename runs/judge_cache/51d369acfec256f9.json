@@ -1,6 +1,0 @@
-{
-  "model_id": "always-match",
-  "prompt_sha256": "51d369acfec256f9",
-  "response": "{\"matched\": true, \"rationale\": \"ok\"}",
-  "stored_at": "2026-05-13T23:02:25+0900"
-}
