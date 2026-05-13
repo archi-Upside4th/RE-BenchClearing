@@ -128,8 +128,6 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         )
     if s["latency_s"] is not None:
         header.add_row("latency", f"{s['latency_s']:.2f}s")
-    if s["raw_len"] is not None:
-        header.add_row("raw_len", f"{s['raw_len']} chars")
     if s["stopped_reason"]:
         header.add_row("stopped_reason", str(s["stopped_reason"]))
     console.print(header)
@@ -143,7 +141,6 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         grade = Table(show_header=False, box=None, padding=(0, 1))
         grade.add_column("key", style="cyan", no_wrap=True)
         grade.add_column("value")
-        grade.add_row("grader", str(s["grader"]))
         grade.add_row("result", score_str)
         if s["matched_count"] is not None and s["n_backends"]:
             grade.add_row(
