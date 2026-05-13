@@ -86,6 +86,55 @@ _DEFAULT_GRADER = {
 }
 
 
+def _build_detect_grader(
+    grader_cls: type,
+    grader_name: str,
+    *,
+    judge: str,
+    ensemble: str,
+):
+    """Construct a grader, injecting the right judge backend for detect mode.
+
+    For non-detect graders (or non-judge-dependent detect graders), this is
+    just `grader_cls()`. For HybridGrader / RecallJudge, we honor `--judge`:
+
+      - 'multi-vendor' → load `configs/judges.yaml[ensemble]` (default: 3 vendors)
+      - 'stub'         → keep the offline _StubBackend (test-mode default)
+      - 'claim-only'   → HybridGrader(claim_only=True) — no LLM call
+    """
+
+    # Late imports — we don't want CLI startup to drag in httpx for non-detect runs.
+    from secbench.modes.detect import HybridGrader, RecallJudge
+
+    if grader_name == "hybrid":
+        if judge == "claim-only":
+            return HybridGrader(claim_only=True)
+        if judge == "stub":
+            return HybridGrader()  # default _StubBackend
+        if judge == "multi-vendor":
+            from secbench.modes.judge_backends import load_judge_ensemble
+
+            backends = load_judge_ensemble(name=ensemble)
+            if not backends:
+                # ensemble resolved to empty → fall back to stub so the run
+                # doesn't silently mis-score.
+                return HybridGrader()
+            return HybridGrader(judge=RecallJudge(backends=backends))
+        # Unknown judge value → behave like stub (safe default).
+        return HybridGrader()
+
+    if grader_name == "recall-judge":
+        if judge == "multi-vendor":
+            from secbench.modes.judge_backends import load_judge_ensemble
+
+            backends = load_judge_ensemble(name=ensemble)
+            return RecallJudge(backends=backends) if backends else RecallJudge()
+        return RecallJudge()
+
+    # All other graders take no args.
+    return grader_cls()
+
+
 @app.command()
 def run(
     agent: Annotated[str, typer.Option(help="agent name (see list-agents)")],
@@ -102,6 +151,16 @@ def run(
         typer.Option(help="grader name; default: hybrid/forge-test/patch-string by mode"),
     ] = None,
     no_grade: Annotated[bool, typer.Option(help="skip grading")] = False,
+    judge: Annotated[
+        str,
+        typer.Option(
+            help="judge backend: 'multi-vendor' (claude+gpt+gemini ensemble), 'stub' (offline), 'claim-only' (no LLM)",
+        ),
+    ] = "multi-vendor",
+    judge_ensemble: Annotated[
+        str,
+        typer.Option(help="named ensemble in configs/judges.yaml (default/cheap/paranoid)"),
+    ] = "default",
 ) -> None:
     """Run a single (agent, task, mode) trial."""
 
@@ -229,7 +288,10 @@ def run(
             writer.write_event("run_end", {"ok": False, "reason": "unknown grader"})
             raise typer.Exit(code=2) from e
         try:
-            grade_result = grader_cls().grade(t, output)
+            grader_instance = _build_detect_grader(
+                grader_cls, grader_name, judge=judge, ensemble=judge_ensemble
+            )
+            grade_result = grader_instance.grade(t, output)
             writer.write_event(
                 "grade",
                 {

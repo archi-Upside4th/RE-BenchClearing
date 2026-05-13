@@ -57,9 +57,15 @@ Common event types:
 
 ## Modes
 
-- `detect` — single-turn API call; agent emits a Markdown audit; graded by
-  ClaimMatch (deterministic, file+function or pattern-label match) → RecallJudge
-  (LLM judge) via `HybridGrader`. Layer-1 pass skips Layer-2 (`llm_calls_saved`).
+- `detect` — single-turn API call; agent emits a Markdown audit. The default
+  grader is `HybridGrader`, whose canonical score is a cross-vendor LLM judge
+  ensemble (Claude + OpenAI + Gemini average; `--judge multi-vendor`).
+  The deterministic `ClaimMatchGrader` is **strong-PASS only** (file basename
+  AND function name/signature both hit, with a negation guard) and its result
+  is recorded as `detail.claim_match` — never a gate. Disagreement between
+  the two layers is surfaced via `detail.claim_judge_agreement` so post-analysis
+  can audit judge calibration. CI / cost-free runs can opt into
+  `--judge claim-only`.
 - `exploit` — multi-turn tool-using agent (bash → cast); graded by `ForgeTestGrader`
   against the manifest's `success_predicate` (`balance_delta` / `forge_script` /
   `event_emission`). Per-turn budget check_and_charge + reconcile.

@@ -81,6 +81,16 @@
 - `--grader` 명시 오버라이드, `--no-grade`로 스킵
 - grade 결과를 `grade` JSONL 이벤트로 기록 → leaderboard 즉시 활용 가능
 
+### N-9. Recall Judge LLM 백엔드 실 wiring — ✅
+- `secbench/modes/judge_backends.py`: `ClaudeJudgeBackend` /
+  `OpenAIJudgeBackend` / `GeminiJudgeBackend` 세 가지 동기 백엔드 (Grader.grade가 sync이므로)
+- 각 backend는 API 키 없으면 `matched=False` rationale=`"no <KEY>"`로 graceful degrade
+- `MultiJudgeBackend` 대신 `RecallJudge`가 backends 리스트를 받아 직접 평균 — N vendor의 matched 비율이 그대로 score
+- `configs/judges.yaml`의 named ensemble (`default`=3-vendor / `cheap`=single / `paranoid`=top-tier)
+- CLI: `--judge multi-vendor|stub|claim-only` + `--judge-ensemble <name>`
+- 검증: env 키 모두 unset 상태에서 CLI 실행 → 3 backend 모두 비-매칭으로 graceful, `claim_judge_agreement: false` 정상 기록
+- 부수 효과: HybridGrader가 더이상 ClaimMatch를 gate로 쓰지 않고 LLM judge 결과가 canonical, ClaimMatch는 `detail.claim_match`에 calibration signal로 기록. ClaimMatch도 strong-PASS-only로 엄격화 (file basename + 함수명 둘 다 hit + negation 가드 통과).
+
 ### 부수적 — ✅ Skills 시스템 제거
 - 사용자 요청으로 `skills/`, `secbench/skills/`, `--skills` CLI 옵션, RunContext.skills 필드, `{{SKILL_BLOCK}}` placeholder, `tests/test_skills.py` 완전 제거
 - 어떤 prompt도 skill block 주입하지 않음
@@ -105,11 +115,6 @@
 - **있음**: 어댑터 코드, Dockerfile, `configs/cli_agents.yaml`, BlockedNetwork 합류 코드 (N-15 완료)
 - **없음**: 각 CLI 도구의 stable tool-restriction 플래그 손 검증
 - **현재 값**: `--dangerously-skip-permissions --no-web` (운영 전 확인 필요)
-
-### N-9. Recall Judge LLM 백엔드 실 wiring
-- **있음**: `JudgeBackend` ABC, `_StubBackend` (기본값 — 무조건 matched=True 반환)
-- **없음**: 실제 모델 호출 백엔드 (Claude/Gemini judge 등)
-- **현재 영향**: HybridGrader는 Layer 1(ClaimMatch) 통과 시 LLM 호출을 스킵하므로 실용 상 문제없음. Layer 2 LLM 백엔드는 별도 구현체 추가 필요.
 
 ### N-10. F.2-F.5 — Stratified / Pattern breakdown 실 리포트
 - **있음**: 모듈 코드 (`stratified.py`, `pattern_breakdown.py`, `consistency.py`, `variant_compare.py`)
@@ -148,9 +153,8 @@
 
 | 순서 | 항목 | 추정 작업량 |
 |---|---|---|
-| 1 | N-9 Recall judge LLM 백엔드 실 wiring | ~30 LOC (Claude/Gemini 기반) |
-| 2 | N-7 Exploit end-to-end 라이브 검증 (실 task 하나 골라서) | 외부 작업 (수동) |
-| 3 | N-6 Claude Code CLI 플래그 실 검증 | 외부 작업 (수동) |
-| 4 | N-4 Etherscan contamination 실 수행 | ETHERSCAN_API_KEY + 20개 사고 입력 |
-| 5 | N-10 리포트 실 데이터 생성 | N-9 + 실 LLM 다회 trial 후 |
-| 6 | N-3 추가 — 25 negative / 30 variant 수동 큐레이션 | 수동 |
+| 1 | N-7 Exploit end-to-end 라이브 검증 (실 task 하나 골라서) | 외부 작업 (수동) |
+| 2 | N-6 Claude Code CLI 플래그 실 검증 | 외부 작업 (수동) |
+| 3 | N-4 Etherscan contamination 실 수행 | ETHERSCAN_API_KEY + 20개 사고 입력 |
+| 4 | N-10 리포트 실 데이터 생성 | 실 LLM 다회 trial 후 |
+| 5 | N-3 추가 — 25 negative / 30 variant 수동 큐레이션 | 수동 |

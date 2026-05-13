@@ -1,0 +1,32 @@
+# Judge ensembles for the LLM recall judge.
+#
+# Each ensemble is a list of vendor + model entries. RecallJudge runs every
+# entry on the same prompt and averages their {matched: bool} votes.
+#
+# Env overrides per vendor:
+#   - claude  → SECBENCH_CLAUDE_JUDGE_MODEL  + ANTHROPIC_API_KEY
+#   - openai  → SECBENCH_OPENAI_JUDGE_MODEL  + OPENAI_API_KEY
+#   - gemini  → SECBENCH_GEMINI_JUDGE_MODEL  + GEMINI_API_KEY
+#
+# Use the `default` ensemble unless you have a reason. The two specialty
+# ensembles exist for cost / CI corner cases.
+
+default:                        # cross-vendor 3-judge average
+  - vendor: claude
+    model: claude-sonnet-4-5
+  - vendor: openai
+    model: gpt-5
+  - vendor: gemini
+    model: gemini-2.0-flash
+
+cheap:                          # single free-ish vendor; for prototyping only
+  - vendor: gemini
+    model: gemini-2.0-flash
+
+paranoid:                       # all three at top tier — slow + expensive
+  - vendor: claude
+    model: claude-opus-4-1
+  - vendor: openai
+    model: gpt-5
+  - vendor: gemini
+    model: gemini-2.5-pro

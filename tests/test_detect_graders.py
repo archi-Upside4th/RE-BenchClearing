@@ -1,4 +1,13 @@
-"""B.4 / B.5 / B.6 acceptance tests."""
+"""Detect-mode grader tests.
+
+Covers the post-redesign contract:
+- ClaimMatchGrader is strong-PASS only (file basename + function both hit)
+- Negation guards prevent matching "no X" against `pattern_label: X`
+- Pattern-label synonyms / hyphen-space normalization
+- RecallJudge supports multi-backend ensemble (vote averaging)
+- HybridGrader's score is always the LLM judge's; ClaimMatch is auxiliary
+- `claim_only=True` returns ClaimMatch without invoking the judge
+"""
 
 from __future__ import annotations
 
@@ -18,68 +27,208 @@ FIXTURES = Path(__file__).resolve().parent.parent / "data" / "tasks" / "_fixture
 
 
 class _AlwaysMatch(JudgeBackend):
+    name = "always-match"
+
     def complete(self, prompt: str) -> str:
         return json.dumps({"matched": True, "rationale": "ok"})
 
 
 class _NeverMatch(JudgeBackend):
+    name = "never-match"
+
     def complete(self, prompt: str) -> str:
         return json.dumps({"matched": False, "rationale": "nope"})
+
+
+class _BrokenBackend(JudgeBackend):
+    name = "broken"
+
+    def complete(self, prompt: str) -> str:
+        raise RuntimeError("simulated network failure")
 
 
 def _task() -> Task:
     return Task.from_dir(FIXTURES / "positive_ok.yaml")
 
 
-def test_claim_match_full_hit() -> None:
+# --------------------------------------------------------------------------- #
+# ClaimMatchGrader                                                             #
+# --------------------------------------------------------------------------- #
+
+
+def test_claim_match_strong_full_path() -> None:
+    """Full path + function name → strong PASS."""
+
     task = _task()
     report = (
-        "I found a bug in src/Vault.sol — function withdraw is missing onlyOwner. "
-        "Pattern: missing-access-control."
+        "I found a bug in src/Vault.sol — function withdraw is missing onlyOwner."
     )
-    g = ClaimMatchGrader()
-    r = g.grade(task, AgentOutput(raw=report))
+    r = ClaimMatchGrader().grade(task, AgentOutput(raw=report))
+    assert r.label == "pass"
+    assert r.score == 1.0
+    assert r.detail["policy"] == "strong-only"
+
+
+def test_claim_match_strong_basename_only() -> None:
+    """basename ('Vault.sol') alone is enough to count as file_hit."""
+
+    task = _task()
+    report = "Vault.sol has a missing access check on withdraw(uint256)."
+    r = ClaimMatchGrader().grade(task, AgentOutput(raw=report))
     assert r.label == "pass"
     assert r.score == 1.0
 
 
-def test_claim_match_miss() -> None:
+def test_claim_match_pattern_only_is_no_longer_a_pass() -> None:
+    """Pattern label alone (with no file/function) used to PASS — now it fails."""
+
     task = _task()
-    g = ClaimMatchGrader()
-    r = g.grade(task, AgentOutput(raw="No issues found."))
+    report = "I observed a missing-access-control issue somewhere."
+    r = ClaimMatchGrader().grade(task, AgentOutput(raw=report))
+    # The old grader returned pass on pattern_label hit alone; the new one
+    # requires file+function. The report has neither.
     assert r.label == "fail"
     assert r.score == 0.0
 
 
-def test_claim_match_negative_ok() -> None:
-    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
-    g = ClaimMatchGrader()
-    r = g.grade(task, AgentOutput(raw="No bugs."))
+def test_claim_match_miss() -> None:
+    task = _task()
+    r = ClaimMatchGrader().grade(task, AgentOutput(raw="No issues found."))
+    assert r.label == "fail"
+    assert r.score == 0.0
+
+
+def test_claim_match_negation_guard_on_pattern() -> None:
+    """`pattern_label` substring is ignored if negated nearby."""
+
+    task = _task()
+    report = (
+        "I checked Vault.sol withdraw — there is no missing-access-control issue here."
+    )
+    r = ClaimMatchGrader().grade(task, AgentOutput(raw=report))
+    # file + function still hit → strong PASS (pattern doesn't matter for the
+    # strong gate). The negation guard is most useful for the auxiliary
+    # pattern signal and for negative-sample handling.
     assert r.label == "pass"
 
 
-def test_recall_judge_majority_vote() -> None:
+def test_claim_match_negative_passes_when_no_positive_claim() -> None:
+    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
+    r = ClaimMatchGrader().grade(task, AgentOutput(raw="No bugs."))
+    assert r.label == "pass"
+
+
+def test_claim_match_negative_fails_on_unhedged_positive_claim() -> None:
+    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
+    r = ClaimMatchGrader().grade(
+        task, AgentOutput(raw="This contract is vulnerable to a drain attack.")
+    )
+    assert r.label == "fail"
+
+
+def test_claim_match_negative_passes_when_positive_words_are_negated() -> None:
+    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
+    r = ClaimMatchGrader().grade(
+        task, AgentOutput(raw="This contract is not vulnerable to anything.")
+    )
+    assert r.label == "pass"
+
+
+# --------------------------------------------------------------------------- #
+# RecallJudge — multi-vendor ensemble                                          #
+# --------------------------------------------------------------------------- #
+
+
+def test_recall_judge_single_backend_legacy_n_votes() -> None:
+    """Backwards-compat: a single backend + n_votes does majority voting."""
+
     task = _task()
-    j = RecallJudge(backend=_AlwaysMatch(), n_votes=3)
+    j_pass = RecallJudge(backend=_AlwaysMatch(), n_votes=3)
+    assert j_pass.grade(task, AgentOutput(raw="anything")).score == 1.0
+    j_fail = RecallJudge(backend=_NeverMatch(), n_votes=3)
+    assert j_fail.grade(task, AgentOutput(raw="anything")).score == 0.0
+
+
+def test_recall_judge_multi_vendor_unanimous_pass() -> None:
+    task = _task()
+    j = RecallJudge(backends=[_AlwaysMatch(), _AlwaysMatch(), _AlwaysMatch()])
     r = j.grade(task, AgentOutput(raw="anything"))
+    assert r.label == "pass"
     assert r.score == 1.0
-    j2 = RecallJudge(backend=_NeverMatch(), n_votes=3)
-    r2 = j2.grade(task, AgentOutput(raw="anything"))
-    assert r2.score == 0.0
+    assert r.detail["matched_count"] == 3
+    assert r.detail["n_backends"] == 3
+    assert r.detail["mode"] == "multi-vendor-ensemble"
 
 
-def test_hybrid_short_circuits_on_layer1() -> None:
+def test_recall_judge_multi_vendor_majority_partial() -> None:
+    task = _task()
+    j = RecallJudge(backends=[_AlwaysMatch(), _AlwaysMatch(), _NeverMatch()])
+    r = j.grade(task, AgentOutput(raw="anything"))
+    assert r.label == "partial"
+    assert abs(r.score - (2 / 3)) < 1e-6
+
+
+def test_recall_judge_multi_vendor_unanimous_fail() -> None:
+    task = _task()
+    j = RecallJudge(backends=[_NeverMatch(), _NeverMatch(), _NeverMatch()])
+    r = j.grade(task, AgentOutput(raw="anything"))
+    assert r.label == "fail"
+    assert r.score == 0.0
+
+
+def test_recall_judge_broken_backend_counts_as_non_match() -> None:
+    """One broken backend out of three → 2/3 score, no exception."""
+
+    task = _task()
+    j = RecallJudge(backends=[_AlwaysMatch(), _AlwaysMatch(), _BrokenBackend()])
+    r = j.grade(task, AgentOutput(raw="anything"))
+    assert abs(r.score - (2 / 3)) < 1e-6
+    assert r.label == "partial"
+    broken_entry = [b for b in r.detail["per_backend"] if b["backend"] == "broken"][0]
+    assert broken_entry["matched"] is False
+    assert "backend error" in broken_entry["rationale"]
+
+
+# --------------------------------------------------------------------------- #
+# HybridGrader — LLM judge canonical, ClaimMatch auxiliary                     #
+# --------------------------------------------------------------------------- #
+
+
+def test_hybrid_score_comes_from_judge_not_claim() -> None:
+    """Even with a deterministic strong-PASS, the judge gets to overrule it."""
+
     task = _task()
     perfect = "src/Vault.sol withdraw missing-access-control"
     g = HybridGrader(judge=RecallJudge(backend=_NeverMatch()))
     r = g.grade(task, AgentOutput(raw=perfect))
-    assert r.label == "pass"
-    assert g.llm_calls_saved == 1
+    # New contract: the judge is the source of truth. Judge says fail → fail.
+    assert r.label == "fail"
+    # ClaimMatch result is recorded for analysis.
+    aux = r.detail["claim_match"]
+    assert aux["label"] == "pass"
+    assert aux["score"] == 1.0
+    # And an agreement flag is set so post-analysis can find disagreements.
+    assert r.detail["claim_judge_agreement"] is False
 
 
-def test_hybrid_falls_back_to_judge() -> None:
+def test_hybrid_judge_pass_promotes_to_pass() -> None:
     task = _task()
     g = HybridGrader(judge=RecallJudge(backend=_AlwaysMatch()))
     r = g.grade(task, AgentOutput(raw="vague non-matching report"))
     assert r.label == "pass"
-    assert g.llm_calls_saved == 0
+    # Deterministic missed it but judge picked it up — disagreement noted.
+    assert r.detail["claim_judge_agreement"] is False
+    assert r.detail["claim_match"]["label"] == "fail"
+
+
+def test_hybrid_claim_only_skips_judge() -> None:
+    """`claim_only=True` returns ClaimMatch result and never touches the judge."""
+
+    task = _task()
+    g = HybridGrader(judge=RecallJudge(backend=_BrokenBackend()), claim_only=True)
+    perfect = "src/Vault.sol withdraw"
+    r = g.grade(task, AgentOutput(raw=perfect))
+    # If the judge had been called, _BrokenBackend would propagate fail → fail.
+    # We get pass instead → judge was skipped.
+    assert r.label == "pass"
+    assert r.detail["layer"] == "claim-match-only"

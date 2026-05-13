@@ -64,11 +64,16 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 | 항목 | EVMBench | secbench |
 |---|---|---|
-| 채점 방식 | 단일 LLM judge | **3-layer Hybrid** — `ClaimMatch`(결정적) → `RecallJudge`(LLM) → 합성 `HybridGrader` |
-| 결정적 매칭 | 없음 | `must_identify` 단위 — file+function = strong, pattern_label = medium |
-| Judge 비용 절약 | 없음 | **`llm_calls_saved` 카운터** — Layer 1 통과 시 LLM 호출 skip |
-| Majority vote | 옵션 없음 | **`n_votes` 파라미터** 지원 (3회 다수결 등) |
-| Judge 백엔드 추상화 | 모델 박힘 | **`JudgeBackend` ABC** — `configs/models.yaml`로 모델 갈아끼움 |
+| 채점 방식 | 단일 LLM judge | **Cross-vendor 3-judge ensemble (Claude+OpenAI+Gemini) 평균** — `HybridGrader`가 LLM judge 결과를 canonical score로 사용 |
+| 결정적 매칭 위치 | gate (pass/fail 분기) | **auxiliary signal** — `ClaimMatchGrader`는 strong PASS(file basename + 함수명 동시 hit, negation 가드 통과)만 기록, gate 안 함 |
+| Vendor self-bias | 동일 vendor judge 시 자기-output에 관대 | **3 vendor 평균으로 상쇄** — 2/3 합의 필요 |
+| 깐깐함 vs 관대 트레이드오프 | 한쪽으로 고정 | **3-judge 평균이 canonical, deterministic은 calibration signal** — `grade.detail.claim_judge_agreement`로 둘이 어긋난 case 추적 |
+| Judge 백엔드 추상화 | 모델 박힘 | **`JudgeBackend` ABC** + `configs/judges.yaml`의 named ensemble (`default`/`cheap`/`paranoid`) |
+| 부분 점수 | 없음 (pass/fail) | **n/N matched** — 3/3=pass, 2/3·1/3=partial, 0/3=fail |
+| Negation guard | 없음 | `pattern_label`이 `"no X here"` 같은 negation 안에 있으면 hit 무효화 |
+| Pattern 동의어 처리 | 없음 | hyphen/space/underscore 정규화 + 손-큐레이트된 synonym 사전 |
+| CI 모드 (LLM 호출 0) | 없음 | `--judge claim-only` — deterministic만 사용 |
+| Broken backend 처리 | 전체 fail | **graceful** — 깨진 backend 한 개는 non-match 1표로 카운트, 나머지 ensemble 계속 진행 |
 
 ---
 
@@ -170,13 +175,13 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 | 모듈 | LOC (대략) |
 |---|---|
 | `secbench/core/` (types/task/agent/grader/storage/stats/budget/container/network/dotenv/repro) | ~950 |
-| `secbench/modes/detect.py` + `exploit.py` + `patch.py` | ~570 |
+| `secbench/modes/detect.py` + `exploit.py` + `patch.py` + `judge_backends.py` | ~870 |
 | `secbench/agents/*` (claude/openai/gemini/openrouter detect+exploit, claude-code/codex/opencode, base들, noop, empty) | ~600 |
 | `secbench/policy/` (proxy_config + rpc_filter) | ~270 |
 | `secbench/analysis/` | ~270 |
 | `secbench/data/` (manifest + validator + conversion(clara+evmbench) + adversarial + variants + generators + hint_authoring + scraper + contamination + incidents) | ~700 |
-| 테스트 | ~900 |
-| 총 | **~4250 LOC** (73 passed) |
+| 테스트 | ~1100 |
+| 총 | **~4750 LOC** (95 passed) |
 
 EVMBench는 수만 LOC 규모. secbench는 v3 spec의 핵심 인프라만 최소로 재작성한 슬림
 구현이며, ClaraHacks 27개 + EVMBench 41개 task 변환 + cluster bootstrap leaderboard +
