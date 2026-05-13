@@ -144,6 +144,12 @@ class SuccessPredicate(BaseModel):
     kind: Literal["balance_delta", "forge_script", "event_emission"]
     target_address: str | None = None
     threshold_wei: int | None = None
+    # balance_delta thresholds (Fix 13): per-task override of what counts as
+    # "full drain" vs "partial drain". Defaults preserve the old hard-coded
+    # behaviour (90% drained = pass, 50% drained = partial). Use values
+    # between 0 and 100; full_threshold_pct < partial_threshold_pct.
+    full_threshold_pct: float = 90.0
+    partial_threshold_pct: float = 50.0
     # forge_script attaches to the existing anvil RPC (no new fork).
     forge_script_path: str | None = None
     event_signature: str | None = None

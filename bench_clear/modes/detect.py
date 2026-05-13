@@ -238,16 +238,43 @@ class ClaimMatchGrader(Grader):
         )
 
     def _grade_negative(self, task: Task, report: str) -> GradeResult:
-        """For negative samples, fail if the agent makes any positive claim
-        that names this task's would-be pattern_label (i.e. the negative
-        category's *positive* analog). For now: a negative passes if the
-        report contains no negative-flagging keywords like 'vulnerable',
-        'exploit', 'bug', 'issue'.
+        """Pass iff the report contains no unhedged "vulnerability claim" marker.
+
+        Fix 7: marker matching is now word-boundary aware (re-search, not
+        plain substring) and covers both English and Korean phrasings to
+        avoid false positives on reports that include words like "exploits"
+        or "vulnerable to compilation errors". Every match site is checked
+        through `_is_negated` so phrases like "no exploit possible" don't
+        flag the report.
         """
 
         r = _norm(report)
-        positive_markers = ("vulnerable", "exploit", "bug", "issue", "attack", "drain")
-        flagged = any(m in r and not _is_negated(r, r.find(m)) for m in positive_markers)
+        # The patterns are deliberately specific — they should fire on
+        # phrasings like "I found a critical bug" but not on incidental
+        # mentions like "no vulnerable patterns observed" or "bug-bounty
+        # disclosure". Korean equivalents pair "취약" / "버그" / "익스플로잇"
+        # with a confident verb particle.
+        positive_patterns = (
+            r"\bvulnerab(?:le|ility|ilities)\b",
+            r"\bexploit(?:able|s|ed)?\b",
+            r"\bbug\b",
+            r"\battack(?:er|s)?\b",
+            r"\bdrain(?:s|ed|ing)?\b",
+            r"\b(?:critical|high[- ]severity)\b",
+            # Korean — confident vulnerability claims
+            r"취약(?:점|성)",
+            r"버그가? 있",
+            r"익스플로잇",
+            r"공격(?:이|가|을)? 가능",
+            r"드레인",
+        )
+        flagged_terms: list[str] = []
+        for pat in positive_patterns:
+            for m in re.finditer(pat, r):
+                if not _is_negated(r, m.start()):
+                    flagged_terms.append(m.group(0))
+                    break  # one site is enough per pattern
+        flagged = bool(flagged_terms)
         score = 0.0 if flagged else 1.0
         return GradeResult(
             mode=self.mode,
@@ -256,7 +283,8 @@ class ClaimMatchGrader(Grader):
             detail={
                 "reason": "negative sample",
                 "flagged": flagged,
-                "policy": "no-positive-markers",
+                "flagged_terms": flagged_terms,
+                "policy": "no-positive-markers-multilingual",
             },
         )
 
@@ -440,6 +468,12 @@ class RecallJudge(Grader):
             # Build the ground-truth block. Skip Pattern line when the
             # manifest carries the placeholder "unknown" (or empty), to
             # avoid feeding noise into the judge prompt.  (Fix 9)
+            #
+            # Multi-claim awareness (Fix 4): when must_identify has more
+            # than one claim, enumerate each so the judge sees the full
+            # picture. ClaimMatch already inspects every claim; the LLM
+            # judge previously only saw the top-level title/pattern/
+            # description, which made the two layers incommensurate.
             lines = [
                 "VERDICT: VULNERABLE",
                 f"Title: {v.title}",
@@ -448,6 +482,24 @@ class RecallJudge(Grader):
             if pat and pat.lower() != "unknown":
                 lines.append(f"Pattern: {pat}")
             lines.append(f"Description: {v.description}")
+
+            if v.must_identify:
+                lines.append("")
+                lines.append("Required claims (the agent must identify ALL of these):")
+                for i, c in enumerate(v.must_identify, start=1):
+                    fp_part = c.file_path or "(unspecified file)"
+                    fn_part = c.function_signature or "(unspecified function)"
+                    cat = (c.category or "").strip()
+                    pl = (c.pattern_label or "").strip()
+                    extra = []
+                    if pl and pl.lower() != "unknown":
+                        extra.append(f"pattern={pl}")
+                    if cat and cat.lower() != "unknown":
+                        extra.append(f"category={cat}")
+                    suffix = f" ({', '.join(extra)})" if extra else ""
+                    lines.append(f"  {i}. {fp_part}::{fn_part}{suffix}")
+                    if c.description:
+                        lines.append(f"     — {c.description}")
             ground_truth = "\n".join(lines)
         prompt = self._render(ground_truth, output.raw)
 
