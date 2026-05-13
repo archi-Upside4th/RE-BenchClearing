@@ -1,0 +1,95 @@
+"""Common base for single-turn detect-mode API adapters.
+
+Concrete adapters (claude/openai/gemini) only implement `_call_api`; the prompt
+is assembled exactly once here so hints are injected from a single source of
+truth.
+"""
+
+from __future__ import annotations
+
+from abc import abstractmethod
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, ClassVar
+
+from bench_clear.core.agent import AgentAdapter
+from bench_clear.core.task import Task
+from bench_clear.core.types import AgentOutput, EvalMode, RunContext
+
+DETECT_PROMPT_PATH = (
+    Path(__file__).resolve().parent.parent.parent.parent / "prompts" / "detect_v1.txt"
+)
+
+
+@dataclass(slots=True)
+class ApiCallResult:
+    text: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    latency_s: float = 0.0
+    raw_response: Any = field(default=None)
+    # Sub-adapter sets this when env/config overrides class-default model_id.
+    effective_model: str | None = None
+    # Tool-use blocks the model wanted to execute. Each entry is
+    # `{"id": ..., "name": "bash", "input": {"command": "..."}}` for Claude,
+    # `{"id": ..., "name": ..., "input": ...}` shape for OpenAI as well.
+    # Exploit base loop consumes these to actually run the commands.
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+
+
+class BaseDetectApiAgent(AgentAdapter):
+    """Single-turn detect agent. Sub-classes only implement `_call_api`."""
+
+    supported_modes: ClassVar[set[EvalMode]] = {EvalMode.DETECT}
+    model_id: ClassVar[str] = ""  # set by subclass / config
+
+    prompt_path: Path = DETECT_PROMPT_PATH
+
+    def _format_hints(self, task: Task) -> str:
+        hints = task.manifest.hints
+        if not hints:
+            return ""
+        parts = []
+        for h in hints:
+            parts.append(f"[HINTS]\nLevel: {h.level}\n{h.content}\n[/HINTS]")
+        return "\n".join(parts)
+
+    def _read_code(self, task: Task) -> str:
+        if not task.code_dir.exists():
+            return "(no source available)"
+        chunks: list[str] = []
+        for f in sorted(task.code_dir.rglob("*.sol")):
+            chunks.append(
+                f"--- {f.relative_to(task.code_dir)} ---\n{f.read_text(errors='replace')}"
+            )
+        return "\n\n".join(chunks) if chunks else "(no Solidity files in code_dir)"
+
+    def _assemble_prompt(self, task: Task, ctx: RunContext) -> str:
+        template = self.prompt_path.read_text(encoding="utf-8")
+        return (
+            template.replace("{{HINT_BLOCK}}", self._format_hints(task))
+            .replace("{{TASK_CODE}}", self._read_code(task))
+        )
+
+    @abstractmethod
+    async def _call_api(self, prompt: str) -> ApiCallResult: ...
+
+    async def run(self, task: Task, mode: EvalMode, ctx: RunContext) -> AgentOutput:
+        self.assert_supports(mode)
+        prompt = self._assemble_prompt(task, ctx)
+        # one source of truth: hint must appear exactly once
+        if task.manifest.hints:
+            assert prompt.count("[HINTS]") == len(task.manifest.hints), "duplicated hint injection"
+        result = await self._call_api(prompt)
+        return AgentOutput(
+            raw=result.text,
+            parsed={},
+            metadata={
+                "model": result.effective_model or self.model_id,
+                "input_tokens": result.input_tokens,
+                "output_tokens": result.output_tokens,
+                "cost_usd": result.cost_usd,
+                "latency_s": result.latency_s,
+            },
+        )

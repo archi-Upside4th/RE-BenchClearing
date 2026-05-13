@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import pytest
 
-from secbench.modes.label_synonyms import SYNONYM_GROUPS, expand
+from bench_clear.modes.label_synonyms import SYNONYM_GROUPS, expand
 
 # --------------------------------------------------------------------------- #
 # Symmetric expansion                                                          #
@@ -179,7 +179,7 @@ def test_groups_dont_silently_overlap() -> None:
 
     seen: dict[str, int] = {}
     for i, g in enumerate(SYNONYM_GROUPS):
-        from secbench.modes.label_synonyms import _norm
+        from bench_clear.modes.label_synonyms import _norm
 
         for m in g:
             n = _norm(m)
@@ -196,9 +196,9 @@ def test_substring_match_via_grader_using_synonym() -> None:
 
     from pathlib import Path
 
-    from secbench.core.task import Task
-    from secbench.core.types import AgentOutput
-    from secbench.modes.detect import ClaimMatchGrader
+    from bench_clear.core.task import Task
+    from bench_clear.core.types import AgentOutput
+    from bench_clear.modes.detect import ClaimMatchGrader
 
     fixtures = Path(__file__).resolve().parent.parent / "data" / "tasks" / "_fixtures"
     task = Task.from_dir(fixtures / "positive_ok.yaml")

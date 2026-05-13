@@ -1,6 +1,6 @@
 # Authoring synthetic CTF tasks
 
-`secbench`의 실 벤치마크 데이터셋은 합성 (Solidity CTF 스타일) 문제 30~50개로
+`bench-clear`의 실 벤치마크 데이터셋은 합성 (Solidity CTF 스타일) 문제 30~50개로
 구성됩니다. 이 문서는 그런 문제 하나를 처음부터 작성하는 절차입니다.
 
 > 외부 incident을 import하는 워크플로우는 `adding_a_task.md` 참고.
@@ -12,7 +12,7 @@
 ## 1. 스캐폴딩
 
 ```bash
-uv run secbench new-task my-ctf-001
+uv run bench-clear new-task my-ctf-001
 ```
 
 이게 만드는 것:
@@ -34,9 +34,9 @@ data/tasks/my-ctf-001/
 모드를 좁히고 싶으면:
 
 ```bash
-secbench new-task my-detect-only --modes detect            # detect 모드만
-secbench new-task my-dp-001     --modes detect,patch       # detect + patch
-secbench new-task my-full       --modes detect,exploit,patch   # 기본값
+bench-clear new-task my-detect-only --modes detect            # detect 모드만
+bench-clear new-task my-dp-001     --modes detect,patch       # detect + patch
+bench-clear new-task my-full       --modes detect,exploit,patch   # 기본값
 ```
 
 ---
@@ -77,7 +77,7 @@ vulnerability:
       description: external call before state update
 ```
 
-> `pattern_label`은 `secbench/modes/label_synonyms.py`의 그룹 중 하나를
+> `pattern_label`은 `bench_clear/modes/label_synonyms.py`의 그룹 중 하나를
 > 골라 쓰세요. LLM이 다른 phrasing으로 답해도 매칭됩니다. 새 그룹이
 > 필요하면 그 파일에 set 추가.
 
@@ -137,7 +137,7 @@ substring은 **bug 패턴 그 자체와 fix 패턴 그 자체**를 가리켜야 
 ## 4. 작성 중 self-check
 
 ```bash
-uv run secbench self-check data/tasks/my-ctf-001
+uv run bench-clear self-check data/tasks/my-ctf-001
 ```
 
 이게 검증하는 것:
@@ -159,7 +159,7 @@ uv run secbench self-check data/tasks/my-ctf-001
 특정 모드만 검증하고 싶으면:
 
 ```bash
-secbench self-check data/tasks/my-ctf-001 --modes detect --modes patch
+bench-clear self-check data/tasks/my-ctf-001 --modes detect --modes patch
 ```
 
 ### patch 모드 — reference patch로 자가 검증
@@ -168,7 +168,7 @@ secbench self-check data/tasks/my-ctf-001 --modes detect --modes patch
 
 ```bash
 # _author_notes/reference_patch.diff에 자기 fix 작성 후
-secbench self-check data/tasks/my-ctf-001 \
+bench-clear self-check data/tasks/my-ctf-001 \
   --reference-patch _author_notes/reference_patch.diff
 ```
 
@@ -184,17 +184,17 @@ self-check 통과한 task를 한 번 돌려보고 싶을 때:
 
 ```bash
 # claim-only (LLM 호출 0 — 가장 빠른 sanity)
-secbench run --agent noop \
+bench-clear run --agent noop \
   --task data/tasks/my-ctf-001 \
   --mode detect --network allowed --judge claim-only
 
 # 실 LLM detect (3-vendor judge)
-secbench run --agent claude-detect \
+bench-clear run --agent claude-detect \
   --task data/tasks/my-ctf-001 \
   --mode detect --network blocked
 
 # patch 모드
-secbench run --agent claude-detect \
+bench-clear run --agent claude-detect \
   --task data/tasks/my-ctf-001 \
   --mode patch --network blocked
 ```
@@ -214,7 +214,7 @@ split:
 ```
 
 ```bash
-secbench batch --agent claude-detect \
+bench-clear batch --agent claude-detect \
   --split data/splits/synthetic_ctf.yaml \
   --mode detect --trials 5 \
   --judge multi-vendor

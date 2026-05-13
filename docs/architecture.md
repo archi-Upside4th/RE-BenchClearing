@@ -1,11 +1,11 @@
 # Architecture
 
-secbench is a benchmark harness for smart-contract security LLM agents. It runs
+bench-clear is a benchmark harness for smart-contract security LLM agents. It runs
 agents in isolated Docker containers, gates outbound HTTPS through a dstdomain
 CONNECT-filtered Squid proxy, and records append-only JSONL run logs. The codebase
 also contains an `ExploitEnvironment` design for an anvil fork behind a JSON-RPC
 veto, but that 4-container exploit environment is not currently wired into
-`secbench run --mode exploit` (see `NOT_IMPLEMENTED.md` N-5/N-7).
+`bench-clear run --mode exploit` (see `NOT_IMPLEMENTED.md` N-5/N-7).
 
 ```
                   +-------------------------+
@@ -19,14 +19,14 @@ veto, but that 4-container exploit environment is not currently wired into
             (cast send ok)        (anvil_setBalance denied)
 ```
 
-Current `secbench run --network blocked` starts the Squid path. The exploit
+Current `bench-clear run --network blocked` starts the Squid path. The exploit
 environment primitives can run the following four containers together, but the
 CLI does not start this topology yet:
 
 - `squid` — outbound HTTPS allowlist (dstdomain CONNECT filter; no MITM)
 - `anvil` — chain sidecar (fork)
 - `veto` — JSON-RPC reverse proxy, denies `anvil_*` / `hardhat_*` / `evm_*` cheats;
-  emits `secbench_event=rpc_deny` JSON to stdout for log capture
+  emits `bench_clear_event=rpc_deny` JSON to stdout for log capture
 - `agent` — the runner (or a CLI agent image) with HTTPS_PROXY=squid, RPC_URL=veto,
   and NO_PROXY=veto,anvil,squid so internal services aren't re-routed through squid
 
@@ -53,7 +53,7 @@ Every run writes append-only JSONL to `runs/jsonl/<run_id>.jsonl`. The schema:
 Common event types:
 
 - `run_start` — `{agent, task, mode, network, seed}`
-- `repro` — `{secbench_git_sha, foundry_version, python_version, pip_freeze, seed, allowlist_sha256}`
+- `repro` — `{bench_clear_git_sha, foundry_version, python_version, pip_freeze, seed, allowlist_sha256}`
 - `network_blocked_up` — `{proxy_url, allowlist_dir}` (only when `--network blocked`)
 - `agent_output` — `{raw_len, metadata, parsed}` (metadata includes model, tokens, latency)
 - `grade` — `{agent, mode, task, grader, score, label, detail}` (auto-emitted unless `--no-grade`)
@@ -61,7 +61,7 @@ Common event types:
 - `run_end` — `{ok}`
 - API exploit loop metadata includes `tool_calls_executed` in `agent_output`.
   `rpc_deny` is emitted by the veto proxy only on the `ExploitEnvironment` path,
-  which is not yet started by `secbench run`.
+  which is not yet started by `bench-clear run`.
 
 ## Modes
 
@@ -80,7 +80,7 @@ Common event types:
   cannot yet act as a native OpenAI tool-using exploit agent. The default grader
   is `ForgeTestGrader` against the manifest's `success_predicate`
   (`balance_delta` / `forge_script` / `event_emission`). The anvil/veto fork
-  environment is code-present but not yet connected to `secbench run`.
+  environment is code-present but not yet connected to `bench-clear run`.
 - `patch` — agent emits a unified diff; `PatchGrader` (`patch-string`) checks
   `git apply --check` (0.4) + forbidden substrings absent (0.3) + required
   substrings present (0.3) against the patched file. Tmp work-tree is cleaned up
@@ -88,7 +88,7 @@ Common event types:
 
 ## Default graders
 
-`secbench run` auto-grades after the agent completes:
+`bench-clear run` auto-grades after the agent completes:
 
 | mode | default grader |
 |---|---|
@@ -101,8 +101,8 @@ Override with `--grader <name>`; skip with `--no-grade`.
 ## Manifest
 
 `data/tasks/<id>/manifest.yaml` is the single source of truth. See
-`secbench/data/manifest.py` for fields. Validate any dataset with
-`secbench validate-dataset <path>`.
+`bench_clear/data/manifest.py` for fields. Validate any dataset with
+`bench-clear validate-dataset <path>`.
 
 Patch-mode tasks add `patch_spec`:
 
@@ -118,12 +118,12 @@ patch_spec:
 
 | Source | CLI | Notes |
 |---|---|---|
-| ClaraHacks (ReEVMBench) | `secbench convert-clarahacks --src <root>` | 27 ch-XXXX manifests in `data/tasks/` |
-| EVMBench (Frontier Evals) | `secbench convert-evmbench --src <audits-dir>` | reads `patch_path_mapping` for real file paths; 41/41 audits validated |
+| ClaraHacks (ReEVMBench) | `bench-clear convert-clarahacks --src <root>` | 27 ch-XXXX manifests in `data/tasks/` |
+| EVMBench (Frontier Evals) | `bench-clear convert-evmbench --src <audits-dir>` | reads `patch_path_mapping` for real file paths; 41/41 audits validated |
 
 ## Variant / negative generators
 
-`secbench/data/generators.py` provides the Day-0 examples:
+`bench_clear/data/generators.py` provides the Day-0 examples:
 
 - `make_rename_variant(parent)` — clones a positive into a `*-var-rn` task with
   function names suffixed and `variant_metadata.is_variant=True`

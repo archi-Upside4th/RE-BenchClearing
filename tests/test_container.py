@@ -6,7 +6,7 @@ import shutil
 
 import pytest
 
-from secbench.core.container import DOCKER_OK, Container, RunNetwork
+from bench_clear.core.container import DOCKER_OK, Container, RunNetwork
 
 
 def _docker_running() -> bool:

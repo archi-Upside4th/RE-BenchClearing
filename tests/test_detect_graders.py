@@ -14,9 +14,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from secbench.core.task import Task
-from secbench.core.types import AgentOutput
-from secbench.modes.detect import (
+from bench_clear.core.task import Task
+from bench_clear.core.types import AgentOutput
+from bench_clear.modes.detect import (
     ClaimMatchGrader,
     HybridGrader,
     JudgeBackend,

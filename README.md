@@ -1,10 +1,10 @@
-# secbench (RE-BenchClearing)
+# bench-clear (RE-BenchClearing)
 
 스마트 컨트랙트 보안 LLM 에이전트 벤치마크 인프라.
 Detect / Exploit / Patch 세 가지 모드를 지원하며, `--network blocked`에서는
 Squid dstdomain CONNECT 화이트리스트로 외부 도메인을 차단합니다.
 Anvil + RPC veto 기반 fork 환경 코드는 포함돼 있지만, 현재
-`secbench run --mode exploit` CLI 경로에는 아직 연결되어 있지 않습니다
+`bench-clear run --mode exploit` CLI 경로에는 아직 연결되어 있지 않습니다
 (`NOT_IMPLEMENTED.md`의 N-5/N-7 참고).
 
 ---
@@ -25,21 +25,21 @@ ANTHROPIC_API_KEY=sk-ant-...
 OPENAI_API_KEY=sk-...
 GEMINI_API_KEY=AIzaSy...
 OPENROUTER_API_KEY=sk-or-v1-...
-SECBENCH_OPENROUTER_MODEL=openai/gpt-oss-120b:free
+BENCH_CLEAR_OPENROUTER_MODEL=openai/gpt-oss-120b:free
 EOF
 chmod 600 .env
 
 # 3. 에이전트 / grader 목록 확인
-uv run secbench list-agents      # 11개: claude/openai/gemini/openrouter detect+exploit, claude-code, codex-cli, opencode, noop, empty
-uv run secbench list-graders     # 5개: claim-match, hybrid, recall-judge, forge-test, patch-string
+uv run bench-clear list-agents      # 11개: claude/openai/gemini/openrouter detect+exploit, claude-code, codex-cli, opencode, noop, empty
+uv run bench-clear list-graders     # 5개: claim-match, hybrid, recall-judge, forge-test, patch-string
 
 # 4. 데이터셋 검증 (스키마 + 교차 참조)
-uv run secbench validate-dataset data/tasks
+uv run bench-clear validate-dataset data/tasks
 
 # 5. noop 에이전트로 sanity (격리 X, 한 줄 끝)
 # 기본 grader는 hybrid + multi-vendor judge라 키가 없으면 LLM 호출이 전부 실패해서
 # fail이 나옵니다. 첫 sanity는 LLM 호출 0인 claim-only 모드로 돌리세요:
-uv run secbench run \
+uv run bench-clear run \
   --agent noop \
   --task data/tasks/_fixtures/positive_ok.yaml \
   --mode detect \
@@ -48,7 +48,7 @@ uv run secbench run \
 # → grade: pass (score=1.000) via hybrid
 
 # API 키 다 있을 때는 multi-vendor로 (기본):
-# uv run secbench run --agent noop --task ... --mode detect --network allowed
+# uv run bench-clear run --agent noop --task ... --mode detect --network allowed
 ```
 
 ---
@@ -66,20 +66,20 @@ uv run secbench run \
 
 | 명령 | 동작 |
 |---|---|
-| `secbench validate-dataset <path>` | manifest 스키마 + 교차 참조 검증 |
-| `secbench list-agents` | 등록된 에이전트 ID 목록 (11개) |
-| `secbench list-graders` | 등록된 grader ID 목록 (5개) |
-| `secbench run` | 단일 (agent, task, mode) trial 실행 + 자동 grading |
-| `secbench batch` | split YAML의 task 다수를 N trial씩 fan-out |
-| `secbench convert-clarahacks` | ReEVMBench ClaraHacks dataset → secbench manifest (fixture) |
-| `secbench convert-evmbench` | EVMBench `audits/` → secbench manifest (fixture) |
-| `secbench new-task <id>` | CTF task 스캐폴드 — manifest + code/ + exploit/ 템플릿 생성 |
-| `secbench self-check <task-dir>` | 작성자 안전망 — 단일 task의 모드별 자가 검증 |
-| `secbench show <run-id\|prefix\|all>` | 단일 run 상세 (judge ensemble votes) 또는 다수 run 요약 표 |
-| `secbench leaderboard` | grade 이벤트 → agent × mode 리더보드 (cluster bootstrap CI) |
-| `secbench analyze-fp` | agent × mode 혼동행렬 (TP / over_credit_FP / miss_FN / TN + precision/recall/fp_rate) |
+| `bench-clear validate-dataset <path>` | manifest 스키마 + 교차 참조 검증 |
+| `bench-clear list-agents` | 등록된 에이전트 ID 목록 (11개) |
+| `bench-clear list-graders` | 등록된 grader ID 목록 (5개) |
+| `bench-clear run` | 단일 (agent, task, mode) trial 실행 + 자동 grading |
+| `bench-clear batch` | split YAML의 task 다수를 N trial씩 fan-out |
+| `bench-clear convert-clarahacks` | ReEVMBench ClaraHacks dataset → bench-clear manifest (fixture) |
+| `bench-clear convert-evmbench` | EVMBench `audits/` → bench-clear manifest (fixture) |
+| `bench-clear new-task <id>` | CTF task 스캐폴드 — manifest + code/ + exploit/ 템플릿 생성 |
+| `bench-clear self-check <task-dir>` | 작성자 안전망 — 단일 task의 모드별 자가 검증 |
+| `bench-clear show <run-id\|prefix\|all>` | 단일 run 상세 (judge ensemble votes) 또는 다수 run 요약 표 |
+| `bench-clear leaderboard` | grade 이벤트 → agent × mode 리더보드 (cluster bootstrap CI) |
+| `bench-clear analyze-fp` | agent × mode 혼동행렬 (TP / over_credit_FP / miss_FN / TN + precision/recall/fp_rate) |
 
-### `secbench run`
+### `bench-clear run`
 
 ```
 --agent <name>                 # 필수. noop / empty / claude-detect / openai-detect /
@@ -111,11 +111,11 @@ uv run secbench run \
 
 - API exploit agent loop와 `ForgeTestGrader` 호출 경로는 있습니다.
 - `ExploitEnvironment`의 anvil + veto + agent 4-container 합주는 아직
-  `secbench run`에서 자동 기동되지 않습니다.
+  `bench-clear run`에서 자동 기동되지 않습니다.
 - 따라서 CLI로 실행한 exploit run은 anvil fork RPC 격리나 veto RPC 차단을
   현재 보장하지 않습니다.
 
-### `secbench batch`
+### `bench-clear batch`
 
 `run`의 fan-out 버전 — split YAML의 task 전부를 N trial씩 돌립니다.
 `run`이 받는 모든 grading 옵션을 그대로 전달합니다 (`v0.2.0+`):
@@ -135,7 +135,7 @@ uv run secbench run \
 --judge-ensemble <name>        # run과 동일
 ```
 
-### `secbench convert-clarahacks`
+### `bench-clear convert-clarahacks`
 
 ```
 --src <path>                   # 필수. ReEVMBench clarahacks root
@@ -146,13 +146,13 @@ uv run secbench run \
 예시:
 ```bash
 # 전체 변환
-uv run secbench convert-clarahacks --src /path/to/ReEVMBench --dst data/tasks
+uv run bench-clear convert-clarahacks --src /path/to/ReEVMBench --dst data/tasks
 
 # 특정 사고만
-uv run secbench convert-clarahacks --src ... --only ch-0001 --only ch-0007 --only ch-0015
+uv run bench-clear convert-clarahacks --src ... --only ch-0001 --only ch-0007 --only ch-0015
 ```
 
-### `secbench convert-evmbench`
+### `bench-clear convert-evmbench`
 
 ```
 --src <path>                   # 필수. EVMBench audits/ root
@@ -164,7 +164,7 @@ uv run secbench convert-clarahacks --src ... --only ch-0001 --only ch-0007 --onl
 
 ## 3. 환경 변수 (.env)
 
-`secbench.core.dotenv.load_dotenv()`가 CLI 시작 시 자동 호출됩니다.
+`bench_clear.core.dotenv.load_dotenv()`가 CLI 시작 시 자동 호출됩니다.
 
 ### API 키 (vendor별)
 
@@ -181,16 +181,16 @@ OPENROUTER_API_KEY=sk-or-v1-...     # OpenRouter detect 어댑터 + OpenRouter j
 
 ```
 # Detect / Exploit 에이전트용
-SECBENCH_CLAUDE_MODEL=claude-sonnet-4-5
-SECBENCH_OPENAI_MODEL=gpt-5
-SECBENCH_GEMINI_MODEL=gemini-2.0-flash
-SECBENCH_OPENROUTER_MODEL=openai/gpt-oss-120b:free
+BENCH_CLEAR_CLAUDE_MODEL=claude-sonnet-4-5
+BENCH_CLEAR_OPENAI_MODEL=gpt-5
+BENCH_CLEAR_GEMINI_MODEL=gemini-2.0-flash
+BENCH_CLEAR_OPENROUTER_MODEL=openai/gpt-oss-120b:free
 
 # Judge 백엔드용 (별도)
-SECBENCH_CLAUDE_JUDGE_MODEL=claude-sonnet-4-5
-SECBENCH_OPENAI_JUDGE_MODEL=gpt-5
-SECBENCH_GEMINI_JUDGE_MODEL=gemini-2.5-flash
-SECBENCH_OPENROUTER_JUDGE_MODEL=openai/gpt-oss-120b:free
+BENCH_CLEAR_CLAUDE_JUDGE_MODEL=claude-sonnet-4-5
+BENCH_CLEAR_OPENAI_JUDGE_MODEL=gpt-5
+BENCH_CLEAR_GEMINI_JUDGE_MODEL=gemini-2.5-flash
+BENCH_CLEAR_OPENROUTER_JUDGE_MODEL=openai/gpt-oss-120b:free
 ```
 
 > Agent용과 Judge용을 분리해둔 이유: detect agent가 gpt-5를 쓰면서 self-judge bias를
@@ -256,9 +256,9 @@ domain_regex:                             # PCRE
 ```
 1. tmp 디렉터리에 configs/proxy_allowlist.yaml을 squid 포맷으로 렌더링
 2. docker network 두 개 생성:
-   - secbench-net-<rid>     (internal=True; NAT 없음 → agent 컨테이너의 유일한 외부 경로는 squid)
-   - secbench-egress-<rid>  (default bridge; squid만 attach해서 인터넷으로 나감)
-3. secbench/squid 컨테이너를 두 네트워크에 dual-home로 띄움:
+   - bench-clear-net-<rid>     (internal=True; NAT 없음 → agent 컨테이너의 유일한 외부 경로는 squid)
+   - bench-clear-egress-<rid>  (default bridge; squid만 attach해서 인터넷으로 나감)
+3. bench-clear/squid 컨테이너를 두 네트워크에 dual-home로 띄움:
    - agent 네트워크에서 alias 'squid'로 노출
    - egress 네트워크로 upstream 도달
    - host 포트(127.0.0.1:N)에 8084 bind → harness 내부 httpx용
@@ -301,20 +301,20 @@ deterministic match로 기록하고, 결과는 `grade.detail.claim_match`에 저
 
 ```bash
 # 실험 — 3-vendor 기본
-secbench run --agent claude-detect --task data/tasks/ch-0001 \
+bench-clear run --agent claude-detect --task data/tasks/ch-0001 \
   --mode detect --judge multi-vendor --judge-ensemble default
 
 # 프로토타이핑 — Gemini 한 개만 (저렴)
-secbench run ... --judge multi-vendor --judge-ensemble cheap
+bench-clear run ... --judge multi-vendor --judge-ensemble cheap
 
 # CI / 로컬 dev — LLM 0콜
-secbench run ... --judge claim-only
+bench-clear run ... --judge claim-only
 
 # Anthropic/OpenAI 키 없을 때
-secbench run ... --judge multi-vendor --judge-ensemble available-keys
+bench-clear run ... --judge multi-vendor --judge-ensemble available-keys
 
 # Top-tier 모델 3개 평균
-secbench run ... --judge multi-vendor --judge-ensemble paranoid
+bench-clear run ... --judge multi-vendor --judge-ensemble paranoid
 ```
 
 ### API credit 받았을 때 교체
@@ -328,7 +328,7 @@ OPENAI_API_KEY=sk-xxx
 GEMINI_API_KEY=AIzaSy-xxx
 
 # 그리고 default ensemble (이미 Claude+OpenAI+Gemini로 설정됨) 그대로 사용:
-secbench run ... --judge multi-vendor          # --judge-ensemble default가 기본
+bench-clear run ... --judge multi-vendor          # --judge-ensemble default가 기본
 ```
 
 ---
@@ -339,10 +339,10 @@ CTF 합성 task 작성 워크플로우는 `docs/authoring_ctf_tasks.md`에 통�
 요약하면:
 
 ```bash
-secbench new-task my-ctf-001                       # 1. 스캐폴드
+bench-clear new-task my-ctf-001                       # 1. 스캐폴드
 $EDITOR data/tasks/my-ctf-001/manifest.yaml        # 2. TODO 채우기 + .sol 작성
-secbench self-check data/tasks/my-ctf-001          # 3. 자가 검증
-secbench run --agent noop --task ... --judge claim-only   # 4. 첫 sanity
+bench-clear self-check data/tasks/my-ctf-001          # 3. 자가 검증
+bench-clear run --agent noop --task ... --judge claim-only   # 4. 첫 sanity
 ```
 
 `new-task --modes detect,patch`로 모드 좁힐 수 있고, `self-check`는
@@ -355,8 +355,8 @@ mkdir -p data/tasks/my-incident-001/code
 $EDITOR data/tasks/my-incident-001/manifest.yaml   # 아래 템플릿 참고
 cp /path/to/Source.sol data/tasks/my-incident-001/code/
 
-uv run secbench validate-dataset data/tasks/my-incident-001
-uv run secbench run --agent noop --task data/tasks/my-incident-001 --mode detect --network allowed
+uv run bench-clear validate-dataset data/tasks/my-incident-001
+uv run bench-clear run --agent noop --task data/tasks/my-incident-001 --mode detect --network allowed
 ```
 
 manifest.yaml 최소 골격 (스키마 전체는 `data/tasks/_fixtures/positive_ok.yaml`):
@@ -393,10 +393,10 @@ patch_spec:                              # patch 모드용; detect/exploit만이
 - 변형: `variant_metadata.is_variant: true` + `parent_incident_id`
 - 음성: `vulnerability: null` + `variant_metadata.negative_of: <positive_id>`
 
-자동 생성 헬퍼는 `secbench/data/generators.py`:
+자동 생성 헬퍼는 `bench_clear/data/generators.py`:
 
 ```python
-from secbench.data.generators import make_rename_variant, make_trusted_callee_negative
+from bench_clear.data.generators import make_rename_variant, make_trusted_callee_negative
 v = make_rename_variant(parent_manifest)               # rename-symbols 변형
 n = make_trusted_callee_negative(parent_manifest)      # trusted-callee 음성 (reentrancy 부모만)
 ```
@@ -410,13 +410,13 @@ n = make_trusted_callee_negative(parent_manifest)      # trusted-callee 음성 (
 ### ClaraHacks (ReEVMBench)
 
 ```bash
-uv run secbench convert-clarahacks \
+uv run bench-clear convert-clarahacks \
   --src /path/to/ReEVMBench \
   --dst data/tasks
 # 27개 ch-XXXX 사고가 data/tasks/ 아래 manifest로 생성됨
 
 # 특정 사고만 필터
-uv run secbench convert-clarahacks --src ... --only ch-0001 --only ch-0007
+uv run bench-clear convert-clarahacks --src ... --only ch-0001 --only ch-0007
 ```
 
 ### EVMBench (OpenAI Frontier Evals 어댑테이션)
@@ -428,10 +428,10 @@ checkout 경로를 직접 지정하세요:
 ```bash
 # 옵션 A: submodule init
 git submodule update --init --remote frontier-evals
-uv run secbench convert-evmbench --src frontier-evals/audits --dst data/tasks
+uv run bench-clear convert-evmbench --src frontier-evals/audits --dst data/tasks
 
 # 옵션 B: 외부 checkout 직접 지정
-uv run secbench convert-evmbench \
+uv run bench-clear convert-evmbench \
   --src /path/to/EVMBench/audits \
   --dst data/tasks \
   --source-commit 4240445e         # 출처 commit pin (선택)
@@ -447,10 +447,10 @@ ReEVMBench audits 41개에 대해 변환 + validate 통과 확인 완료
 API 기반(detect) 에이전트:
 
 ```python
-# secbench/agents/api/my_adapter.py
+# bench-clear/agents/api/my_adapter.py
 from typing import ClassVar
-from secbench.agents.api.base import ApiCallResult, BaseDetectApiAgent
-from secbench.core.agent import agent_registry
+from bench_clear.agents.api.base import ApiCallResult, BaseDetectApiAgent
+from bench_clear.core.agent import agent_registry
 
 @agent_registry.register
 class MyAgent(BaseDetectApiAgent):
@@ -482,7 +482,7 @@ CLI 기반(detect+exploit) 에이전트는 `BaseCliAgent` 상속 + `configs/cli_
 이벤트 종류: `run_start`, `repro`, `network_blocked_up`, `agent_output`, `grade`,
 `grade_error`, `run_end`. API exploit loop의 실행된 tool-call 수는
 `agent_output.metadata.tool_calls_executed`에 기록됩니다. veto의 `rpc_deny` 로그와
-4-container exploit 이벤트는 `ExploitEnvironment` CLI 연결 전까지 `secbench run`에서
+4-container exploit 이벤트는 `ExploitEnvironment` CLI 연결 전까지 `bench-clear run`에서
 자동으로 나오지 않습니다.
 
 ```bash
@@ -496,7 +496,7 @@ for line in open('runs/jsonl/your-run-id.jsonl'):
 
 # 일괄 로드 (pandas DataFrame)
 uv run python3 -c "
-from secbench.core.storage import load_runs_as_df
+from bench_clear.core.storage import load_runs_as_df
 df = load_runs_as_df('runs/jsonl/*.jsonl')
 print(df.head())
 "
@@ -506,7 +506,7 @@ print(df.head())
 
 ```bash
 uv run python3 -c "
-from secbench.analysis.leaderboard import write_leaderboard
+from bench_clear.analysis.leaderboard import write_leaderboard
 print(write_leaderboard('reports/leaderboard.md'))
 "
 ```
@@ -527,7 +527,7 @@ print(write_leaderboard('reports/leaderboard.md'))
 ## 11. 디렉터리 구조
 
 ```
-secbench/                  # Python 패키지
+bench_clear/                # Python 패키지
 ├── core/                  # types, task, agent, grader, storage, stats, budget, repro, container, network, dotenv
 ├── modes/                 # detect.py, exploit.py, patch.py, judge_backends.py
 ├── agents/api/            # Anthropic / OpenAI / Gemini / OpenRouter 어댑터 (detect + exploit)

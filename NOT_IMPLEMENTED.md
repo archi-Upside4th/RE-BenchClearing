@@ -12,16 +12,16 @@
 - `.gitmodules`에 `frontier-evals` 항목 등록 (`update = none`이라 일반 clone 시 자동 fetch 안 됨, 의도적 옵트인)
 - `from_evmbench.py`가 `patch_path_mapping`까지 읽어 실제 `file_path` / `function_signature` 추출
 - `/Users/ppaksu/ReEVMBench/audits` 41개 → 41/41 manifest 생성 + validate ok
-- CLI: `secbench convert-evmbench --src <audits-dir>`
+- CLI: `bench-clear convert-evmbench --src <audits-dir>`
 
 ### N-2. ClaraHacks 변환 — ✅
-- `secbench/data/conversion/from_clarahacks.py` 작성 (~200 LOC)
+- `bench_clear/data/conversion/from_clarahacks.py` 작성 (~200 LOC)
 - `id_map.tsv`, `findings/H-01.md`, `exploit/fork_config.json`을 파싱하여 manifest 생성
 - 27개 ch-XXXX 사고 → `data/tasks/ch-0001` ~ `ch-0027` 생성 + validate ok
-- CLI: `secbench convert-clarahacks --src <root> [--only ch-XXXX ...]`
+- CLI: `bench-clear convert-clarahacks --src <root> [--only ch-XXXX ...]`
 
 ### N-3. variant / negative 자동 생성 펀더멘탈 — ✅
-- `secbench/data/generators.py`:
+- `bench_clear/data/generators.py`:
   - `make_rename_variant(parent)` — must_identify 함수명에 결정적 suffix
   - `make_trusted_callee_negative(parent)` — reentrancy 부모 → trusted-callee 음성
 - `tests/test_generators.py` 3개 통과 (validator 호환)
@@ -41,22 +41,22 @@
 - batch 3개 실행 → 리더보드에 `| noop | detect | 4 | 1.000 | [1.000, 1.000] |` 행 실측
 
 ### N-12. Patch 모드 — ✅
-- `secbench/data/manifest.py`에 `PatchSpec(target_file, forbidden_substrings, required_substrings, test_command)` 추가
-- `secbench/modes/patch.py`의 `PatchGrader` 등록 (name=`patch-string`):
+- `bench_clear/data/manifest.py`에 `PatchSpec(target_file, forbidden_substrings, required_substrings, test_command)` 추가
+- `bench_clear/modes/patch.py`의 `PatchGrader` 등록 (name=`patch-string`):
   - `git apply --check` → 0.4
   - 패치 후 `forbidden_substrings` 전부 사라짐 → +0.3
   - 패치 후 `required_substrings` 전부 들어감 → +0.3
 - `_apply_patch`는 `mkdtemp` + `PatchGrader.grade()`의 `try/finally`에서 `shutil.rmtree`로 정리
-- `tests/test_patch_grader.py` 3개 통과; `/var/folders/**/secbench-patch-*` 잔존 0개 확인
+- `tests/test_patch_grader.py` 3개 통과; `/var/folders/**/bench-clear-patch-*` 잔존 0개 확인
 
-### N-13. `secbench batch` 명령 — ✅
-- `secbench batch --agent <name> --split <yaml> --mode <m> [--trials N]`
-- split YAML의 incident_id를 순회하며 `secbench run` 재호출 + 결과 집계
+### N-13. `bench-clear batch` 명령 — ✅
+- `bench-clear batch --agent <name> --split <yaml> --mode <m> [--trials N]`
+- split YAML의 incident_id를 순회하며 `bench-clear run` 재호출 + 결과 집계
 - smoke: `--split data/splits/smoke.yaml --agent noop` → `3 ok / 0 err`
 
 ### N-14. veto 거부 로그 JSONL wiring — ✅
 - `RpcVeto.handle`의 deny 경로에서 `_emit_deny_jsonl(method)`로
-  `{"secbench_event":"rpc_deny","method":...,"ts":...}` stdout emit
+  `{"bench_clear_event":"rpc_deny","method":...,"ts":...}` stdout emit
 - `ExploitEnvironment._launch`가 컨테이너에 명시적 이름 `veto-<run_id>` 부여
 - `ExploitEnvironment.fetch_veto_deny_log()`로 컨테이너 로그 회수 후 JSONL 파싱
 
@@ -67,7 +67,7 @@
   docker network에 합류시킴
 
 ### N-17. Repro 메타 자동 기록 — ✅
-- `secbench run`이 `run_start` 직후 `writer.write_event("repro", _capture_repro(seed=seed, proxy_allowlist_path=...).to_payload())` 호출
+- `bench-clear run`이 `run_start` 직후 `writer.write_event("repro", _capture_repro(seed=seed, proxy_allowlist_path=...).to_payload())` 호출
 - payload: git SHA, foundry version, python version, pip freeze, seed, allowlist hash
 
 ### N-19. pip-only 결정적 환경 — ✅
@@ -76,13 +76,13 @@
 - `scripts/export_requirements.sh`로 pyproject 수정 후 재생성
 - Python 3.12 clean venv에서 `pip install -r requirements.txt` 성공 검증
 
-### 부수적 — ✅ `secbench run`에 grading hook
+### 부수적 — ✅ `bench-clear run`에 grading hook
 - `--mode`별 기본 grader (`detect→hybrid`, `exploit→forge-test`, `patch→patch-string`)
 - `--grader` 명시 오버라이드, `--no-grade`로 스킵
 - grade 결과를 `grade` JSONL 이벤트로 기록 → leaderboard 즉시 활용 가능
 
 ### N-9. Recall Judge LLM 백엔드 실 wiring — ✅
-- `secbench/modes/judge_backends.py`: `ClaudeJudgeBackend` /
+- `bench_clear/modes/judge_backends.py`: `ClaudeJudgeBackend` /
   `OpenAIJudgeBackend` / `GeminiJudgeBackend` / `OpenRouterJudgeBackend` 네 가지 동기 백엔드 (Grader.grade가 sync이므로)
 - 각 backend는 API 키 없거나 네트워크 에러 / 429 등 비-성공 응답에서 `matched=False` rationale로 graceful degrade
 - `RecallJudge`가 `backends: list[JudgeBackend]`를 받아 평균 — N vendor의 matched 비율이 그대로 score
@@ -93,7 +93,7 @@
 - 부수 효과: HybridGrader는 ClaimMatch를 더이상 gate로 쓰지 않고 LLM judge 결과가 canonical, ClaimMatch는 `detail.claim_match`에 calibration signal로 기록. ClaimMatch도 strong-PASS-only로 엄격화 (file basename + 함수명 둘 다 hit + negation 가드 통과). negative-sample 처리도 positive-marker 스캔으로 강화.
 
 ### 부수적 — ✅ Skills 시스템 제거
-- 사용자 요청으로 `skills/`, `secbench/skills/`, `--skills` CLI 옵션, RunContext.skills 필드, `{{SKILL_BLOCK}}` placeholder, `tests/test_skills.py` 완전 제거
+- 사용자 요청으로 `skills/`, `bench_clear/skills/`, `--skills` CLI 옵션, RunContext.skills 필드, `{{SKILL_BLOCK}}` placeholder, `tests/test_skills.py` 완전 제거
 - 어떤 prompt도 skill block 주입하지 않음
 
 ---
@@ -107,7 +107,7 @@
 
 ### N-5/N-7. Exploit mode 4-container 합주는 CLI에 연결 안 됨
 - **있음**: `ExploitEnvironment`(C.3), anvil sidecar Dockerfile, veto proxy, ForgeTestGrader, exploit_base의 tool-call 실행 loop (방금 수정됨)
-- **없음**: `secbench run --mode exploit`이 **ExploitEnvironment를 띄우지 않음**. CLI는 squid 사이드카만 띄우고 끝. anvil + veto + agent container 4-container 합주는 코드는 있지만 CLI 통합 미완.
+- **없음**: `bench-clear run --mode exploit`이 **ExploitEnvironment를 띄우지 않음**. CLI는 squid 사이드카만 띄우고 끝. anvil + veto + agent container 4-container 합주는 코드는 있지만 CLI 통합 미완.
 - **2026-05-13 audit 발견**: README / architecture 문서가 한때 "Anvil + RPC veto 사이드카로 체인 fork 환경 제공"을 현재 CLI 기능처럼 표현했음. 문서는 현재 상태에 맞춰 정정했지만, exploit 모드를 진짜 쓰려면 `ExploitEnvironment.__aenter__`을 CLI에 wiring해야 함 (~50 LOC).
 
 ### N-6. CLI 에이전트(claude-code/codex/opencode) 실 호출
@@ -127,7 +127,7 @@
 ### N-16. Squid SSL bump (peek-and-splice) — 의도적
 - 작업 지시서 B.2 원안은 `ssl::server_name`(SNI peek) + ssl-bump. squid-openssl을
   ssl-bump 모드 없이 사용하는 게 CA cert 생성/마운트 부담이 큼.
-- secbench는 forward-proxy `dstdomain CONNECT` 필터링으로 단순화. `httpx`는 CONNECT host와 SNI가 항상 같으므로 위협 모델 내에서 동등.
+- bench-clear는 forward-proxy `dstdomain CONNECT` 필터링으로 단순화. `httpx`는 CONNECT host와 SNI가 항상 같으므로 위협 모델 내에서 동등.
 - 악의적 클라이언트가 CONNECT는 허용 도메인으로, 실 TLS SNI는 다른 호스트로 협상하는 시나리오에 대비할 거면 N-16을 다시 켜야 함.
 
 ### N-18. mypy strict

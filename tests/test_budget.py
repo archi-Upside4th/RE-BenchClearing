@@ -1,6 +1,6 @@
 """D.5 acceptance tests."""
 
-from secbench.core.budget import Budget, BudgetDecision, ModelPricing
+from bench_clear.core.budget import Budget, BudgetDecision, ModelPricing
 
 
 def _b(daily: float = 100.0, total: float = 100.0) -> Budget:

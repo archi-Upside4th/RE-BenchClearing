@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from secbench.policy.rpc_filter import DEFAULT_DENY, _matches_any  # type: ignore[attr-defined]
+from bench_clear.policy.rpc_filter import DEFAULT_DENY, _matches_any  # type: ignore[attr-defined]
 
 
 def test_default_deny_includes_known_cheats() -> None:

@@ -8,11 +8,11 @@ from typing import ClassVar
 
 import pytest
 
-from secbench.agents.api.base import ApiCallResult, BaseDetectApiAgent
-from secbench.core.agent import AgentAdapter
-from secbench.core.storage import JsonlWriter
-from secbench.core.task import Task
-from secbench.core.types import EvalMode, RunContext, UnsupportedModeError
+from bench_clear.agents.api.base import ApiCallResult, BaseDetectApiAgent
+from bench_clear.core.agent import AgentAdapter
+from bench_clear.core.storage import JsonlWriter
+from bench_clear.core.task import Task
+from bench_clear.core.types import EvalMode, RunContext, UnsupportedModeError
 
 FIXTURES = Path(__file__).resolve().parent.parent / "data" / "tasks" / "_fixtures"
 

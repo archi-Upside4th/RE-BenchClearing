@@ -3,7 +3,7 @@
 aiohappyeyeballs==2.6.1
     # via aiohttp
 aiohttp==3.13.5
-    # via secbench
+    # via bench-clear
 aiosignal==1.4.0
     # via aiohttp
 annotated-doc==0.0.4
@@ -32,9 +32,9 @@ colorama==0.4.6 ; sys_platform == 'win32'
 coverage==7.14.0
     # via pytest-cov
 docker==7.1.0
-    # via secbench
+    # via bench-clear
 filelock==3.29.0
-    # via secbench
+    # via bench-clear
 frozenlist==1.8.0
     # via
     #   aiohttp
@@ -44,7 +44,7 @@ h11==0.16.0
 httpcore==1.0.9
     # via httpx
 httpx==0.28.1
-    # via secbench
+    # via bench-clear
 idna==3.14
     # via
     #   anyio
@@ -64,17 +64,17 @@ multidict==6.7.1
     #   aiohttp
     #   yarl
 mypy==2.1.0
-    # via secbench
+    # via bench-clear
 mypy-extensions==1.1.0
     # via mypy
 numpy==2.4.4
     # via
+    #   bench-clear
     #   pandas
-    #   secbench
 packaging==26.2
     # via pytest
 pandas==3.0.3
-    # via secbench
+    # via bench-clear
 pathspec==1.1.1
     # via mypy
 pluggy==1.6.0
@@ -86,7 +86,7 @@ propcache==0.5.2
     #   aiohttp
     #   yarl
 pydantic==2.13.4
-    # via secbench
+    # via bench-clear
 pydantic-core==2.46.4
     # via pydantic
 pygments==2.20.0
@@ -95,33 +95,33 @@ pygments==2.20.0
     #   rich
 pytest==9.0.3
     # via
+    #   bench-clear
     #   pytest-asyncio
     #   pytest-cov
-    #   secbench
 pytest-asyncio==1.3.0
-    # via secbench
+    # via bench-clear
 pytest-cov==7.1.0
-    # via secbench
+    # via bench-clear
 python-dateutil==2.9.0.post0
     # via pandas
 pywin32==311 ; sys_platform == 'win32'
     # via docker
 pyyaml==6.0.3
-    # via secbench
+    # via bench-clear
 requests==2.34.0
     # via docker
 rich==15.0.0
     # via
-    #   secbench
+    #   bench-clear
     #   typer
 ruff==0.15.12
-    # via secbench
+    # via bench-clear
 shellingham==1.5.4
     # via typer
 six==1.17.0
     # via python-dateutil
 typer==0.25.1
-    # via secbench
+    # via bench-clear
 typing-extensions==4.15.0
     # via
     #   aiosignal

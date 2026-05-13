@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from secbench.data.manifest import TaskManifest, dump_manifest, load_manifest
+from bench_clear.data.manifest import TaskManifest, dump_manifest, load_manifest
 
 FIXTURES = Path(__file__).resolve().parent.parent / "data" / "tasks" / "_fixtures"
 

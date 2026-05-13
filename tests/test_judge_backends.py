@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from secbench.modes.judge_backends import (
+from bench_clear.modes.judge_backends import (
     ClaudeJudgeBackend,
     GeminiJudgeBackend,
     OpenAIJudgeBackend,
@@ -121,7 +121,7 @@ def test_load_judge_ensemble_unknown_vendor_is_skipped(tmp_path: Path) -> None:
 
 
 def test_env_override_model_id(monkeypatch) -> None:
-    monkeypatch.setenv("SECBENCH_CLAUDE_JUDGE_MODEL", "my-custom-model")
+    monkeypatch.setenv("BENCH_CLEAR_CLAUDE_JUDGE_MODEL", "my-custom-model")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     backend = ClaudeJudgeBackend()
     assert backend.model_id == "my-custom-model"

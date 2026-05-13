@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from secbench.data.generators import (
+from bench_clear.data.generators import (
     make_rename_variant,
     make_trusted_callee_negative,
 )
-from secbench.data.manifest import (
+from bench_clear.data.manifest import (
     Claim,
     CodeSnapshot,
     SourceMeta,

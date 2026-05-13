@@ -1,4 +1,4 @@
-# secbench Squid configuration — forward-proxy domain allowlist.
+# bench-clear Squid configuration — forward-proxy domain allowlist.
 #
 # Design note (vs. 123.md spec):
 # The spec called for ssl::server_name (peek-and-splice) SNI filtering. That
@@ -25,7 +25,7 @@ http_access allow allowed_domains_regex
 http_access deny all
 
 # Operational
-visible_hostname secbench-squid
+visible_hostname bench-clear-squid
 cache deny all
 # squid runs as `proxy` user in the Ubuntu package and can't write /dev/stdout.
 access_log /var/log/squid/access.log squid

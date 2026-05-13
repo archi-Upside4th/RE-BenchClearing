@@ -1,4 +1,4 @@
-# Smoke-test split: 3 tasks for `secbench batch` validation runs.
+# Smoke-test split: 3 tasks for `bench-clear batch` validation runs.
 split:
   - ch-0001
   - ch-0002

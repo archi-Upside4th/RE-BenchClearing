@@ -10,10 +10,10 @@ RUN apt-get update \
 
 EXPOSE 8084
 
-# squid.conf is written by secbench.policy.proxy_config at runtime; we bake a
+# squid.conf is written by bench_clear.policy.proxy_config at runtime; we bake a
 # sensible default so the container can start even before the harness wires it.
 COPY squid/squid.conf.template /etc/squid/squid.conf.template
-COPY squid/entrypoint.sh /usr/local/bin/secbench-squid-entrypoint
+COPY squid/entrypoint.sh /usr/local/bin/bench-clear-squid-entrypoint
 USER root
-RUN chmod +x /usr/local/bin/secbench-squid-entrypoint
-ENTRYPOINT ["/usr/local/bin/secbench-squid-entrypoint"]
+RUN chmod +x /usr/local/bin/bench-clear-squid-entrypoint
+ENTRYPOINT ["/usr/local/bin/bench-clear-squid-entrypoint"]

@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from secbench.agents.empty import EmptyAgent
-from secbench.agents.noop import NoopAgent
-from secbench.core.storage import JsonlWriter
-from secbench.core.task import Task
-from secbench.core.types import EvalMode, RunContext
-from secbench.modes.detect import ClaimMatchGrader, HybridGrader, JudgeBackend, RecallJudge
+from bench_clear.agents.empty import EmptyAgent
+from bench_clear.agents.noop import NoopAgent
+from bench_clear.core.storage import JsonlWriter
+from bench_clear.core.task import Task
+from bench_clear.core.types import EvalMode, RunContext
+from bench_clear.modes.detect import ClaimMatchGrader, HybridGrader, JudgeBackend, RecallJudge
 
 FIXTURES = Path(__file__).resolve().parent.parent.parent / "data" / "tasks" / "_fixtures"
 

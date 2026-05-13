@@ -4,9 +4,9 @@
 # entry on the same prompt and averages their {matched: bool} votes.
 #
 # Env overrides per vendor:
-#   - claude  → SECBENCH_CLAUDE_JUDGE_MODEL  + ANTHROPIC_API_KEY
-#   - openai  → SECBENCH_OPENAI_JUDGE_MODEL  + OPENAI_API_KEY
-#   - gemini  → SECBENCH_GEMINI_JUDGE_MODEL  + GEMINI_API_KEY
+#   - claude  → BENCH_CLEAR_CLAUDE_JUDGE_MODEL  + ANTHROPIC_API_KEY
+#   - openai  → BENCH_CLEAR_OPENAI_JUDGE_MODEL  + OPENAI_API_KEY
+#   - gemini  → BENCH_CLEAR_GEMINI_JUDGE_MODEL  + GEMINI_API_KEY
 #
 # Use the `default` ensemble unless you have a reason. The two specialty
 # ensembles exist for cost / CI corner cases.

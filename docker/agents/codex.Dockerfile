@@ -1,4 +1,4 @@
-FROM secbench/runner:latest
+FROM bench-clear/runner:latest
 
 USER root
 RUN npm install -g @openai/codex

@@ -1,0 +1,102 @@
+"""OpenRouter detect-mode adapter (OpenAI-compatible API).
+
+OpenRouter routes a single API key to many model providers. Free tier models
+exist (model id ends with `:free`). The harness reads `OPENROUTER_API_KEY`
+from `.env` and `BENCH_CLEAR_OPENROUTER_MODEL` to choose the routed model.
+
+When the harness is running with `--network blocked`, all httpx traffic
+passes through the per-run squid sidecar, which must allow `openrouter.ai`
+in `configs/proxy_allowlist.yaml`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import random
+import time
+from typing import Any, ClassVar
+
+import httpx
+
+from bench_clear.agents.api.base import ApiCallResult, BaseDetectApiAgent
+from bench_clear.core.agent import agent_registry
+
+_BASE_URL = "https://openrouter.ai/api/v1"
+
+
+@agent_registry.register
+class OpenRouterDetectAgent(BaseDetectApiAgent):
+    name: ClassVar[str] = "openrouter-detect"
+    # default points at a strong free-tier OpenAI-architecture model. Override
+    # via BENCH_CLEAR_OPENROUTER_MODEL in .env.
+    model_id: ClassVar[str] = "openai/gpt-oss-120b:free"
+
+    async def _call_api(self, prompt: str) -> ApiCallResult:
+        api_key = os.getenv("OPENROUTER_API_KEY")
+        if not api_key:
+            return ApiCallResult(text="(no OPENROUTER_API_KEY set — dry run)")
+
+        model = os.getenv("BENCH_CLEAR_OPENROUTER_MODEL", self.model_id)
+        url = f"{_BASE_URL}/chat/completions"
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": 0.0,
+            "max_tokens": 8192,
+        }
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            # OpenRouter best-practice headers — optional but help with attribution
+            "HTTP-Referer": "https://github.com/archi-Upside4th/RE-BenchClearing",
+            "X-Title": "bench_clear",
+        }
+        timeout = httpx.Timeout(120.0, connect=10.0)
+
+        max_retries = 4
+        for attempt in range(max_retries):
+            start = time.perf_counter()
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    r = await client.post(url, headers=headers, json=payload)
+            except httpx.RequestError as e:
+                if attempt == max_retries - 1:
+                    return ApiCallResult(text=f"(network error: {e!r})")
+                await asyncio.sleep(2**attempt + random.random())
+                continue
+
+            elapsed = time.perf_counter() - start
+            if r.status_code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
+                # OpenRouter / provider rate-limit or transient overload
+                await asyncio.sleep(2**attempt + random.random())
+                continue
+            if r.status_code >= 400:
+                return ApiCallResult(
+                    text=f"(API {r.status_code}: {r.text[:400]})",
+                    latency_s=elapsed,
+                    effective_model=model,
+                )
+
+            data = r.json()
+            text = self._extract_text(data)
+            usage = data.get("usage", {}) or {}
+            return ApiCallResult(
+                text=text,
+                input_tokens=int(usage.get("prompt_tokens", 0)),
+                output_tokens=int(usage.get("completion_tokens", 0)),
+                cost_usd=0.0,  # free tier
+                latency_s=elapsed,
+                raw_response=data,
+                effective_model=model,
+            )
+
+        return ApiCallResult(text="(rate-limited; retries exhausted)", effective_model=model)
+
+    @staticmethod
+    def _extract_text(data: dict[str, Any]) -> str:
+        choices = data.get("choices") or []
+        if not choices:
+            return ""
+        msg = choices[0].get("message") or {}
+        return str(msg.get("content") or "")

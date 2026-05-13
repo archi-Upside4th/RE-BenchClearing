@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from secbench.data.validator import validate_dataset
+from bench_clear.data.validator import validate_dataset
 
 FIXTURES = Path(__file__).resolve().parent.parent / "data" / "tasks" / "_fixtures"
 
@@ -39,7 +39,7 @@ def test_dataset_walk_includes_fixtures_when_pointed_directly() -> None:
 def test_fixtures_excluded_when_walking_parent() -> None:
     """Walking `data/tasks` should NOT trip on `_fixtures/broken_*.yaml`.
 
-    Regression: previously `secbench validate-dataset data/tasks` failed with
+    Regression: previously `bench-clear validate-dataset data/tasks` failed with
     5 invalid manifests because `_fixtures/broken_*.yaml` was being picked up.
     """
 

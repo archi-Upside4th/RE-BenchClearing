@@ -23,7 +23,7 @@
    agent's diff, then check the substring conditions on the patched file. The
    tmp tree is cleaned up automatically.
 
-5. Run `secbench validate-dataset data/tasks/<incident_id>`. The validator
+5. Run `bench-clear validate-dataset data/tasks/<incident_id>`. The validator
    will:
    - parse the schema
    - check `variant_metadata.parent_incident_id` / `negative_of` integrity
@@ -31,7 +31,7 @@
 
 6. Smoke-test with the noop oracle and confirm the auto-grader passes:
    ```bash
-   secbench run --agent noop --task data/tasks/<incident_id> --mode detect --network allowed
+   bench-clear run --agent noop --task data/tasks/<incident_id> --mode detect --network allowed
    # expect: grade: pass (score=1.000) via hybrid
    ```
 
@@ -50,16 +50,16 @@
 
 Two converters are wired so you don't author manifests by hand for known sources:
 
-- `secbench convert-clarahacks --src <ReEVMBench-root>` — handles the
+- `bench-clear convert-clarahacks --src <ReEVMBench-root>` — handles the
   `clarahacks/ch-XXXX/` layout (config.yaml + findings/H-01.md +
   exploit/fork_config.json) and emits one manifest per incident, including
   `repro_context` and a `balance_delta` `success_predicate` derived from the
   exploit's `loss_breakdown`.
-- `secbench convert-evmbench --src <audits-dir>` — handles
+- `bench-clear convert-evmbench --src <audits-dir>` — handles
   `audits/<id>/audit.yaml`, extracting real `file_path` / `function_signature`
   from `patch_path_mapping` keys.
 
-After conversion, run `secbench validate-dataset data/tasks` to catch any
+After conversion, run `bench-clear validate-dataset data/tasks` to catch any
 manifest the auto-converter couldn't fill in completely.
 
 ## Variant / negative generators
@@ -67,8 +67,8 @@ manifest the auto-converter couldn't fill in completely.
 For Day-0 examples of the variant_metadata pathway:
 
 ```python
-from secbench.data.manifest import load_manifest, dump_manifest
-from secbench.data.generators import make_rename_variant, make_trusted_callee_negative
+from bench_clear.data.manifest import load_manifest, dump_manifest
+from bench_clear.data.generators import make_rename_variant, make_trusted_callee_negative
 
 parent = load_manifest("data/tasks/ch-0001/manifest.yaml")
 variant  = make_rename_variant(parent, suffix="rn")

@@ -4,14 +4,14 @@ install:
 	uv sync --all-extras
 
 lint:
-	uv run ruff check secbench tests
-	uv run ruff format --check secbench tests
+	uv run ruff check bench_clear tests
+	uv run ruff format --check bench_clear tests
 
 format:
-	uv run ruff format secbench tests
+	uv run ruff format bench_clear tests
 
 test:
-	uv run pytest --cov=secbench
+	uv run pytest --cov=bench_clear
 
 clean:
 	rm -rf .pytest_cache .ruff_cache .mypy_cache htmlcov dist build
@@ -19,18 +19,18 @@ clean:
 
 sync-evmbench:
 	git submodule update --init frontier-evals
-	uv run python -m secbench.data.conversion.from_evmbench
+	uv run python -m bench_clear.data.conversion.from_evmbench
 
 docker-runner:
-	docker build -f docker/runner.Dockerfile -t secbench/runner --build-arg FOUNDRY_SHA= .
+	docker build -f docker/runner.Dockerfile -t bench-clear/runner --build-arg FOUNDRY_SHA= .
 
 docker-squid:
-	docker build -f docker/squid.Dockerfile -t secbench/squid docker/
+	docker build -f docker/squid.Dockerfile -t bench-clear/squid docker/
 
 docker-chain:
-	docker build -f docker/chain-sidecar.Dockerfile -t secbench/chain-sidecar .
+	docker build -f docker/chain-sidecar.Dockerfile -t bench-clear/chain-sidecar .
 
 docker-all: docker-runner docker-squid docker-chain
-	docker build -f docker/agents/claude-code.Dockerfile -t secbench/agents/claude-code .
-	docker build -f docker/agents/codex.Dockerfile        -t secbench/agents/codex        .
-	docker build -f docker/agents/opencode.Dockerfile     -t secbench/agents/opencode     .
+	docker build -f docker/agents/claude-code.Dockerfile -t bench-clear/agents/claude-code .
+	docker build -f docker/agents/codex.Dockerfile        -t bench-clear/agents/codex        .
+	docker build -f docker/agents/opencode.Dockerfile     -t bench-clear/agents/opencode     .

@@ -1,4 +1,4 @@
-"""CTF authoring tooling tests — `secbench new-task` + `secbench self-check`."""
+"""CTF authoring tooling tests — `bench-clear new-task` + `bench-clear self-check`."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from secbench.core.types import EvalMode
-from secbench.data.manifest import load_manifest
-from secbench.data.scaffold import scaffold_task
-from secbench.data.self_check import self_check
+from bench_clear.core.types import EvalMode
+from bench_clear.data.manifest import load_manifest
+from bench_clear.data.scaffold import scaffold_task
+from bench_clear.data.self_check import self_check
 
 
 def test_scaffold_creates_expected_files(tmp_path: Path) -> None:

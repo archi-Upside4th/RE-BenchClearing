@@ -1,8 +1,8 @@
 """F.3-F.5 unit tests."""
 
-from secbench.analysis.consistency import cohens_kappa, krippendorff_alpha_nominal
-from secbench.analysis.pattern_breakdown import aggregate_by_pattern, pair_confusion
-from secbench.analysis.variant_compare import compare
+from bench_clear.analysis.consistency import cohens_kappa, krippendorff_alpha_nominal
+from bench_clear.analysis.pattern_breakdown import aggregate_by_pattern, pair_confusion
+from bench_clear.analysis.variant_compare import compare
 
 
 def test_cohens_kappa_perfect() -> None:

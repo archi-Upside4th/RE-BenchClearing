@@ -1,4 +1,4 @@
-"""`secbench show` rendering tests."""
+"""`bench-clear show` rendering tests."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from secbench.analysis.show import (
+from bench_clear.analysis.show import (
     _summary,
     resolve_run_paths,
     show_run,

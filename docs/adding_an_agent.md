@@ -5,9 +5,9 @@ Three flavours, all registered into a common `agent_registry` with
 
 ## 1. API-based detect agent
 
-Subclass `secbench.agents.api.base.BaseDetectApiAgent` and implement
+Subclass `bench_clear.agents.api.base.BaseDetectApiAgent` and implement
 `_call_api(prompt)`. Set `name` and `model_id` (the latter is overridden by
-`SECBENCH_<VENDOR>_MODEL` env or `configs/models.yaml` at runtime). Register
+`BENCH_CLEAR_<VENDOR>_MODEL` env or `configs/models.yaml` at runtime). Register
 via `@agent_registry.register`. Prompt assembly (including hints) is handled
 by the base.
 
@@ -26,7 +26,7 @@ model, not the class default.
 
 ## 2. API-based exploit agent
 
-Subclass `secbench.agents.api.exploit_base.BaseExploitApiAgent` and implement
+Subclass `bench_clear.agents.api.exploit_base.BaseExploitApiAgent` and implement
 `_call_api(system, history, turn)`. The base takes care of:
 
 - max_turns loop
@@ -41,7 +41,7 @@ back as plain conversation text but cannot yet drive native OpenAI tool calls.
 
 ## 3. CLI agent
 
-Subclass `secbench.agents.cli.base.BaseCliAgent`. Its `__init__` reads the
+Subclass `bench_clear.agents.cli.base.BaseCliAgent`. Its `__init__` reads the
 `configs/cli_agents.yaml` entry for `cls.name` automatically (image,
 invocation, timeout, extra_env, tool_restrictions). Build a Dockerfile under
 `docker/agents/<name>/`.
@@ -54,7 +54,7 @@ When `--network blocked` is on, the CLI agent's container is auto-joined to
 the per-run squid sidecar's docker network and gets `HTTPS_PROXY=http://squid:8084`
 + `NO_PROXY=localhost,127.0.0.1,squid,anvil,veto` injected — see
 `BlockedNetwork.make_cli_container_env()`. This is only the Squid network path;
-the anvil/veto `ExploitEnvironment` is not currently started by `secbench run`.
+the anvil/veto `ExploitEnvironment` is not currently started by `bench-clear run`.
 
 ## supported_modes
 
@@ -73,7 +73,7 @@ diff from manifest data alone.
 
 ## Auto-grading
 
-`secbench run` automatically invokes the default grader for the chosen mode
+`bench-clear run` automatically invokes the default grader for the chosen mode
 after `agent.run()` returns:
 
 | mode | default grader |

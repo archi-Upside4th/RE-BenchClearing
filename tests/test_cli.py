@@ -4,7 +4,7 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
-from secbench.cli import app
+from bench_clear.cli import app
 
 runner = CliRunner()
 FIXTURES = Path(__file__).resolve().parent.parent / "data" / "tasks" / "_fixtures"
@@ -40,6 +40,6 @@ def test_run_noop_detect(tmp_path: Path) -> None:
             "--run-id",
             "cli-test-1",
         ],
-        env={"SECBENCH_RUNS_DIR": str(tmp_path)},
+        env={"BENCH_CLEAR_RUNS_DIR": str(tmp_path)},
     )
     assert res.exit_code == 0, res.stdout

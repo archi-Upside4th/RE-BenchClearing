@@ -15,9 +15,9 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from secbench.core.types import AgentOutput
-from secbench.data.manifest import SuccessPredicate
-from secbench.modes.exploit import ForgeTestGrader
+from bench_clear.core.types import AgentOutput
+from bench_clear.data.manifest import SuccessPredicate
+from bench_clear.modes.exploit import ForgeTestGrader
 
 
 def _make_predicate(threshold_wei: int = 10_000) -> SuccessPredicate:
@@ -99,8 +99,8 @@ def test_full_grade_flow_with_failed_cast() -> None:
 
     g = ForgeTestGrader()
     # Need a task with a balance_delta predicate.
-    from secbench.core.task import Task
-    from secbench.data.manifest import (
+    from bench_clear.core.task import Task
+    from bench_clear.data.manifest import (
         Claim,
         CodeSnapshot,
         SourceMeta,
@@ -123,7 +123,7 @@ def test_full_grade_flow_with_failed_cast() -> None:
     task = Task(manifest=manifest, task_dir=__import__("pathlib").Path("/tmp"))
 
     # Simulate cast missing — `subprocess.run` raises FileNotFoundError.
-    with patch("secbench.modes.exploit.subprocess.run", side_effect=FileNotFoundError("cast")):
+    with patch("bench_clear.modes.exploit.subprocess.run", side_effect=FileNotFoundError("cast")):
         result = g.grade(task, AgentOutput(raw="DONE", parsed={}))
 
     assert result.label == "fail", (

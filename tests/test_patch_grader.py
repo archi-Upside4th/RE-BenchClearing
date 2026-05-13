@@ -6,16 +6,16 @@ from pathlib import Path
 
 import pytest
 
-from secbench.core.task import Task
-from secbench.core.types import AgentOutput
-from secbench.data.manifest import (
+from bench_clear.core.task import Task
+from bench_clear.core.types import AgentOutput
+from bench_clear.data.manifest import (
     CodeSnapshot,
     PatchSpec,
     SourceMeta,
     TargetMeta,
     TaskManifest,
 )
-from secbench.modes.patch import PatchGrader
+from bench_clear.modes.patch import PatchGrader
 
 
 def _make_task(tmp_path: Path, *, target_content: str, spec: PatchSpec) -> Task:

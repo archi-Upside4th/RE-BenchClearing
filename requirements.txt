@@ -3,7 +3,7 @@
 aiohappyeyeballs==2.6.1
     # via aiohttp
 aiohttp==3.13.5
-    # via secbench
+    # via bench-clear
 aiosignal==1.4.0
     # via aiohttp
 annotated-doc==0.0.4
@@ -26,9 +26,9 @@ click==8.3.3
 colorama==0.4.6 ; sys_platform == 'win32'
     # via click
 docker==7.1.0
-    # via secbench
+    # via bench-clear
 filelock==3.29.0
-    # via secbench
+    # via bench-clear
 frozenlist==1.8.0
     # via
     #   aiohttp
@@ -38,7 +38,7 @@ h11==0.16.0
 httpcore==1.0.9
     # via httpx
 httpx==0.28.1
-    # via secbench
+    # via bench-clear
 idna==3.14
     # via
     #   anyio
@@ -55,16 +55,16 @@ multidict==6.7.1
     #   yarl
 numpy==2.4.4
     # via
+    #   bench-clear
     #   pandas
-    #   secbench
 pandas==3.0.3
-    # via secbench
+    # via bench-clear
 propcache==0.5.2
     # via
     #   aiohttp
     #   yarl
 pydantic==2.13.4
-    # via secbench
+    # via bench-clear
 pydantic-core==2.46.4
     # via pydantic
 pygments==2.20.0
@@ -74,19 +74,19 @@ python-dateutil==2.9.0.post0
 pywin32==311 ; sys_platform == 'win32'
     # via docker
 pyyaml==6.0.3
-    # via secbench
+    # via bench-clear
 requests==2.34.0
     # via docker
 rich==15.0.0
     # via
-    #   secbench
+    #   bench-clear
     #   typer
 shellingham==1.5.4
     # via typer
 six==1.17.0
     # via python-dateutil
 typer==0.25.1
-    # via secbench
+    # via bench-clear
 typing-extensions==4.15.0
     # via
     #   aiosignal

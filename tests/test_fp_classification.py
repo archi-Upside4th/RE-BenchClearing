@@ -4,7 +4,7 @@ Phase 1: judge emits a 3-class verdict (match / over_credit / miss) and
 RecallJudge tallies them; HybridGrader propagates the tally + an `fp`
 flag for downstream analysis.
 
-Phase 2: `secbench.analysis.confusion.build_confusion_matrix` aggregates
+Phase 2: `bench_clear.analysis.confusion.build_confusion_matrix` aggregates
 grade events into agent × mode confusion rows with TP / FP / FN / TN
 counts plus precision / recall / fp_rate / accuracy.
 """
@@ -15,10 +15,10 @@ import json
 from pathlib import Path
 from typing import ClassVar
 
-from secbench.analysis.confusion import build_confusion_matrix
-from secbench.core.task import Task
-from secbench.core.types import AgentOutput
-from secbench.modes.detect import JudgeBackend, RecallJudge
+from bench_clear.analysis.confusion import build_confusion_matrix
+from bench_clear.core.task import Task
+from bench_clear.core.types import AgentOutput
+from bench_clear.modes.detect import JudgeBackend, RecallJudge
 
 FIXTURES = Path(__file__).resolve().parent.parent / "data" / "tasks" / "_fixtures"
 

@@ -1,5 +1,5 @@
 # Agent + grader base image.
-# Build with: docker build -f docker/runner.Dockerfile -t secbench/runner --build-arg FOUNDRY_SHA=<sha> .
+# Build with: docker build -f docker/runner.Dockerfile -t bench-clear/runner --build-arg FOUNDRY_SHA=<sha> .
 
 FROM python:3.12-slim
 

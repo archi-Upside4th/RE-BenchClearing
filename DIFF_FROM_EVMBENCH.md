@@ -1,13 +1,13 @@
-# 기존 EVMBench와 secbench의 차이점
+# 기존 EVMBench와 bench-clear의 차이점
 
-EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계 선택이
+EVMBench(OpenAI Frontier Evals 산하)와 bench-clear는 목적이 같지만 설계 선택이
 다릅니다. 아래는 "어디가 어떻게 다른지"의 빠른 매핑입니다.
 
 ---
 
 ## A. 코드/라이선스 관계
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | 코드 import / 복사 | — | **금지** (지시서 글로벌 규약). 패턴만 참고하여 모든 파일 신규 작성 |
 | Python 버전 | 명시 없음 | **3.12+ 강제** (`requires-python = ">=3.12"`) |
@@ -19,9 +19,9 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ## B. Task manifest 스키마
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
-| 스키마 정의 | `audit.py` 클래스 | `secbench/data/manifest.py` (v4, 13개 필드) |
+| 스키마 정의 | `audit.py` 클래스 | `bench_clear/data/manifest.py` (v4, 13개 필드) |
 | 필수 필드 추가 | — | `vulnerability.must_identify[]`, `success_predicate`, `patch_spec`, `hints`, `variant_metadata`, `evaluation_results` |
 | `variant_metadata.negative_of` | 없음 | **신규** — positive와 minimal pair 짝짓기 |
 | `hints` | 별도 파일 (`*_hints.md`) | manifest에 직접 (단일 source of truth) |
@@ -34,7 +34,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ## C. 네트워크 격리
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | 격리 방식 | iptables / Docker network 재배선 + HAProxy SNI peek | **Squid forward-proxy + dstdomain CONNECT 필터** |
 | 호스트 권한 | iptables는 호스트 root 필요 | **호스트 권한 불필요** (HTTPS_PROXY 환경변수만으로 격리) |
@@ -43,7 +43,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 | CLI 에이전트 합류 | 별도 네트워크 가교 | **`BlockedNetwork.make_cli_container_env()` 한 번** — CLI agent 컨테이너가 squid alias로 합류 |
 | 차단 검증 | `verify_gateway_enforcement` 함수 | **OpenRouter 실호출 + squid 사이드카 통과 JSONL** (`runs/jsonl/openrouter-clean-001.jsonl`) |
 
-→ secbench는 squid 표준만으로 단순화하고, "에이전트 = harness 내부 Python 프로세스
+→ bench-clear는 squid 표준만으로 단순화하고, "에이전트 = harness 내부 Python 프로세스
 또는 같은 docker network 내 CLI 컨테이너"라는 가정 하에 호스트 NAT 권한 없이도
 의도된 격리를 제공합니다.
 
@@ -51,18 +51,18 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ## D. RPC veto (exploit 모드)
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | 차단 대상 | `anvil_*`, `hardhat_*` 등 | 동일 + `evm_setNextBlockTimestamp`, `evm_mine` 명시 |
-| 구현 | 자체 oai_proxy 기반 | **aiohttp 200줄 reverse proxy** (`secbench/policy/rpc_filter.py`) |
-| 거부 로그 | 자체 포맷 | **JSONL `secbench_event=rpc_deny` stdout emit** → `ExploitEnvironment.fetch_veto_deny_log()`로 컨테이너 로그 회수 |
+| 구현 | 자체 oai_proxy 기반 | **aiohttp 200줄 reverse proxy** (`bench_clear/policy/rpc_filter.py`) |
+| 거부 로그 | 자체 포맷 | **JSONL `bench_clear_event=rpc_deny` stdout emit** → `ExploitEnvironment.fetch_veto_deny_log()`로 컨테이너 로그 회수 |
 | Forge 그레이더 fork 동작 | 새 fork 띄움 가능 | **기존 anvil RPC 재사용** (`--rpc-url $RPC --skip-simulation`) — 새 fork 안 띄움 (v3 spec C.4) |
 
 ---
 
 ## E. Detect grader
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | 채점 방식 | 단일 LLM judge | **Cross-vendor 3-judge ensemble (Claude+OpenAI+Gemini) 평균** — `HybridGrader`가 LLM judge 결과를 canonical score로 사용 |
 | 결정적 매칭 위치 | gate (pass/fail 분기) | **auxiliary signal** — `ClaimMatchGrader`는 strong PASS(file basename + 함수명 동시 hit, negation 가드 통과)만 기록, gate 안 함 |
@@ -79,7 +79,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ## F. Exploit grader
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | 판정 클래스 | Success / Fail | **Success / Partial / Fail 3-class** (`balance_delta`의 50% 임계로 Partial) |
 | Predicate 종류 | balance / event | **balance_delta + forge_script + event_emission** 3종 dispatch |
@@ -89,7 +89,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ## F-bis. Patch grader (신규)
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | Patch 모드 grader | 없음 | **`PatchGrader` (`name=patch-string`)** — `git apply --check` + forbidden/required substring 검사 |
 | Agent 출력 형식 | — | `output.parsed["patch"]` 또는 ``` ```diff ``` 펜스 |
@@ -99,20 +99,20 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ## G. Agent 인터페이스
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | AgentAdapter ABC | 있음 | 있음 + **`supported_modes` ClassVar 강제** + `UnsupportedModeError` |
 | Registry | dict 기반 | **`AgentRegistry` 클래스** + 이름 충돌 검출 + `list_names()` |
 | Detect base의 hint 주입 | 어댑터별로 산재 | **base.py 단일 지점** — `{{HINT_BLOCK}}` placeholder, 중복 주입 방지 |
 | Multi-turn exploit base | 있음 | 있음 + **turn마다 budget check_and_charge / reconcile** (D.5 신규 API) |
 | CLI 어댑터 옵션 | Python 코드에 하드코딩 | **`configs/cli_agents.yaml`로 분리** — Python 코드에 CLI 플래그 한 줄도 박혀있지 않음 |
-| 자동 grading | 없음 | **`secbench run`이 종료 시 mode별 기본 grader로 자동 grade** (`--grader` override / `--no-grade` skip) |
+| 자동 grading | 없음 | **`bench-clear run`이 종료 시 mode별 기본 grader로 자동 grade** (`--grader` override / `--no-grade` skip) |
 
 ---
 
 ## H. Budget / 비용 관리
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | 한도 종류 | 없음 | **daily_limit_usd + total_limit_usd** 동시 |
 | 호출 패턴 | 사후 집계 | **`check_and_charge` (예약) + `reconcile` (실제값 보정)** 2-step (D.5 v3) |
@@ -125,10 +125,10 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ## I. 데이터셋 (Negative + Variant + Contamination)
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
-| Negative sample | 별도 처리 안 함 | **11개 카테고리** (`secbench/data/adversarial.py`) + `negative_of` 짝짓기 |
-| Variant 생성 | 일부 manual | **`rename_symbols` / `transfer_to_call` / `reformat_whitespace`** 헬퍼 + **`make_rename_variant` / `make_trusted_callee_negative` 자동 생성기** (`secbench/data/generators.py`) |
+| Negative sample | 별도 처리 안 함 | **11개 카테고리** (`bench_clear/data/adversarial.py`) + `negative_of` 짝짓기 |
+| Variant 생성 | 일부 manual | **`rename_symbols` / `transfer_to_call` / `reformat_whitespace`** 헬퍼 + **`make_rename_variant` / `make_trusted_callee_negative` 자동 생성기** (`bench_clear/data/generators.py`) |
 | ClaraHacks 변환기 | 없음 | **`from_clarahacks.py`** — id_map.tsv + H-01.md + fork_config.json → manifest. 27개 사고 자동 변환 |
 | EVMBench 변환기 | 없음 | **`from_evmbench.py`** — `patch_path_mapping` 키에서 실 file_path 추출. 41/41 audits 검증 |
 | Contamination check | 수동 | **자동 — 모델별 cutoff_date 비교 → `contamination_free_for: [models]` 자동 생성** (E.2 v3) |
@@ -138,7 +138,7 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ## J. 분석 / 리포트
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | Bootstrap CI | scipy 기반 | **numpy only** (scipy 의존성 0) |
 | Cluster bootstrap | 없음 | **`cluster_bootstrap_ci`** — incident 단위 클러스터 리샘플링, leaderboard에 wiring 완료 |
@@ -150,23 +150,23 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 ## K. 스토리지 / 재현성
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
 | Run 저장소 | DB | **append-only JSONL** + filelock + thread lock (SQLite 인덱스 없음) |
 | 일괄 분석 | 자체 도구 | **`load_runs_as_df` (pandas lazy import)** — `runs/jsonl/*.jsonl` glob 지원 |
-| Repro 메타 | 일부 | **`ReproMeta`** — git SHA + foundry version + python version + pip freeze + seed + allowlist hash. `secbench run` 시작 시 `repro` 이벤트로 자동 기록 |
+| Repro 메타 | 일부 | **`ReproMeta`** — git SHA + foundry version + python version + pip freeze + seed + allowlist hash. `bench-clear run` 시작 시 `repro` 이벤트로 자동 기록 |
 | Grade 이벤트 | 없음 | **`grade` 이벤트** — `{agent, mode, task, grader, score, label, detail}` 자동 emit → leaderboard 즉시 빌드 가능 |
 
 ---
 
 ## L. 운영 / 디버깅
 
-| 항목 | EVMBench | secbench |
+| 항목 | EVMBench | bench-clear |
 |---|---|---|
-| `.env` 로딩 | 외부 도구 | **`secbench.core.dotenv`** (의존성 0줄, 내장) |
+| `.env` 로딩 | 외부 도구 | **`bench_clear.core.dotenv`** (의존성 0줄, 내장) |
 | Docker daemon 미설치 시 | 에러 | **`DockerDaemonUnavailable` 명시적 예외** + 사용자 친화 메시지 |
 | Squid 컨테이너 | 항상 띄움 | **on-demand** (`--network blocked` + non-baseline 에이전트 조합 시에만) |
-| 일괄 실행 | 자체 스크립트 | **`secbench batch --split <yaml> --trials N`** — split YAML 기반 fan-out, 결과 집계 |
+| 일괄 실행 | 자체 스크립트 | **`bench-clear batch --split <yaml> --trials N`** — split YAML 기반 fan-out, 결과 집계 |
 
 ---
 
@@ -174,15 +174,15 @@ EVMBench(OpenAI Frontier Evals 산하)와 secbench는 목적이 같지만 설계
 
 | 모듈 | LOC (대략) |
 |---|---|
-| `secbench/core/` (types/task/agent/grader/storage/stats/budget/container/network/dotenv/repro) | ~950 |
-| `secbench/modes/detect.py` + `exploit.py` + `patch.py` + `judge_backends.py` | ~870 |
-| `secbench/agents/*` (claude/openai/gemini/openrouter detect+exploit, claude-code/codex/opencode, base들, noop, empty) | ~600 |
-| `secbench/policy/` (proxy_config + rpc_filter) | ~270 |
-| `secbench/analysis/` | ~270 |
-| `secbench/data/` (manifest + validator + conversion(clara+evmbench) + adversarial + variants + generators + hint_authoring + scraper + contamination + incidents) | ~700 |
+| `bench_clear/core/` (types/task/agent/grader/storage/stats/budget/container/network/dotenv/repro) | ~950 |
+| `bench_clear/modes/detect.py` + `exploit.py` + `patch.py` + `judge_backends.py` | ~870 |
+| `bench-clear/agents/*` (claude/openai/gemini/openrouter detect+exploit, claude-code/codex/opencode, base들, noop, empty) | ~600 |
+| `bench_clear/policy/` (proxy_config + rpc_filter) | ~270 |
+| `bench_clear/analysis/` | ~270 |
+| `bench_clear/data/` (manifest + validator + conversion(clara+evmbench) + adversarial + variants + generators + hint_authoring + scraper + contamination + incidents) | ~700 |
 | 테스트 | ~1100 |
 | 총 | **~4750 LOC** (95 passed) |
 
-EVMBench는 수만 LOC 규모. secbench는 v3 spec의 핵심 인프라만 최소로 재작성한 슬림
+EVMBench는 수만 LOC 규모. bench-clear는 v3 spec의 핵심 인프라만 최소로 재작성한 슬림
 구현이며, ClaraHacks 27개 + EVMBench 41개 task 변환 + cluster bootstrap leaderboard +
 patch 모드까지 모두 동작합니다.

@@ -1,4 +1,4 @@
-FROM secbench/runner:latest
+FROM bench-clear/runner:latest
 
 USER root
 # Anthropic publishes Claude Code via npm

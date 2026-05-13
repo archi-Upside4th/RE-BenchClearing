@@ -1,6 +1,6 @@
 """One-shot isolated detect run with full evidence dump.
 
-NOT part of the secbench package — strictly a manual research aid.
+NOT part of the bench-clear package — strictly a manual research aid.
 
 What it does (no harness code changes):
   1. Loads .env (GEMINI/OPENROUTER keys)
@@ -32,13 +32,13 @@ import tempfile
 import time
 from pathlib import Path
 
-from secbench.agents.api.openrouter_adapter import OpenRouterDetectAgent
-from secbench.core.dotenv import load_dotenv
-from secbench.core.network import BlockedNetwork, render_allowlist_dir
-from secbench.core.storage import JsonlWriter
-from secbench.core.task import Task
-from secbench.core.types import EvalMode, RunContext
-from secbench.modes.detect import ClaimMatchGrader
+from bench_clear.agents.api.openrouter_adapter import OpenRouterDetectAgent
+from bench_clear.core.dotenv import load_dotenv
+from bench_clear.core.network import BlockedNetwork, render_allowlist_dir
+from bench_clear.core.storage import JsonlWriter
+from bench_clear.core.task import Task
+from bench_clear.core.types import EvalMode, RunContext
+from bench_clear.modes.detect import ClaimMatchGrader
 
 TASK_DIR = Path("data/tasks/synth-nft-lending-002")
 ALLOWLIST = Path("configs/proxy_allowlist.yaml")
@@ -66,7 +66,7 @@ async def main() -> Path:
 
     print(f"[setup] output directory: {out_dir}")
 
-    allowlist_dir = Path(tempfile.mkdtemp(prefix="secbench-oneshot-"))
+    allowlist_dir = Path(tempfile.mkdtemp(prefix="bench-clear-oneshot-"))
     render_allowlist_dir(ALLOWLIST, allowlist_dir)
 
     bn = BlockedNetwork(run_id=f"oneshot-{ts}", allowlist_dir=allowlist_dir)

@@ -7,9 +7,9 @@ from pathlib import Path
 
 import yaml
 
-from secbench.data.conversion.from_clarahacks import convert_directory as conv_clara
-from secbench.data.conversion.from_evmbench import convert_directory as conv_evm
-from secbench.data.manifest import load_manifest
+from bench_clear.data.conversion.from_clarahacks import convert_directory as conv_clara
+from bench_clear.data.conversion.from_evmbench import convert_directory as conv_evm
+from bench_clear.data.manifest import load_manifest
 
 
 def _write(p: Path, content: str | dict) -> None:

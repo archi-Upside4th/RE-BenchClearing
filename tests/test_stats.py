@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from secbench.core.stats import (
+from bench_clear.core.stats import (
     bootstrap_ci,
     cluster_bootstrap_ci,
     mcc,

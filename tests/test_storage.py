@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from secbench.core.storage import JsonlWriter, load_runs_as_df, read_run
+from bench_clear.core.storage import JsonlWriter, load_runs_as_df, read_run
 
 
 def test_basic_write_read(tmp_path: Path) -> None:

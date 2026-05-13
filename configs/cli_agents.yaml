@@ -2,7 +2,7 @@
 # in code. Edit at will — adding a new agent should NOT require touching Python.
 
 claude-code:
-  image: secbench/agents/claude-code
+  image: bench-clear/agents/claude-code
   # IMPORTANT: confirm the exact tool-restriction flag for the current Claude
   # Code CLI version before running. Don't hardcode old flag names.
   invocation:
@@ -18,10 +18,10 @@ claude-code:
     web: false
     network: false
 
-# Agent registry name is `codex-cli` (see secbench/agents/cli/codex_cli.py),
+# Agent registry name is `codex-cli` (see bench-clear/agents/cli/codex_cli.py),
 # so the config key here must match.
 codex-cli:
-  image: secbench/agents/codex
+  image: bench-clear/agents/codex
   invocation:
     - codex
     - --headless
@@ -34,7 +34,7 @@ codex-cli:
     web: false
 
 opencode:
-  image: secbench/agents/opencode
+  image: bench-clear/agents/opencode
   invocation:
     - opencode
     - --prompt
