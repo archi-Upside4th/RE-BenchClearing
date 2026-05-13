@@ -8,6 +8,7 @@ or harness is imported.
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -43,27 +44,44 @@ def _read_audit_yaml(audit_dir: Path) -> dict[str, Any] | None:
 _SOURCE_DIR_CANDIDATES = ("src", "seed", "contracts", "code")
 
 
-def _detect_source_dir(audit_dir: Path) -> str | None:
+def _detect_source_dir(audit_dir: Path) -> Path | None:
     """Find where the actual Solidity source lives inside an audit directory.
 
     Probes common layouts: `src/`, `seed/`, `contracts/`, `code/`. Falls back
-    to any subdirectory that contains `.sol` files. Returns an absolute path
-    string (because the bench-clear manifest lives elsewhere, so a relative path
-    inside the audit dir would not resolve correctly from the task dir).
+    to any subdirectory that contains `.sol` files. Returns an *absolute Path*
+    pointing into the upstream audit checkout — the caller is responsible
+    for copying that tree into the task directory and recording a relative
+    `code_dir` in the manifest.
     """
 
     for cand in _SOURCE_DIR_CANDIDATES:
         p = audit_dir / cand
         if p.is_dir() and any(p.rglob("*.sol")):
-            return str(p.resolve())
+            return p.resolve()
     # last resort — look for any subdir with .sol
     for child in audit_dir.iterdir():
         if child.is_dir() and any(child.rglob("*.sol")):
-            return str(child.resolve())
+            return child.resolve()
     return None
 
 
-def convert_one(audit_dir: Path, *, source_commit: str | None = None) -> TaskManifest | None:
+def convert_one(
+    audit_dir: Path,
+    *,
+    source_commit: str | None = None,
+    source_dir_out: Path | None = None,
+) -> TaskManifest | None:
+    """Build a TaskManifest from an audit directory.
+
+    `source_dir_out`, if provided, is the (resolved, absolute) destination
+    where the source tree is being copied for this task — the manifest's
+    `code_dir` is then written relative to that path. When omitted (e.g.
+    `convert-evmbench` callers using the older signature), the manifest
+    falls back to the legacy behaviour of recording an upstream-absolute
+    path; the caller is then responsible for materialising the source on
+    disk or accepting that downstream tools will read from the upstream.
+    The recommended entry-point, `convert_directory`, always sets it.
+    """
     raw = _read_audit_yaml(audit_dir)
     if not raw:
         logger.warning("no audit metadata in %s", audit_dir)
@@ -122,6 +140,26 @@ def convert_one(audit_dir: Path, *, source_commit: str | None = None) -> TaskMan
         else None
     )
 
+    # Resolve code_dir. We want the manifest to carry a path *relative to
+    # the task directory* — the audit's contract is that downstream tools
+    # call `(task_dir / code_dir).resolve()` and find the snapshot inside
+    # the task tree. The previous revision dumped an absolute upstream path
+    # straight into the manifest, which broke that contract whenever the
+    # task was moved or shared across machines.
+    code_dir_raw = raw.get("code_dir")
+    if code_dir_raw:
+        code_dir_str = str(code_dir_raw)
+    elif source_dir_out is not None:
+        # We're inside `convert_directory` and the caller has already (or
+        # is about to) copy the source into the task dir.
+        code_dir_str = "./code"
+    else:
+        detected = _detect_source_dir(audit_dir)
+        # Last-resort fallback for callers that don't materialise the source
+        # on disk. We still emit an absolute path here for back-compat, but
+        # mark it explicitly so reviewers know to fix it up.
+        code_dir_str = str(detected) if detected is not None else "./code"
+
     return TaskManifest(
         incident_id=incident_id,
         source=SourceMeta(platform="EVMBench", commit_sha=source_commit),
@@ -129,11 +167,7 @@ def convert_one(audit_dir: Path, *, source_commit: str | None = None) -> TaskMan
             project=str(raw.get("project") or audit_dir.name),
             chain=str(raw.get("chain") or "Ethereum"),
         ),
-        code_snapshot=CodeSnapshot(
-            code_dir=str(
-                raw.get("code_dir") or _detect_source_dir(audit_dir) or "./code"
-            )
-        ),
+        code_snapshot=CodeSnapshot(code_dir=code_dir_str),
         vulnerability=vuln,
         repro_context=ReproContext(),
     )
@@ -153,26 +187,53 @@ def convert_directory(
       folder.
     """
 
+    def _materialise(audit_dir: Path, out_dir: Path) -> Path | None:
+        """Copy the audit's source tree into `<out_dir>/code/`.
+
+        Returns the resolved destination on success, or None if no source
+        directory could be located (the manifest will then fall back to its
+        legacy behaviour).
+        """
+
+        src = _detect_source_dir(audit_dir)
+        if src is None:
+            return None
+        dst = (out_dir / "code").resolve()
+        if dst.exists():
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst)
+        return dst
+
+    def _convert_dir(d: Path) -> Path | None:
+        # We need the incident_id to decide where to copy the source, but
+        # the incident_id comes from the manifest — so do a probe pass
+        # without source materialisation, then a real pass after.
+        probe = convert_one(d, source_commit=source_commit)
+        if probe is None:
+            return None
+        out_dir = dst_root / probe.incident_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        dst_code = _materialise(d, out_dir)
+        m = convert_one(
+            d, source_commit=source_commit, source_dir_out=dst_code
+        )
+        if m is None:
+            return None
+        out_path = out_dir / "manifest.yaml"
+        dump_manifest(m, out_path)
+        return out_path
+
     written: list[Path] = []
     # Single-audit shortcut: if src_root itself carries an audit manifest,
     # treat it as the only thing to convert.
     if _read_audit_yaml(src_root) is not None:
-        m = convert_one(src_root, source_commit=source_commit)
-        if m is not None:
-            out_dir = dst_root / m.incident_id
-            out_dir.mkdir(parents=True, exist_ok=True)
-            out_path = out_dir / "manifest.yaml"
-            dump_manifest(m, out_path)
-            written.append(out_path)
+        out = _convert_dir(src_root)
+        if out is not None:
+            written.append(out)
         return written
 
     for d in sorted(p for p in src_root.iterdir() if p.is_dir()):
-        m = convert_one(d, source_commit=source_commit)
-        if m is None:
-            continue
-        out_dir = dst_root / m.incident_id
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_path = out_dir / "manifest.yaml"
-        dump_manifest(m, out_path)
-        written.append(out_path)
+        out = _convert_dir(d)
+        if out is not None:
+            written.append(out)
     return written

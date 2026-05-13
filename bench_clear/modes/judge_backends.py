@@ -16,6 +16,7 @@ Configuration:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from typing import Any, ClassVar
@@ -304,12 +305,31 @@ def load_judge_ensemble(
     except FileNotFoundError:
         entries = [{"vendor": v} for v in ("claude", "openai", "gemini")]
     backends: list[JudgeBackend] = []
+    skipped: list[str] = []
     for e in entries:
-        vendor = str(e.get("vendor") or "").lower()
+        vendor_raw = str(e.get("vendor") or "")
+        vendor = vendor_raw.lower()
         ctor = _BACKEND_CTORS.get(vendor)
         if ctor is None:
+            # An unknown vendor used to be silently dropped, which made a
+            # typo like `vendor: anthrop` reduce a 3-judge ensemble to 2
+            # with no signal to the user. Collect them and log loudly.
+            skipped.append(vendor_raw or "<missing>")
             continue
         backends.append(ctor(model_id=e.get("model")))
+    if skipped:
+        # Use the module logger (warning level) so callers that capture log
+        # output see it; the CLI also wires this up to stderr via
+        # logging.basicConfig in cli.py.
+        logging.getLogger(__name__).warning(
+            "judge ensemble %r dropped %d unknown vendor entr%s: %s. "
+            "Valid vendors: %s",
+            name,
+            len(skipped),
+            "y" if len(skipped) == 1 else "ies",
+            ", ".join(skipped),
+            ", ".join(sorted(_BACKEND_CTORS)),
+        )
     return backends
 
 

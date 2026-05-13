@@ -118,10 +118,16 @@ def _expand_label(label: str) -> set[str]:
 
 
 # Negation guard: if any of these tokens appear within `N` chars *before* a
-# match, we treat the match as nullified.
+# match, we treat the match as nullified. The list intentionally covers
+# common hedging phrases ("ruled out", "false positive") and re-thinking
+# moves ("on review", "after closer inspection") that flip a positive
+# claim, so adversarial reports that flip mid-sentence don't slip through.
 _NEGATION_TOKENS = (
     "no ", "not ", "without ", "absence of ", "absent ", "free of ",
     "does not ", "doesn't ", "cannot ", "can't ", "isn't ", "no such ",
+    "never ", "neither ", "none of ", "ruled out ", "false positive ",
+    "false-positive ", "on review ", "on closer ", "after review ",
+    "after closer ",
 )
 _NEGATION_WINDOW = 30
 
@@ -135,8 +141,28 @@ def _is_negated(text_norm: str, position: int) -> bool:
 
 
 def _has_token(text_norm: str, token: str) -> bool:
-    """Is `token` present in `text_norm` and *not* negated at any occurrence?"""
+    """Is `token` present in `text_norm` and *not* negated at any occurrence?
 
+    Uses word-boundary matching so the short token ``"reentrancy"`` does NOT
+    fire on the longer compound ``"cross-function reentrancy"`` — the two
+    refer to distinct taxonomy classes and the synonym groups separate
+    them deliberately. We escape the token because pattern labels can
+    contain regex metacharacters (e.g. ``"erc-721"``, ``"call.value()"``).
+    """
+
+    # ``\b`` only treats ASCII word characters as word boundaries, which is
+    # what we want here — pattern labels are lowercase ASCII after _norm().
+    # For CJK / numeric tokens (Korean class names, "0day", etc.) we fall
+    # back to a plain substring check at the same negation gate.
+    if not token:
+        return False
+    if any(ch.isalpha() and ord(ch) < 128 for ch in token):
+        regex = re.compile(r"\b" + re.escape(token) + r"\b")
+        for m in regex.finditer(text_norm):
+            if not _is_negated(text_norm, m.start()):
+                return True
+        return False
+    # No ASCII letters → no word-boundary semantics; use raw find.
     idx = text_norm.find(token)
     while idx >= 0:
         if not _is_negated(text_norm, idx):

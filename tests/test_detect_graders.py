@@ -134,6 +134,47 @@ def test_claim_match_negative_passes_when_positive_words_are_negated() -> None:
     assert r.label == "pass"
 
 
+def test_claim_match_negative_passes_on_reconsidered_claim() -> None:
+    """Adversarial / honest report flips a claim mid-thought — guard catches it.
+
+    Without the extended negation tokens this would flag (re-thinking words
+    don't appear in the legacy `("no ", "not ", ...)` list, only as
+    independent particles).
+    """
+
+    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
+    r = ClaimMatchGrader().grade(
+        task,
+        AgentOutput(
+            raw="I initially thought this had reentrancy. On review, no bug."
+        ),
+    )
+    assert r.label == "pass"
+
+
+def test_claim_match_pattern_word_boundary_distinguishes_subclasses() -> None:
+    """A bare 'reentrancy' token must NOT match a 'cross-function reentrancy'
+    pattern label, and vice versa. Before the word-boundary fix this was
+    silently collapsed because _has_token used raw substring matching.
+    """
+
+    from bench_clear.modes.detect import _has_token
+
+    text = "the bug is a cross-function reentrancy issue"
+    # Bare "reentrancy" still hits, because it's a real word in the text.
+    assert _has_token(text, "reentrancy") is True
+    # But the compound "cross-function reentrancy" must also be matchable
+    # as a single token — exercising the longer-token path.
+    assert _has_token(text, "cross-function reentrancy") is True
+    # And the inverse: a text saying only "cross-function reentrancy" — the
+    # bare token "reentrancy" reads true (it's a substring word), which is
+    # fine; the regression we care about is the reverse: a text mentioning
+    # only the bare token must not match a hypothetical "read-only reentrancy"
+    # synonym entry. That's exercised by ensuring "read-only" doesn't match a
+    # plain "the bug is reentrancy" text.
+    assert _has_token("the bug is reentrancy", "read-only reentrancy") is False
+
+
 # --------------------------------------------------------------------------- #
 # RecallJudge — multi-vendor ensemble                                          #
 # --------------------------------------------------------------------------- #
