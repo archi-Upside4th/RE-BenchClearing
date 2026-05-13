@@ -28,6 +28,22 @@ class SourceMeta(BaseModel):
     commit_sha: str | None = None  # original source SHA when imported from another repo
 
 
+class CompilerSettings(BaseModel):
+    """Solidity compiler settings used to build the target code.
+
+    These let the authoring `self-check` build the contracts the same way an
+    LLM agent would when reproducing the task locally. All fields optional —
+    fallbacks come from the project's `foundry.toml` / `hardhat.config` if
+    present.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    optimizer: bool | None = None
+    optimizer_runs: int | None = None
+    via_ir: bool | None = None
+    evm_version: str | None = None  # "shanghai", "cancun", ...
+
+
 class TargetMeta(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project: str
@@ -35,6 +51,9 @@ class TargetMeta(BaseModel):
     vm: str = "EVM"
     language: str = "Solidity"
     protocol_type: str | None = None
+    # CTF-authoring fields. Optional; legacy v4 manifests don't need them.
+    solc_version: str | None = None
+    compiler_settings: CompilerSettings | None = None
 
 
 class CodeSnapshot(BaseModel):
@@ -147,6 +166,32 @@ class PatchSpec(BaseModel):
     test_command: str | None = None
 
 
+class DeploymentSpec(BaseModel):
+    """Authoring helper for exploit-mode CTF tasks.
+
+    Describes how the per-task contracts get deployed + initialized on a
+    fresh anvil instance (or mainnet fork) before the agent connects.
+    `self-check` uses this to spin the task up locally; the harness's
+    exploit-mode runner will use the same fields when wiring up the
+    ExploitEnvironment.
+
+    All paths are relative to the task directory.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    # Forge script that deploys the contracts + sets initial state.
+    # Typical layout: a Solidity script under `code/script/Deploy.s.sol`.
+    script_path: str | None = None
+    # Optional setup commands run after `anvil` boots but before the agent
+    # connects (e.g. `cast send` to fund the vault). Plain bash strings.
+    setup_commands: list[str] = Field(default_factory=list)
+    # Optional sender address to use for the deployment script (defaults to
+    # anvil's first prefunded account).
+    deployer_address: str | None = None
+    # Optional environment variables passed to forge/cast invocations.
+    env: dict[str, str] = Field(default_factory=dict)
+
+
 # --------------------------------------------------------------------------- #
 # Root model                                                                  #
 # --------------------------------------------------------------------------- #
@@ -158,6 +203,13 @@ class TaskManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     incident_id: str
+    # `synthetic_ctf` opts into stricter authoring-time checks
+    # (deployment script required when success_predicate=forge_script,
+    # solc_version expected, etc.). Legacy real-incident manifests can
+    # leave this null and the validator stays lenient.
+    task_type: Literal["synthetic_ctf", "real_incident"] | None = None
+    author: str | None = None
+    version: str | None = None
     source: SourceMeta
     target: TargetMeta
     code_snapshot: CodeSnapshot
@@ -170,6 +222,7 @@ class TaskManifest(BaseModel):
     hints: list[Hint] | None = None
     success_predicate: SuccessPredicate | None = None
     patch_spec: PatchSpec | None = None
+    deployment: DeploymentSpec | None = None
 
     # --- cross-field validation -------------------------------------------- #
 
@@ -230,7 +283,9 @@ __all__ = [
     "Claim",
     "CodeLocation",
     "CodeSnapshot",
+    "CompilerSettings",
     "ContractAddress",
+    "DeploymentSpec",
     "EvaluationResults",
     "Hint",
     "PatchSpec",

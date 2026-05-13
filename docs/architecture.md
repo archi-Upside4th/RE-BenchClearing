@@ -2,8 +2,10 @@
 
 secbench is a benchmark harness for smart-contract security LLM agents. It runs
 agents in isolated Docker containers, gates outbound HTTPS through a dstdomain
-CONNECT-filtered Squid proxy, and (in exploit mode) puts the agent's RPC requests
-through a JSON-RPC veto that strips anvil cheat methods.
+CONNECT-filtered Squid proxy, and records append-only JSONL run logs. The codebase
+also contains an `ExploitEnvironment` design for an anvil fork behind a JSON-RPC
+veto, but that 4-container exploit environment is not currently wired into
+`secbench run --mode exploit` (see `NOT_IMPLEMENTED.md` N-5/N-7).
 
 ```
                   +-------------------------+
@@ -11,12 +13,15 @@ through a JSON-RPC veto that strips anvil cheat methods.
                   +-------------------------+    generativelanguage.googleapis.com /
                                                  openrouter.ai / ...
 
+  planned exploit env:
   agent -------->  veto proxy  --------->  anvil sidecar   (fork of mainnet)
             $RPC_URL              $UPSTREAM
             (cast send ok)        (anvil_setBalance denied)
 ```
 
-In a per-run network, four containers can run together:
+Current `secbench run --network blocked` starts the Squid path. The exploit
+environment primitives can run the following four containers together, but the
+CLI does not start this topology yet:
 
 - `squid` — outbound HTTPS allowlist (dstdomain CONNECT filter; no MITM)
 - `anvil` — chain sidecar (fork)
@@ -25,7 +30,8 @@ In a per-run network, four containers can run together:
 - `agent` — the runner (or a CLI agent image) with HTTPS_PROXY=squid, RPC_URL=veto,
   and NO_PROXY=veto,anvil,squid so internal services aren't re-routed through squid
 
-The grader joins the same network so it can read anvil state directly (no fresh fork).
+When the exploit environment is wired, the grader should join the same network
+so it can read anvil state directly (no fresh fork).
 
 ## CLI agent isolation
 
@@ -53,7 +59,9 @@ Common event types:
 - `grade` — `{agent, mode, task, grader, score, label, detail}` (auto-emitted unless `--no-grade`)
 - `grade_error` — `{grader, error}` (grading failed but run continues)
 - `run_end` — `{ok}`
-- exploit-only: `tool_call`, `rpc_deny`, `budget_charge`
+- API exploit loop metadata includes `tool_calls_executed` in `agent_output`.
+  `rpc_deny` is emitted by the veto proxy only on the `ExploitEnvironment` path,
+  which is not yet started by `secbench run`.
 
 ## Modes
 
@@ -66,9 +74,13 @@ Common event types:
   the two layers is surfaced via `detail.claim_judge_agreement` so post-analysis
   can audit judge calibration. CI / cost-free runs can opt into
   `--judge claim-only`.
-- `exploit` — multi-turn tool-using agent (bash → cast); graded by `ForgeTestGrader`
-  against the manifest's `success_predicate` (`balance_delta` / `forge_script` /
-  `event_emission`). Per-turn budget check_and_charge + reconcile.
+- `exploit` — multi-turn API exploit agent loop; `claude-exploit` can parse
+  Anthropic bash tool-use and execute bash results through the base loop.
+  `openai-exploit` currently does not register an OpenAI `tools` payload, so it
+  cannot yet act as a native OpenAI tool-using exploit agent. The default grader
+  is `ForgeTestGrader` against the manifest's `success_predicate`
+  (`balance_delta` / `forge_script` / `event_emission`). The anvil/veto fork
+  environment is code-present but not yet connected to `secbench run`.
 - `patch` — agent emits a unified diff; `PatchGrader` (`patch-string`) checks
   `git apply --check` (0.4) + forbidden substrings absent (0.3) + required
   substrings present (0.3) against the patched file. Tmp work-tree is cleaned up

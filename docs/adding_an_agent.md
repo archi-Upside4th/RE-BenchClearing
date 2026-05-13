@@ -35,7 +35,9 @@ Subclass `secbench.agents.api.exploit_base.BaseExploitApiAgent` and implement
 - termination via "DONE"
 
 Reference adapters: `claude_exploit.py` (Anthropic Messages with bash tool) and
-`openai_exploit.py` (OpenAI chat completions).
+`openai_exploit.py` (OpenAI chat completions). `openai_exploit.py` currently
+does not register an OpenAI `tools` payload, so it can carry prior tool results
+back as plain conversation text but cannot yet drive native OpenAI tool calls.
 
 ## 3. CLI agent
 
@@ -51,7 +53,8 @@ the current tool-restriction flag spelling against the CLI's `--help`.
 When `--network blocked` is on, the CLI agent's container is auto-joined to
 the per-run squid sidecar's docker network and gets `HTTPS_PROXY=http://squid:8084`
 + `NO_PROXY=localhost,127.0.0.1,squid,anvil,veto` injected — see
-`BlockedNetwork.make_cli_container_env()`.
+`BlockedNetwork.make_cli_container_env()`. This is only the Squid network path;
+the anvil/veto `ExploitEnvironment` is not currently started by `secbench run`.
 
 ## supported_modes
 

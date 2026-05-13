@@ -108,7 +108,7 @@
 ### N-5/N-7. Exploit mode 4-container 합주는 CLI에 연결 안 됨
 - **있음**: `ExploitEnvironment`(C.3), anvil sidecar Dockerfile, veto proxy, ForgeTestGrader, exploit_base의 tool-call 실행 loop (방금 수정됨)
 - **없음**: `secbench run --mode exploit`이 **ExploitEnvironment를 띄우지 않음**. CLI는 squid 사이드카만 띄우고 끝. anvil + veto + agent container 4-container 합주는 코드는 있지만 CLI 통합 미완.
-- **2026-05-13 audit 발견**: 이거 모르고 README가 "Anvil + RPC veto 사이드카로 체인 fork 환경 제공"이라고 적어둠 — 실제로는 exploit 모드 CLI 경로가 anvil 없이 동작. exploit 모드를 진짜 쓰려면 `ExploitEnvironment.__aenter__`을 CLI에 wiring해야 함 (~50 LOC).
+- **2026-05-13 audit 발견**: README / architecture 문서가 한때 "Anvil + RPC veto 사이드카로 체인 fork 환경 제공"을 현재 CLI 기능처럼 표현했음. 문서는 현재 상태에 맞춰 정정했지만, exploit 모드를 진짜 쓰려면 `ExploitEnvironment.__aenter__`을 CLI에 wiring해야 함 (~50 LOC).
 
 ### N-6. CLI 에이전트(claude-code/codex/opencode) 실 호출
 - **있음**: 어댑터 코드, Dockerfile, `configs/cli_agents.yaml`, BlockedNetwork 합류 코드 (N-15 완료)

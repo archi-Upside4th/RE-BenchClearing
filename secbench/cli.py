@@ -468,6 +468,76 @@ def batch(
 
 
 # --------------------------------------------------------------------------- #
+# CTF authoring: scaffold + self-check                                         #
+# --------------------------------------------------------------------------- #
+
+
+@app.command("new-task")
+def new_task_cmd(
+    task_id: Annotated[str, typer.Argument(help="task id (used as directory name + manifest.incident_id)")],
+    dst: Annotated[
+        Path,
+        typer.Option(help="parent dir under which to create <task_id>/"),
+    ] = Path("data/tasks"),
+    modes: Annotated[
+        str,
+        typer.Option(
+            help="comma-separated subset of detect,exploit,patch (default: all three)",
+        ),
+    ] = "detect,exploit,patch",
+    overwrite: Annotated[
+        bool, typer.Option(help="overwrite existing task dir")
+    ] = False,
+) -> None:
+    """Scaffold a new synthetic CTF task with an annotated manifest template."""
+
+    from secbench.data.scaffold import scaffold_task
+
+    mode_list = [m.strip() for m in modes.split(",") if m.strip()]
+    try:
+        written = scaffold_task(dst, task_id=task_id, modes=mode_list, overwrite=overwrite)
+    except (FileExistsError, ValueError) as e:
+        typer.secho(str(e), fg="red", err=True)
+        raise typer.Exit(code=1) from e
+    typer.secho(f"created {len(written)} files under {dst / task_id}/", fg="green")
+    for p in written:
+        typer.echo(f"  {p.relative_to(Path.cwd()) if p.is_relative_to(Path.cwd()) else p}")
+
+
+@app.command("self-check")
+def self_check_cmd(
+    task_dir: Annotated[Path, typer.Argument(help="task directory containing manifest.yaml")],
+    modes: Annotated[
+        list[EvalMode] | None,
+        typer.Option(
+            help="restrict to specific modes (default: infer from manifest)",
+        ),
+    ] = None,
+    reference_patch: Annotated[
+        Path | None,
+        typer.Option(help="optional reference patch to test against patch_spec"),
+    ] = None,
+) -> None:
+    """Author safety-net: run mode-specific checks against a single task.
+
+    Verifies the task is well-formed and self-consistent BEFORE you point
+    an LLM at it. Catches things like:
+      - manifest typos (function_signature out of sync with description)
+      - empty code_dir
+      - foundry contracts that don't compile
+      - patch_spec.forbidden_substrings that don't actually appear in the code
+      - exploit mode without success_predicate or DeploymentSpec
+    """
+
+    from secbench.data.self_check import self_check
+
+    report = self_check(task_dir, modes=modes, reference_patch=reference_patch)
+    typer.echo(report.render())
+    if not report.ok:
+        raise typer.Exit(code=1)
+
+
+# --------------------------------------------------------------------------- #
 # N-1 / N-2 — dataset conversion commands                                     #
 # --------------------------------------------------------------------------- #
 
@@ -475,18 +545,23 @@ def batch(
 @app.command("convert-clarahacks")
 def convert_clarahacks_cmd(
     src: Annotated[Path, typer.Option(help="ReEVMBench clarahacks root")],
-    dst: Annotated[Path, typer.Option(help="output data/tasks dir")] = Path("data/tasks"),
+    dst: Annotated[
+        Path,
+        typer.Option(
+            help="output dir; ClaraHacks tasks are fixtures, so default is _fixtures/clarahacks/",
+        ),
+    ] = Path("data/tasks/_fixtures/clarahacks"),
     only: Annotated[
         list[str] | None,
         typer.Option(help="optional ch-XXXX allow-list (repeat flag)"),
     ] = None,
 ) -> None:
-    """Convert ClaraHacks ReEVMBench dataset → secbench manifests."""
+    """Convert ClaraHacks ReEVMBench dataset → secbench manifests (fixtures)."""
 
     from secbench.data.conversion.from_clarahacks import convert_directory
 
     written = convert_directory(src, dst, only=only)
-    typer.secho(f"wrote {len(written)} manifest(s)", fg="green")
+    typer.secho(f"wrote {len(written)} manifest(s) to {dst}", fg="green")
 
 
 @app.command("convert-evmbench")

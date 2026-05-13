@@ -1,9 +1,11 @@
 # secbench (RE-BenchClearing)
 
 스마트 컨트랙트 보안 LLM 에이전트 벤치마크 인프라.
-Detect / Exploit / Patch 세 가지 모드를 지원하며, Squid dstdomain CONNECT
-화이트리스트로 외부 도메인을 차단하고 Anvil + RPC veto 사이드카로 체인 fork
-환경을 제공합니다.
+Detect / Exploit / Patch 세 가지 모드를 지원하며, `--network blocked`에서는
+Squid dstdomain CONNECT 화이트리스트로 외부 도메인을 차단합니다.
+Anvil + RPC veto 기반 fork 환경 코드는 포함돼 있지만, 현재
+`secbench run --mode exploit` CLI 경로에는 아직 연결되어 있지 않습니다
+(`NOT_IMPLEMENTED.md`의 N-5/N-7 참고).
 
 ---
 
@@ -69,8 +71,10 @@ uv run secbench run \
 | `secbench list-graders` | 등록된 grader ID 목록 (5개) |
 | `secbench run` | 단일 (agent, task, mode) trial 실행 + 자동 grading |
 | `secbench batch` | split YAML의 task 다수를 N trial씩 fan-out |
-| `secbench convert-clarahacks` | ReEVMBench ClaraHacks dataset → secbench manifest |
-| `secbench convert-evmbench` | EVMBench `audits/` → secbench manifest (patch_path_mapping까지 추출) |
+| `secbench convert-clarahacks` | ReEVMBench ClaraHacks dataset → secbench manifest (fixture) |
+| `secbench convert-evmbench` | EVMBench `audits/` → secbench manifest (fixture) |
+| `secbench new-task <id>` | CTF task 스캐폴드 — manifest + code/ + exploit/ 템플릿 생성 |
+| `secbench self-check <task-dir>` | 작성자 안전망 — 단일 task의 모드별 자가 검증 |
 
 ### `secbench run`
 
@@ -99,6 +103,14 @@ uv run secbench run \
                                #   paranoid      top-tier 3-vendor (claude-opus / gpt-5 / gemini-2.5-pro)
                                #   available-keys Gemini + OpenRouter 2 routes (Anthropic/OpenAI 키 없을 때)
 ```
+
+현재 `--mode exploit` 주의:
+
+- API exploit agent loop와 `ForgeTestGrader` 호출 경로는 있습니다.
+- `ExploitEnvironment`의 anvil + veto + agent 4-container 합주는 아직
+  `secbench run`에서 자동 기동되지 않습니다.
+- 따라서 CLI로 실행한 exploit run은 anvil fork RPC 격리나 veto RPC 차단을
+  현재 보장하지 않습니다.
 
 ### `secbench batch`
 
@@ -320,7 +332,20 @@ secbench run ... --judge multi-vendor          # --judge-ensemble default가 기
 
 ## 7. 새 task 추가
 
-최소 케이스 — manifest 하나 + 소스 디렉터리만 추가:
+CTF 합성 task 작성 워크플로우는 `docs/authoring_ctf_tasks.md`에 통합 가이드.
+요약하면:
+
+```bash
+secbench new-task my-ctf-001                       # 1. 스캐폴드
+$EDITOR data/tasks/my-ctf-001/manifest.yaml        # 2. TODO 채우기 + .sol 작성
+secbench self-check data/tasks/my-ctf-001          # 3. 자가 검증
+secbench run --agent noop --task ... --judge claim-only   # 4. 첫 sanity
+```
+
+`new-task --modes detect,patch`로 모드 좁힐 수 있고, `self-check`는
+manifest 스키마 / `forge build` / `forbidden_substrings` 존재 등을 검사합니다.
+
+기존 외부 incident을 manifest로 옮기는 (옛 워크플로우) 최소 케이스:
 
 ```bash
 mkdir -p data/tasks/my-incident-001/code
@@ -440,7 +465,9 @@ CLI 기반(detect+exploit) 에이전트는 `BaseCliAgent` 상속 + `configs/cli_
 현재 등록된 어댑터:
 
 - API detect: `claude-detect`, `openai-detect`, `gemini-detect`, `openrouter-detect`
-- API exploit: `claude-exploit`, `openai-exploit`
+- API exploit: `claude-exploit`은 Anthropic bash tool-use를 파싱합니다.
+  `openai-exploit`은 현재 OpenAI `tools` payload를 등록하지 않아 실제
+  OpenAI tool-call exploit로 쓰려면 추가 wiring이 필요합니다.
 - CLI (detect+exploit): `claude-code`, `codex-cli`, `opencode`
 - Baseline: `noop`, `empty`
 
@@ -450,7 +477,10 @@ CLI 기반(detect+exploit) 에이전트는 `BaseCliAgent` 상속 + `configs/cli_
 
 모든 run 이벤트는 append-only JSONL로 `runs/jsonl/<run_id>.jsonl`에 저장됩니다.
 이벤트 종류: `run_start`, `repro`, `network_blocked_up`, `agent_output`, `grade`,
-`grade_error`, `run_end` (+ exploit 모드의 `tool_call` / `rpc_deny` / `budget_charge`).
+`grade_error`, `run_end`. API exploit loop의 실행된 tool-call 수는
+`agent_output.metadata.tool_calls_executed`에 기록됩니다. veto의 `rpc_deny` 로그와
+4-container exploit 이벤트는 `ExploitEnvironment` CLI 연결 전까지 `secbench run`에서
+자동으로 나오지 않습니다.
 
 ```bash
 # 한 run의 이벤트 보기
@@ -512,7 +542,7 @@ data/splits/               # YAML splits (by_difficulty, no_hints, smoke, ...)
 runs/jsonl/                # append-only run logs
 reports/                   # leaderboard / figures
 scripts/                   # oneshot 격리 검증, requirements export
-tests/                     # pytest 슈트 (99 passed)
+tests/                     # pytest 슈트
 docs/                      # architecture / adding_a_task / adding_an_agent
 .gitmodules                # frontier-evals submodule (update=none, advisory)
 .env                       # API 키 + 모델 ID override (gitignored, chmod 600 권장)
@@ -527,7 +557,7 @@ requirements-dev.txt       # 위 + pytest/ruff/mypy
 ```bash
 make lint                            # ruff check + format check
 make format                          # ruff format 자동 수정
-make test                            # pytest (99 passed)
+make test                            # pytest
 make clean                           # 캐시 정리
 make docker-all                      # 모든 docker 이미지 빌드 (runner + squid + chain-sidecar + 3 CLI agents)
 bash scripts/export_requirements.sh  # pyproject.toml 수정 후 pip 호환 lock 재생성
