@@ -65,14 +65,16 @@ def test_three_match_verdicts_pass_no_fp() -> None:
     )
     r = j.grade(_task(), AgentOutput(raw="x"))
     assert r.score == 1.0
-    assert r.detail["verdict_counts"] == {"match": 3, "FP": 0, "miss": 0}
+    assert r.detail["verdict_counts"] == {"match": 3, "FP": 0, "miss": 0, "error": 0}
     assert r.detail["ensemble_verdict"] == "match"
     assert r.detail["fp"] is False
+    assert r.detail["n_active"] == 3
+    assert r.detail["n_errors"] == 0
 
 
 def test_majority_FP_flags_fp() -> None:
-    """2/3 FP → ensemble_verdict='FP', fp=True even though
-    score is 0 (consistent with "raised a false alarm")."""
+    """2/3 FP → ensemble_verdict='FP' (strict majority of active votes),
+    fp=True, score=0 (no matches)."""
 
     j = RecallJudge(
         backends=[
@@ -82,7 +84,7 @@ def test_majority_FP_flags_fp() -> None:
         ]
     )
     r = j.grade(_task(), AgentOutput(raw="x"))
-    assert r.detail["verdict_counts"] == {"match": 0, "FP": 2, "miss": 1}
+    assert r.detail["verdict_counts"] == {"match": 0, "FP": 2, "miss": 1, "error": 0}
     assert r.detail["ensemble_verdict"] == "FP"
     assert r.detail["fp"] is True
     assert r.score == 0.0  # no match → score zero
@@ -90,8 +92,7 @@ def test_majority_FP_flags_fp() -> None:
 
 
 def test_majority_miss_is_fn_not_fp() -> None:
-    """All-miss → ensemble_verdict='miss', fp=False (agent was silent,
-    not lying)."""
+    """All-miss → ensemble_verdict='miss', fp=False."""
 
     j = RecallJudge(
         backends=[
@@ -106,8 +107,13 @@ def test_majority_miss_is_fn_not_fp() -> None:
     assert r.score == 0.0
 
 
-def test_tie_breaks_to_FP() -> None:
-    """1 match / 1 FP / 1 miss tie → FP (most conservative)."""
+def test_three_way_tie_is_ambiguous_not_fp() -> None:
+    """1 match / 1 FP / 1 miss is a no-confidence outcome.
+
+    Previously this was force-classified as FP via tie-break, which
+    inflated fp_rate. Now we require FP to be a strict majority of the
+    active votes; a 1/1/1 split falls into 'ambiguous'.
+    """
 
     j = RecallJudge(
         backends=[
@@ -117,9 +123,11 @@ def test_tie_breaks_to_FP() -> None:
         ]
     )
     r = j.grade(_task(), AgentOutput(raw="x"))
-    assert r.detail["ensemble_verdict"] == "FP"
-    assert r.detail["fp"] is True
-    assert r.score == 1 / 3  # one matched vote
+    assert r.detail["ensemble_verdict"] == "ambiguous"
+    assert r.detail["fp"] is False
+    # 1 match out of 3 active votes → score 1/3
+    assert abs(r.score - (1 / 3)) < 1e-6
+    assert r.label == "partial"
 
 
 def test_per_backend_records_verdict() -> None:
@@ -142,7 +150,38 @@ def test_legacy_backend_auto_maps_to_verdict() -> None:
     pb = r.detail["per_backend"]
     assert pb[0]["verdict"] == "match"
     assert pb[1]["verdict"] == "miss"  # conservative — never auto-promote to FP
-    assert r.detail["verdict_counts"] == {"match": 1, "FP": 0, "miss": 1}
+    assert r.detail["verdict_counts"] == {
+        "match": 1,
+        "FP": 0,
+        "miss": 1,
+        "error": 0,
+    }
+
+
+def test_broken_backend_excluded_from_denominator() -> None:
+    """Broken backend → verdict='error', not counted in score denominator.
+
+    Regression for Fix 1: previously 2 matches + 1 broken → score=2/3.
+    Now it should be 2/2=1.0 because the error vote represents infrastructure
+    failure, not an agent quality signal.
+    """
+
+    class _BrokenBackend(JudgeBackend):
+        name = "broken"
+
+        def complete(self, prompt: str) -> str:
+            raise RuntimeError("simulated network failure")
+
+    j = RecallJudge(
+        backends=[_VerdictBackend("match"), _VerdictBackend("match"), _BrokenBackend()]
+    )
+    r = j.grade(_task(), AgentOutput(raw="x"))
+    assert r.detail["n_active"] == 2
+    assert r.detail["n_errors"] == 1
+    assert r.detail["verdict_counts"]["error"] == 1
+    # score should be 2/2 = 1.0, NOT 2/3
+    assert r.score == 1.0
+    assert r.detail["ensemble_verdict"] == "match"
 
 
 # --------------------------------------------------------------------------- #

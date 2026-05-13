@@ -33,7 +33,7 @@ from typing import Literal
 
 from bench_clear.data.manifest import load_manifest
 
-Cell = Literal["TP", "FP", "FN", "TN"]
+Cell = Literal["TP", "FP", "FN", "TN", "UNKNOWN"]
 
 
 @dataclass(slots=True)
@@ -42,10 +42,14 @@ class ConfusionCounts:
     fp: int = 0          # ensemble verdict = FP (false alarm), any ground truth
     fn: int = 0          # miss on positive samples
     tn: int = 0          # match on negative samples
+    unknown: int = 0     # error / ambiguous / negative+miss (prompt-protocol violation)
     n: int = 0           # total trials counted
 
-    # for sanity / debugging
-    unknown: int = 0     # malformed / unparseable rows
+    @property
+    def n_classified(self) -> int:
+        """Trials with a confident judge verdict (excludes UNKNOWN)."""
+
+        return self.tp + self.fp + self.fn + self.tn
 
     def precision(self) -> float:
         denom = self.tp + self.fp
@@ -56,12 +60,15 @@ class ConfusionCounts:
         return self.tp / denom if denom else 0.0
 
     def fp_rate(self) -> float:
-        """Fraction of trials where the ensemble verdict was FP (false alarm)."""
+        """Fraction of classified trials where the ensemble verdict was FP."""
 
-        return self.fp / self.n if self.n else 0.0
+        return self.fp / self.n_classified if self.n_classified else 0.0
 
     def accuracy(self) -> float:
-        return (self.tp + self.tn) / self.n if self.n else 0.0
+        return (self.tp + self.tn) / self.n_classified if self.n_classified else 0.0
+
+    def unknown_rate(self) -> float:
+        return self.unknown / self.n if self.n else 0.0
 
 
 @dataclass(slots=True)
@@ -77,12 +84,14 @@ def _infer_verdict(payload: dict) -> str:
     Newer runs carry `detail.ensemble_verdict` directly. Older runs only
     have a label — we fall back to a conservative mapping. Pre-rename runs
     that used "over_credit" are folded into the canonical "FP" name.
+    `ambiguous` and `error` (introduced in the score-formula audit) are
+    passed through; the bucketer turns them into UNKNOWN.
     """
 
     detail = payload.get("detail") or {}
     v = detail.get("ensemble_verdict")
     if isinstance(v, str):
-        if v in ("match", "FP", "miss"):
+        if v in ("match", "FP", "miss", "ambiguous", "error"):
             return v
         if v == "over_credit":
             return "FP"
@@ -113,12 +122,26 @@ def _resolve_task_negative(
 
 
 def _bucket(verdict: str, is_negative: bool | None) -> Cell:
-    """Map (verdict, ground-truth polarity) to a confusion cell."""
+    """Map (verdict, ground-truth polarity) to a confusion cell.
 
+    The judge prompt forbids "miss" on negative samples (Fix 8). When the
+    LLM still emits it, classifying that as FP overstates the agent's false
+    alarm rate — the failure is on the judge side, not the agent side. We
+    bucket those into UNKNOWN and let analyze-fp surface them separately.
+
+    `error` / `ambiguous` ensemble verdicts (Fix 5, Fix 1) are also UNKNOWN
+    because they don't represent a confident judge decision.
+    """
+
+    if verdict in ("error", "ambiguous"):
+        return "UNKNOWN"
     if verdict == "FP":
         return "FP"
     if is_negative is True:
-        return "TN" if verdict == "match" else "FP"
+        if verdict == "match":
+            return "TN"
+        # negative + miss is a prompt-protocol violation; flag separately.
+        return "UNKNOWN"
     # positive task (or unknown polarity — treat as positive, conservative)
     return "TP" if verdict == "match" else "FN"
 
@@ -169,6 +192,8 @@ def build_confusion_matrix(
                 c.fn += 1
             elif cell == "TN":
                 c.tn += 1
+            elif cell == "UNKNOWN":
+                c.unknown += 1
             c.n += 1
     return [rows[k] for k in sorted(rows.keys())]
 
@@ -178,14 +203,14 @@ def render_confusion_md(rows: list[_ConfusionRow]) -> str:
 
     lines = [
         "# Confusion matrix\n",
-        "Columns: TP / FP (false alarm) / FN (miss) / TN, plus precision / recall / fp_rate / accuracy.\n",
-        "| agent | mode | n | TP | FP | FN | TN | precision | recall | fp_rate | accuracy |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "Columns: TP / FP (false alarm) / FN (miss) / TN / UNKNOWN (error or ambiguous), plus precision / recall / fp_rate / accuracy. UNKNOWN is excluded from the rate calculations.\n",
+        "| agent | mode | n | TP | FP | FN | TN | UNK | precision | recall | fp_rate | accuracy |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for row in rows:
         c = row.counts
         lines.append(
-            f"| {row.agent} | {row.mode} | {c.n} | {c.tp} | {c.fp} | {c.fn} | {c.tn} "
+            f"| {row.agent} | {row.mode} | {c.n} | {c.tp} | {c.fp} | {c.fn} | {c.tn} | {c.unknown} "
             f"| {c.precision():.3f} | {c.recall():.3f} | {c.fp_rate():.3f} | {c.accuracy():.3f} |"
         )
     return "\n".join(lines) + "\n"

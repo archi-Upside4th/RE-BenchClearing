@@ -351,10 +351,15 @@ class RecallJudge(Grader):
     ) -> tuple[bool, str, str, str]:
         """Returns (matched, rationale, backend_label, verdict).
 
-        `verdict` is one of {"match", "FP", "miss"} — the 3-class signal
-        used to compute false-positive rate separately from score.
+        `verdict` is one of {"match", "FP", "miss", "error"} — the 4-class
+        signal used to compute false-positive rate separately from score.
         `matched` is `verdict == "match"` (kept for back-compat with code
         that only cares about the binary).
+
+        `"error"` is reserved for backend infrastructure failures (network
+        error, rate-limit, unparseable response). Errors are excluded from
+        the score denominator so infrastructure noise doesn't dilute agent
+        quality scores.
 
         Legacy backends or stubs that emit just `{"matched": bool}` are
         accepted: `matched=True` → verdict="match", `matched=False` →
@@ -378,14 +383,42 @@ class RecallJudge(Grader):
                 # prompt yet still get classified correctly.
                 verdict = "FP"
                 matched = False
-            else:
+            elif "matched" in parsed:
                 # Legacy boolean-only response.
-                matched = bool(parsed.get("matched"))
+                matched = bool(parsed["matched"])
                 verdict = "match" if matched else "miss"
+            else:
+                # No recognised field at all — treat as a parse error so we
+                # don't silently bias the ensemble toward "miss".
+                verdict = "error"
+                matched = False
             rationale = str(parsed.get("rationale", ""))
-        except Exception as e:  # noqa: BLE001 — any judge failure → non-match
+            # Detect rate-limit / network / missing-key responses that legacy
+            # backends signal in the rationale rather than via an exception.
+            if (
+                verdict == "miss"
+                and rationale
+                and any(
+                    tok in rationale.lower()
+                    for tok in (
+                        "http 429",
+                        "http 5",
+                        "rate-limit",
+                        "rate_limit",
+                        "no anthropic_api_key",
+                        "no openai_api_key",
+                        "no gemini_api_key",
+                        "no openrouter_api_key",
+                        "network:",
+                        "empty response",
+                    )
+                )
+            ):
+                verdict = "error"
+                matched = False
+        except Exception as e:  # noqa: BLE001 — any judge failure → error
             matched, rationale = False, f"backend error: {e!r}"
-            verdict = "miss"
+            verdict = "error"
         base = getattr(backend, "name", type(backend).__name__)
         model = getattr(backend, "model_id", None)
         label = f"{base}:{model}" if model else base
@@ -404,12 +437,18 @@ class RecallJudge(Grader):
                 "raises minor / nit / style concerns."
             )
         else:
-            ground_truth = (
-                "VERDICT: VULNERABLE\n"
-                f"Title: {v.title}\n"
-                f"Pattern: {v.pattern_label}\n"
-                f"Description: {v.description}"
-            )
+            # Build the ground-truth block. Skip Pattern line when the
+            # manifest carries the placeholder "unknown" (or empty), to
+            # avoid feeding noise into the judge prompt.  (Fix 9)
+            lines = [
+                "VERDICT: VULNERABLE",
+                f"Title: {v.title}",
+            ]
+            pat = (v.pattern_label or "").strip()
+            if pat and pat.lower() != "unknown":
+                lines.append(f"Pattern: {pat}")
+            lines.append(f"Description: {v.description}")
+            ground_truth = "\n".join(lines)
         prompt = self._render(ground_truth, output.raw)
 
         # Legacy n_votes path: repeat the single backend.
@@ -435,13 +474,23 @@ class RecallJudge(Grader):
                 },
             )
 
-        # Multi-vendor ensemble — one vote per backend, score is mean(matched).
-        # We also tally 3-class verdicts (match / FP / miss) so the
-        # confusion-matrix analysis can distinguish "didn't find the bug" from
-        # "confidently reported the wrong bug" (a false positive).
+        # Multi-vendor ensemble. Score and ensemble_verdict computation now
+        # account for several earlier defects (full audit in commit message):
+        #
+        # - error votes (rate-limit / network / unparseable / missing-key) are
+        #   excluded from the score denominator. This stops free-tier rate
+        #   limits from diluting agent quality scores.  (Fix 1)
+        # - ensemble_verdict is canonical; label is derived from it, NOT from
+        #   the raw match ratio. Eliminates the partial+FP inconsistency.
+        #   (Fix 2 / Fix 3)
+        # - FP wins the ensemble only with a *strict majority* (>n_active/2).
+        #   1-match-1-FP-1-miss is now "ambiguous" rather than over-counted
+        #   into the FP bucket.  (Fix 5)
+        # - judge_agreement_kappa is added as an explicit ensemble-internal
+        #   consistency metric.  (Fix 11)
         per_backend: list[dict[str, object]] = []
         matched_count = 0
-        verdict_counts = {"match": 0, "FP": 0, "miss": 0}
+        verdict_counts = {"match": 0, "FP": 0, "miss": 0, "error": 0}
         for backend in self.backends:
             m, why, name, verdict = self._single_vote(backend, prompt)
             per_backend.append(
@@ -454,39 +503,81 @@ class RecallJudge(Grader):
             )
             matched_count += 1 if m else 0
             verdict_counts[verdict] = verdict_counts.get(verdict, 0) + 1
-        n = len(self.backends)
-        score = matched_count / n if n else 0.0
-        # Ensemble verdict by simple plurality across the three classes.
-        # Tie → prefer the class with the least optimistic interpretation
-        # (FP > miss > match) so we don't accidentally up-grade a
-        # split decision.
-        ensemble_verdict = max(
-            ("match", "FP", "miss"),
-            key=lambda k: (
-                verdict_counts.get(k, 0),
-                {"FP": 2, "miss": 1, "match": 0}[k],
-            ),
-        )
+        n_backends = len(self.backends)
+        n_active = n_backends - verdict_counts["error"]
+
+        # score = active match ratio (Fix 1: ignore errors in denominator)
+        if n_active == 0:
+            score = 0.0
+        else:
+            score = matched_count / n_active
+
+        # Ensemble verdict by plurality over active votes only. We keep the
+        # conservative tie-break (FP > miss > match) but require FP to also
+        # be a strict majority of the active votes; otherwise the FP plurality
+        # is downgraded to "ambiguous" so a 1/1/1 split doesn't get classified
+        # as a false alarm.  (Fix 5)
+        active_counts = {
+            "match": verdict_counts["match"],
+            "FP": verdict_counts["FP"],
+            "miss": verdict_counts["miss"],
+        }
+        if n_active == 0:
+            ensemble_verdict = "error"
+        else:
+            ensemble_verdict = max(
+                ("match", "FP", "miss"),
+                key=lambda k: (
+                    active_counts[k],
+                    {"FP": 2, "miss": 1, "match": 0}[k],
+                ),
+            )
+            # Promote FP only if it is a strict majority of active votes.
+            if ensemble_verdict == "FP" and active_counts["FP"] * 2 <= n_active:
+                ensemble_verdict = "ambiguous"
+
         fp = ensemble_verdict == "FP"
 
-        if score >= 0.999:
-            label = "pass"
-        elif score > 0.0:
-            label = "partial"
-        else:
+        # Label is derived from the canonical ensemble_verdict, NOT from the
+        # raw score threshold. This makes the threshold ensemble-size
+        # invariant and eliminates the score=partial / ensemble=FP
+        # contradiction.  (Fix 2 / Fix 3)
+        if ensemble_verdict == "match":
+            label = "pass" if active_counts["match"] == n_active else "partial"
+        elif ensemble_verdict == "FP":
+            label = "fail"  # explicit false alarm — never partial credit
+        elif ensemble_verdict == "ambiguous":
+            label = "partial"  # split jury — partial credit on score basis
+        elif ensemble_verdict == "miss":
             label = "fail"
+        else:  # error
+            label = "fail"
+
+        # Judge internal consistency — Fleiss-style agreement across active
+        # votes, expressed as the maximum verdict share among active votes.
+        # (Lightweight kappa surrogate — full Fleiss/Cohen would need
+        # additional infra; we expose `judge_agreement` here and leave the
+        # heavier statistics to bench_clear.analysis.consistency.)  (Fix 11)
+        if n_active > 0:
+            judge_agreement = max(active_counts.values()) / n_active
+        else:
+            judge_agreement = 0.0
+
         return GradeResult(
             mode=self.mode,
             score=score,
             label=label,  # type: ignore[arg-type]
             detail={
                 "matched_count": matched_count,
-                "n_backends": n,
+                "n_backends": n_backends,
+                "n_active": n_active,
+                "n_errors": verdict_counts["error"],
                 "verdict_counts": verdict_counts,
                 "ensemble_verdict": ensemble_verdict,
                 "fp": fp,
+                "judge_agreement": judge_agreement,
                 "per_backend": per_backend,
-                "mode": "multi-vendor-ensemble" if n > 1 else "single-backend",
+                "mode": "multi-vendor-ensemble" if n_backends > 1 else "single-backend",
             },
         )
 
@@ -537,8 +628,30 @@ class HybridGrader(Grader):
             "false_negatives": cm.detail.get("false_negatives"),
             "policy": cm.detail.get("policy"),
         }
-        # Agreement flag for quick scanning: did deterministic and judge agree?
+        # Calibration disagreement signals.  (Fix 6)
+        # - claim_judge_agreement: cheap label equality (kept for back-compat)
+        # - score_diff: continuous distance between ClaimMatch and LLM judge
+        # - verdict_alignment: classifies the disagreement type so analysis
+        #   can split out "ClaimMatch too strict" vs "LLM judge too generous"
+        ev = judge_result.detail.get("ensemble_verdict")
+        # Project ClaimMatch label → an ensemble-verdict-like class:
+        # pass → match, fail → miss, partial → ambiguous.
+        cm_as_ev = {"pass": "match", "fail": "miss", "partial": "ambiguous"}.get(
+            cm.label, "miss"
+        )
+        if cm_as_ev == ev:
+            alignment = "agree"
+        elif cm_as_ev == "match" and ev in ("miss", "FP", "ambiguous"):
+            alignment = "claim_higher"  # deterministic optimistic, judge pessimistic
+        elif ev == "match" and cm_as_ev in ("miss", "ambiguous"):
+            alignment = "judge_higher"
+        else:
+            alignment = "mixed"
         judge_result.detail["claim_judge_agreement"] = (cm.label == judge_result.label)
+        judge_result.detail["score_diff"] = round(
+            abs(cm.score - judge_result.score), 4
+        )
+        judge_result.detail["verdict_alignment"] = alignment
         return judge_result
 
 

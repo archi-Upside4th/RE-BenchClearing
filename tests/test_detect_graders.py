@@ -176,16 +176,24 @@ def test_recall_judge_multi_vendor_unanimous_fail() -> None:
     assert r.score == 0.0
 
 
-def test_recall_judge_broken_backend_counts_as_non_match() -> None:
-    """One broken backend out of three → 2/3 score, no exception."""
+def test_recall_judge_broken_backend_excluded_from_denominator() -> None:
+    """One broken backend out of three → verdict='error', NOT a miss vote.
+
+    Updated semantics (Fix 1): broken backends represent infrastructure
+    failures and are excluded from the score denominator. Two AlwaysMatch
+    + one broken → score 2/2 = 1.0, not 2/3.
+    """
 
     task = _task()
     j = RecallJudge(backends=[_AlwaysMatch(), _AlwaysMatch(), _BrokenBackend()])
     r = j.grade(task, AgentOutput(raw="anything"))
-    assert abs(r.score - (2 / 3)) < 1e-6
-    assert r.label == "partial"
+    assert r.score == 1.0
+    assert r.label == "pass"
+    assert r.detail["n_active"] == 2
+    assert r.detail["n_errors"] == 1
     broken_entry = [b for b in r.detail["per_backend"] if b["backend"] == "broken"][0]
     assert broken_entry["matched"] is False
+    assert broken_entry["verdict"] == "error"
     assert "backend error" in broken_entry["rationale"]
 
 
