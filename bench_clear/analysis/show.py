@@ -175,7 +175,7 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
             grade.add_row("FP", f"[{fp_color}]{fp}[/{fp_color}]")
         if s["claim_label"] is not None:
             grade.add_row(
-                "claim-match aux",
+                "rule-based check",
                 f"{s['claim_label']} (score={s['claim_score']:.3f})",
             )
         if s["agreement"] is not None:
