@@ -112,49 +112,24 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         return
     s = _summary(events)
 
-    # Plain-English verdict labels — internal codes like "FP" or "claim-match"
-    # are confusing for readers who didn't write the grader. Keep colors so
-    # the table is still skimmable.
-    _VERDICT_TEXT = {
-        "match": "found the bug",
-        "FP": "wrong bug reported",
-        "miss": "missed the bug",
-        "ambiguous": "judges split",
-        "error": "judge crashed",
-    }
-    _VERDICT_SHORT = {
-        "match": "correct",
-        "FP": "wrong bug",
-        "miss": "missed",
-        "ambiguous": "split",
-        "error": "error",
-    }
-    _VERDICT_COLOR = {
-        "match": "green",
-        "FP": "magenta",
-        "miss": "red",
-        "ambiguous": "yellow",
-        "error": "dim",
-    }
-
     # Header table: one row per metadata field.
     header = Table(show_header=False, box=None, padding=(0, 1))
     header.add_column("key", style="cyan", no_wrap=True)
     header.add_column("value")
-    header.add_row("run id", jsonl_path.stem)
+    header.add_row("ID", jsonl_path.stem)
     header.add_row("agent", str(s["agent"]))
     header.add_row("task", str(s["task"]))
     header.add_row("mode / network", f"{s['mode']} / {s['network']}")
     header.add_row("model", str(s["model"] or "—"))
     if s["input_tokens"] is not None:
         header.add_row(
-            "tokens (in / out)",
+            "tokens in / out",
             f"{s['input_tokens']} / {s['output_tokens']}",
         )
     if s["latency_s"] is not None:
-        header.add_row("time taken", f"{s['latency_s']:.2f}s")
+        header.add_row("latency", f"{s['latency_s']:.2f}s")
     if s["stopped_reason"]:
-        header.add_row("stopped because", str(s["stopped_reason"]))
+        header.add_row("stopped_reason", str(s["stopped_reason"]))
     console.print(header)
 
     # Grade summary
@@ -162,73 +137,62 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         label_color = {"pass": "green", "partial": "yellow", "fail": "red"}.get(
             s["label"], "white"
         )
-        score_str = (
-            f"[{label_color}]{s['label']}  (score {s['score']:.3f})[/{label_color}]"
-        )
+        score_str = f"[{label_color}]{s['label']} (score={s['score']:.3f})[/{label_color}]"
         grade = Table(show_header=False, box=None, padding=(0, 1))
         grade.add_column("key", style="cyan", no_wrap=True)
         grade.add_column("value")
         grade.add_row("result", score_str)
         if s["matched_count"] is not None and s["n_backends"]:
-            n_active = s.get("n_active") or s["n_backends"]
-            n_err = s.get("n_errors") or 0
-            line = f"{s['matched_count']} of {n_active} judges agreed"
-            if n_err:
-                line += f"  ({n_err} crashed, ignored)"
-            grade.add_row("LLM judges", line)
+            grade.add_row(
+                "LLM votes (matched)",
+                f"{s['matched_count']}/{s['n_backends']} matched",
+            )
         if s.get("verdict_counts"):
-            vc = dict(s["verdict_counts"])
+            vc = s["verdict_counts"]
             # Merge any legacy "over_credit" tally into "FP" for display.
             if "over_credit" in vc:
                 vc["FP"] = vc.get("FP", 0) + vc.pop("over_credit")
             parts = []
-            for k in ("match", "FP", "miss", "error"):
+            for k in ("match", "FP", "miss"):
                 v = vc.get(k, 0)
                 if v:
-                    color = _VERDICT_COLOR.get(k, "white")
-                    short = _VERDICT_SHORT[k]
-                    parts.append(f"[{color}]{short} {v}[/{color}]")
+                    color = {"match": "green", "FP": "magenta", "miss": "red"}[k]
+                    parts.append(f"[{color}]{k}={v}[/{color}]")
             if parts:
-                grade.add_row("vote breakdown", "  ".join(parts))
-        # FP count — shown explicitly as a number so "agreement" makes sense.
-        if s.get("verdict_counts") is not None:
-            vc = s["verdict_counts"]
-            fp_n = vc.get("FP", 0) + vc.get("over_credit", 0)
-            fp_color = "magenta" if fp_n > 0 else "dim"
-            grade.add_row(
-                "wrong-bug reports", f"[{fp_color}]{fp_n}[/{fp_color}]"
-            )
+                grade.add_row("judge verdicts", "  ".join(parts))
         if s.get("ensemble_verdict"):
             ev = s["ensemble_verdict"]
             if ev == "over_credit":  # legacy verdict label
                 ev = "FP"
-            color = _VERDICT_COLOR.get(ev, "white")
-            text = _VERDICT_TEXT.get(ev, ev)
-            grade.add_row("final call", f"[{color}]{text}[/{color}]")
+            color = {"match": "green", "FP": "magenta", "miss": "red"}.get(ev, "white")
+            grade.add_row("outcome", f"[{color}]{ev}[/{color}]")
+        if s.get("fp") is not None:
+            # Always show the FP flag — including the False case — so it's not
+            # ambiguous whether the run wasn't classified or was classified
+            # non-FP. Magenta=True (false alarm), dim=False (clean).
+            fp = bool(s["fp"])
+            fp_color = "magenta" if fp else "dim"
+            grade.add_row("FP", f"[{fp_color}]{fp}[/{fp_color}]")
         if s["claim_label"] is not None:
             grade.add_row(
-                "rule-based check (extra)",
-                f"{s['claim_label']}  (score {s['claim_score']:.3f})",
+                "claim-match aux",
+                f"{s['claim_label']} (score={s['claim_score']:.3f})",
             )
         if s["agreement"] is not None:
             agree_color = "green" if s["agreement"] else "yellow"
-            text = (
-                "agree"
-                if s["agreement"]
-                else "disagree (review this)"
-            )
             grade.add_row(
-                "rule vs LLM",
-                f"[{agree_color}]{text}[/{agree_color}]",
+                "rule/LLM agreement",
+                f"[{agree_color}]{s['agreement']}[/{agree_color}]",
             )
         console.print()
         console.print(grade)
 
-    # Per-backend votes — show verdict so false-alarm cases are visible.
+    # Per-backend votes — show verdict (match/FP/miss) when present so
+    # false-alarm cases are obvious at a glance.
     if s["per_backend"]:
-        votes = Table(title="per-judge votes", header_style="bold")
-        votes.add_column("judge", style="cyan", no_wrap=False)
-        votes.add_column("said", justify="center")
+        votes = Table(title="Judge votes", header_style="bold")
+        votes.add_column("model", style="cyan", no_wrap=False)
+        votes.add_column("verdict", justify="center")
         votes.add_column("reason", overflow="fold")
         for b in s["per_backend"]:
             verdict = b.get("verdict")
@@ -236,14 +200,16 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
                 verdict = "FP"
             matched = b.get("matched")
             if verdict:
-                color = _VERDICT_COLOR.get(verdict, "white")
-                short = _VERDICT_SHORT.get(verdict, verdict)
-                verdict_str = f"[{color}]{short}[/{color}]"
+                color = {
+                    "match": "green",
+                    "FP": "magenta",  # distinct from plain fail/red
+                    "miss": "red",
+                }.get(verdict, "white")
+                verdict_str = f"[{color}]{verdict}[/{color}]"
             else:
                 # legacy: only matched bool available
                 color = "green" if matched else "red"
-                short = "correct" if matched else "missed"
-                verdict_str = f"[{color}]{short}[/{color}]"
+                verdict_str = f"[{color}]{matched!s}[/{color}]"
             votes.add_row(
                 str(b.get("backend") or ""),
                 verdict_str,
@@ -267,19 +233,16 @@ def show_runs_table(
     """Render a one-row-per-run summary table."""
 
     console = console or Console()
-    table = Table(
-        title=title or f"{len(jsonl_paths)} run(s)",
-        header_style="bold",
-    )
-    table.add_column("run id", style="cyan", no_wrap=True)
+    table = Table(title=title or f"{len(jsonl_paths)} run(s)", header_style="bold")
+    table.add_column("run", style="cyan", no_wrap=True)
     table.add_column("agent")
     table.add_column("task", overflow="fold")
     table.add_column("mode")
-    table.add_column("result", justify="center")
+    table.add_column("label", justify="center")
     table.add_column("score", justify="right")
-    table.add_column("judges agreed", justify="right")
-    table.add_column("rule vs LLM", justify="center")
-    table.add_column("tokens (in/out)", justify="right")
+    table.add_column("ens.", justify="right")
+    table.add_column("agree", justify="center")
+    table.add_column("tokens", justify="right")
 
     n_pass = 0
     n_partial = 0
@@ -307,9 +270,9 @@ def show_runs_table(
         )
         agree = s["agreement"]
         agree_str = (
-            "[green]agree[/green]"
+            "✓"
             if agree is True
-            else ("[yellow]disagree[/yellow]" if agree is False else "—")
+            else ("✗" if agree is False else "—")
         )
         ens = (
             f"{s['matched_count']}/{s['n_backends']}"
@@ -337,9 +300,8 @@ def show_runs_table(
     if scores:
         mean = sum(scores) / len(scores)
         console.print(
-            f"\n[bold]totals:[/bold] {len(scores)} runs  "
-            f"pass={n_pass}  partial={n_partial}  fail={n_fail}  "
-            f"avg score={mean:.3f}"
+            f"\n[bold]aggregate:[/bold] n={len(scores)}  pass={n_pass}  "
+            f"partial={n_partial}  fail={n_fail}  mean_score={mean:.3f}"
         )
 
 
