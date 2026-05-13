@@ -43,9 +43,11 @@ no-gemini:                      # use when the agent itself is Gemini, to avoid
                                 # self-bias AND free-tier quota collision (the
                                 # same Gemini key powering the agent would be
                                 # called again for judging and 429 out).
+                                # Three distinct OpenRouter free models so
+                                # we still get cross-model diversity.
   - vendor: openrouter
     model: openai/gpt-oss-120b:free
   - vendor: openrouter
-    model: meta-llama/llama-3.3-70b-instruct:free
+    model: z-ai/glm-4.5-air:free
   - vendor: openrouter
-    model: deepseek/deepseek-chat-v3.1:free
+    model: qwen/qwen3-coder:free
