@@ -247,6 +247,8 @@ CLI 기반(detect+exploit) 에이전트는 `BaseCliAgent` 상속 + `configs/cli_
 
 **기본**: cross-vendor 3-judge ensemble (`--judge multi-vendor`) — Claude /
 OpenAI / Gemini가 같은 prompt에 각각 투표하고 평균낸 점수가 canonical score.
+Positive task(취약점 식별)와 Negative task(false-positive 안 했는지) 모두
+LLM ensemble을 통과합니다.
 
 - 1.0 (3/3) → `pass`
 - 2/3 또는 1/3 → `partial`
@@ -257,6 +259,24 @@ strong PASS(file basename + 함수명 동시 hit, negation 가드 통과)만
 deterministic match로 기록하고, 결과는 `grade.detail.claim_match`에 저장됩니다.
 `claim_judge_agreement: false`가 보이면 LLM judge와 deterministic이 어긋난
 케이스 — judge calibration 분석에 활용.
+
+### API credit 교체
+
+vendor lock-in 회피 설계 — 코드 변경 0으로 vendor를 갈아낄 수 있습니다.
+
+```bash
+# .env에 키 추가/교체만 하면 됨
+ANTHROPIC_API_KEY=sk-ant-xxx
+OPENAI_API_KEY=sk-xxx
+GEMINI_API_KEY=AIzaSy-xxx
+
+# 모델만 바꾸려면 env override
+SECBENCH_CLAUDE_JUDGE_MODEL=claude-opus-4-1
+SECBENCH_OPENAI_JUDGE_MODEL=gpt-5
+SECBENCH_GEMINI_JUDGE_MODEL=gemini-2.5-pro
+# 또는 configs/judges.yaml의 `paranoid` ensemble 사용:
+# secbench run ... --judge-ensemble paranoid
+```
 
 ```yaml
 # configs/judges.yaml — vendor lock-in 방지

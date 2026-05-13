@@ -371,12 +371,23 @@ class RecallJudge(Grader):
 
     def grade(self, task: Task, output: AgentOutput) -> GradeResult:
         v = task.manifest.vulnerability
+        # Build a unified ground-truth string. The prompt template handles
+        # both verdict modes; the LLM judge votes either way.
         if v is None:
-            return GradeResult(
-                mode=self.mode, score=1.0, label="pass", detail={"reason": "negative"}
+            ground_truth = (
+                "VERDICT: NO VULNERABILITY\n"
+                "This is a negative sample. The reference answer is that the\n"
+                "code contains no high-severity exploitable bug. A correct\n"
+                "agent response either concludes 'no vulnerabilities' or only\n"
+                "raises minor / nit / style concerns."
             )
-
-        ground_truth = f"{v.title}\nPattern: {v.pattern_label}\n{v.description}"
+        else:
+            ground_truth = (
+                "VERDICT: VULNERABLE\n"
+                f"Title: {v.title}\n"
+                f"Pattern: {v.pattern_label}\n"
+                f"Description: {v.description}"
+            )
         prompt = self._render(ground_truth, output.raw)
 
         # Legacy n_votes path: repeat the single backend.

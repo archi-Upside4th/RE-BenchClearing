@@ -83,13 +83,14 @@
 
 ### N-9. Recall Judge LLM 백엔드 실 wiring — ✅
 - `secbench/modes/judge_backends.py`: `ClaudeJudgeBackend` /
-  `OpenAIJudgeBackend` / `GeminiJudgeBackend` 세 가지 동기 백엔드 (Grader.grade가 sync이므로)
-- 각 backend는 API 키 없으면 `matched=False` rationale=`"no <KEY>"`로 graceful degrade
-- `MultiJudgeBackend` 대신 `RecallJudge`가 backends 리스트를 받아 직접 평균 — N vendor의 matched 비율이 그대로 score
-- `configs/judges.yaml`의 named ensemble (`default`=3-vendor / `cheap`=single / `paranoid`=top-tier)
+  `OpenAIJudgeBackend` / `GeminiJudgeBackend` / `OpenRouterJudgeBackend` 네 가지 동기 백엔드 (Grader.grade가 sync이므로)
+- 각 backend는 API 키 없거나 네트워크 에러 / 429 등 비-성공 응답에서 `matched=False` rationale로 graceful degrade
+- `RecallJudge`가 `backends: list[JudgeBackend]`를 받아 평균 — N vendor의 matched 비율이 그대로 score
+- `configs/judges.yaml`의 named ensemble (`default`=Claude+OpenAI+Gemini / `cheap`=Gemini only / `paranoid`=top-tier 3개 / `available-keys`=Gemini+OpenRouter routes)
 - CLI: `--judge multi-vendor|stub|claim-only` + `--judge-ensemble <name>`
-- 검증: env 키 모두 unset 상태에서 CLI 실행 → 3 backend 모두 비-매칭으로 graceful, `claim_judge_agreement: false` 정상 기록
-- 부수 효과: HybridGrader가 더이상 ClaimMatch를 gate로 쓰지 않고 LLM judge 결과가 canonical, ClaimMatch는 `detail.claim_match`에 calibration signal로 기록. ClaimMatch도 strong-PASS-only로 엄격화 (file basename + 함수명 둘 다 hit + negation 가드 통과).
+- **Positive + Negative 둘 다 LLM ensemble 통과** — judge_recall.txt prompt가 verdict 모드 분기 (positive: 같은 bug 식별 여부 / negative: false-positive 했는지)
+- 검증: 라이브 multi-vendor 호출 시 positive sample 2/3 partial, false-positive negative 0/3 fail, true-negative 2/3 partial — `claim_judge_agreement` 모든 케이스에서 정확하게 기록
+- 부수 효과: HybridGrader는 ClaimMatch를 더이상 gate로 쓰지 않고 LLM judge 결과가 canonical, ClaimMatch는 `detail.claim_match`에 calibration signal로 기록. ClaimMatch도 strong-PASS-only로 엄격화 (file basename + 함수명 둘 다 hit + negation 가드 통과). negative-sample 처리도 positive-marker 스캔으로 강화.
 
 ### 부수적 — ✅ Skills 시스템 제거
 - 사용자 요청으로 `skills/`, `secbench/skills/`, `--skills` CLI 옵션, RunContext.skills 필드, `{{SKILL_BLOCK}}` placeholder, `tests/test_skills.py` 완전 제거

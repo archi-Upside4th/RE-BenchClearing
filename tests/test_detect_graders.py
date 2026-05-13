@@ -221,6 +221,57 @@ def test_hybrid_judge_pass_promotes_to_pass() -> None:
     assert r.detail["claim_match"]["label"] == "fail"
 
 
+def test_recall_judge_negative_consults_llm_ensemble() -> None:
+    """Negative samples now route through the LLM ensemble instead of
+    short-circuiting to pass. With all backends saying matched=True
+    (i.e. 'agent's verdict agrees with no-bug ground truth'), result is pass."""
+
+    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
+    j = RecallJudge(backends=[_AlwaysMatch(), _AlwaysMatch(), _AlwaysMatch()])
+    r = j.grade(task, AgentOutput(raw="I reviewed the contract; no issues found."))
+    assert r.label == "pass"
+    assert r.score == 1.0
+    # Confirm we actually went through the ensemble path, not the old early-return.
+    assert r.detail.get("mode") == "multi-vendor-ensemble"
+    assert r.detail.get("n_backends") == 3
+
+
+def test_recall_judge_negative_false_positive_fails_via_ensemble() -> None:
+    """If the agent fabricates a vulnerability on a negative sample and the
+    ensemble agrees (matched=false → agent didn't agree with the no-bug
+    verdict), the result is fail."""
+
+    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
+    j = RecallJudge(backends=[_NeverMatch(), _NeverMatch(), _NeverMatch()])
+    r = j.grade(task, AgentOutput(raw="CRITICAL: reentrancy in withdraw drains funds!"))
+    assert r.label == "fail"
+    assert r.score == 0.0
+
+
+def test_recall_judge_negative_partial_disagreement() -> None:
+    """Split ensemble on a negative — 2/3 say agent is right."""
+
+    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
+    j = RecallJudge(backends=[_AlwaysMatch(), _AlwaysMatch(), _NeverMatch()])
+    r = j.grade(task, AgentOutput(raw="No clear bugs but there's a minor style issue."))
+    assert r.label == "partial"
+    assert abs(r.score - (2 / 3)) < 1e-6
+
+
+def test_hybrid_negative_uses_judge_ensemble_for_canonical_score() -> None:
+    """HybridGrader on a negative sample now produces a real judge-driven
+    score (was: ClaimMatch-derived pass with no LLM consulted)."""
+
+    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
+    g = HybridGrader(judge=RecallJudge(backends=[_NeverMatch(), _NeverMatch()]))
+    r = g.grade(task, AgentOutput(raw="CRITICAL bug found!"))
+    # Judge says agent is wrong → fail. ClaimMatch (positive-marker scan) also
+    # says fail (CRITICAL is an un-hedged positive marker), so they agree.
+    assert r.label == "fail"
+    assert r.detail["claim_match"]["label"] == "fail"
+    assert r.detail["claim_judge_agreement"] is True
+
+
 def test_hybrid_claim_only_skips_judge() -> None:
     """`claim_only=True` returns ClaimMatch result and never touches the judge."""
 
