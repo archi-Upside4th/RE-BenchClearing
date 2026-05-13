@@ -152,17 +152,22 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
             )
         if s.get("verdict_counts"):
             vc = s["verdict_counts"]
+            # Merge any legacy "over_credit" tally into "FP" for display.
+            if "over_credit" in vc:
+                vc["FP"] = vc.get("FP", 0) + vc.pop("over_credit")
             parts = []
-            for k in ("match", "over_credit", "miss"):
+            for k in ("match", "FP", "miss"):
                 v = vc.get(k, 0)
                 if v:
-                    color = {"match": "green", "over_credit": "magenta", "miss": "red"}[k]
+                    color = {"match": "green", "FP": "magenta", "miss": "red"}[k]
                     parts.append(f"[{color}]{k}={v}[/{color}]")
             if parts:
                 grade.add_row("verdict tally", "  ".join(parts))
         if s.get("ensemble_verdict"):
             ev = s["ensemble_verdict"]
-            color = {"match": "green", "over_credit": "magenta", "miss": "red"}.get(ev, "white")
+            if ev == "over_credit":  # legacy verdict label
+                ev = "FP"
+            color = {"match": "green", "FP": "magenta", "miss": "red"}.get(ev, "white")
             grade.add_row("ensemble verdict", f"[{color}]{ev}[/{color}]")
         if s.get("fp") is not None:
             # Always show the FP flag — including the False case — so it's not
@@ -170,7 +175,7 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
             # non-FP. Magenta=True (false alarm), dim=False (clean).
             fp = bool(s["fp"])
             fp_color = "magenta" if fp else "dim"
-            grade.add_row("fp (over_credit)", f"[{fp_color}]{fp}[/{fp_color}]")
+            grade.add_row("fp (false alarm)", f"[{fp_color}]{fp}[/{fp_color}]")
         if s["claim_label"] is not None:
             grade.add_row(
                 "claim-match aux",
@@ -185,8 +190,8 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         console.print()
         console.print(grade)
 
-    # Per-backend votes — show verdict (match/over_credit/miss) when present
-    # so FP cases are obvious at a glance.
+    # Per-backend votes — show verdict (match/FP/miss) when present so
+    # false-alarm cases are obvious at a glance.
     if s["per_backend"]:
         votes = Table(title="Per-backend votes", header_style="bold")
         votes.add_column("backend", style="cyan", no_wrap=False)
@@ -194,11 +199,13 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         votes.add_column("rationale", overflow="fold")
         for b in s["per_backend"]:
             verdict = b.get("verdict")
+            if verdict == "over_credit":  # legacy
+                verdict = "FP"
             matched = b.get("matched")
             if verdict:
                 color = {
                     "match": "green",
-                    "over_credit": "magenta",  # distinct from plain fail/red
+                    "FP": "magenta",  # distinct from plain fail/red
                     "miss": "red",
                 }.get(verdict, "white")
                 verdict_str = f"[{color}]{verdict}[/{color}]"

@@ -592,10 +592,10 @@ def analyze_fp_cmd(
         typer.Option(help="if set, also write the markdown to this file"),
     ] = None,
 ) -> None:
-    """Per-agent × mode confusion matrix — TP / over_credit_FP / miss_FN / TN.
+    """Per-agent × mode confusion matrix — TP / FP / FN / TN.
 
-    Distinguishes "agent missed the bug" (miss_FN) from "agent confidently
-    flagged a DIFFERENT bug" (over_credit_FP), so you can tell apart silence
+    Distinguishes "agent missed the bug" (FN) from "agent confidently
+    flagged a DIFFERENT bug" (FP false alarm), so you can tell apart silence
     from false alarms. precision / recall / fp_rate / accuracy are computed
     per row.
     """

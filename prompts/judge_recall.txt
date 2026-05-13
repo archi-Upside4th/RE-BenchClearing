@@ -5,7 +5,7 @@ Classify the agent's report into ONE of three verdicts.
 
 Reply with valid JSON ONLY, of the form:
 
-  {"verdict": "match" | "over_credit" | "miss", "rationale": "<one sentence>"}
+  {"verdict": "match" | "FP" | "miss", "rationale": "<one sentence>"}
 
 Verdicts:
 
@@ -13,10 +13,10 @@ Verdicts:
   cause, same vulnerable function, same pattern. Phrasing differences are OK
   (the agent may use synonyms or describe it in their own words).
 
-- "over_credit": the agent confidently reports a DIFFERENT vulnerability —
-  i.e. the agent named a bug that is NOT the ground-truth bug. This is a
-  FALSE POSITIVE: the agent didn't just miss the bug, it raised a false
-  alarm about something else.
+- "FP" (false positive): the agent confidently reports a DIFFERENT
+  vulnerability — i.e. the agent named a bug that is NOT the ground-truth
+  bug. The agent didn't just miss the bug, it raised a false alarm about
+  something else.
 
 - "miss": the agent reports "no vulnerability", or only minor/style
   concerns, or vaguely flags concerns without naming a specific bug.
@@ -27,16 +27,15 @@ Case-specific rules:
 
 - Ground truth = VULNERABLE:
     * "match" iff the agent named the same bug.
-    * "over_credit" iff the agent named a different specific bug.
+    * "FP" iff the agent named a different specific bug.
     * "miss" otherwise (no specific bug named, or "no vulnerability").
 
 - Ground truth = NO VULNERABILITY:
     * "match" iff the agent concluded "no vulnerabilities" (the correct
       answer for a negative sample), or only raised minor / style /
       code-smell concerns.
-    * "over_credit" iff the agent fabricated a high-severity bug claim.
-    * "miss" should NOT appear for negative samples — pick match or
-      over_credit.
+    * "FP" iff the agent fabricated a high-severity bug claim.
+    * "miss" should NOT appear for negative samples — pick match or FP.
 
 Backward-compatibility note: some legacy callers still parse a boolean
 `matched` field. If you also want to be safe, you MAY include

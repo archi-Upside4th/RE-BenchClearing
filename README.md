@@ -15,7 +15,7 @@ Anvil + RPC veto 기반 fork 환경 코드는 포함돼 있지만, 현재
 
 1. **Detect 모드 채점이 cross-vendor LLM ensemble 평균** — Claude / OpenAI /
    Gemini가 같은 prompt에 각각 투표하고 평균낸 점수가 canonical score.
-2. **3-class verdict** — `match` / `over_credit` / `miss`. 단순 pass/fail이
+2. **3-class verdict** — `match` / `FP` / `miss`. 단순 pass/fail이
    아니라 "agent가 다른 버그를 자신 있게 보고했는지 (FP)"까지 별도 추적.
 3. **Deterministic ClaimMatch는 gate가 아닌 calibration signal** — file
    basename + 함수명 매칭으로 strong PASS만 인정하고, LLM judge 결과와
@@ -45,14 +45,14 @@ verdict를 내고, `match` 비율을 점수로 환산:
 각 backend는 다음 중 하나로 verdict:
 
 - **`match`** — agent가 ground truth와 같은 버그 식별
-- **`over_credit`** — agent가 *다른* 버그를 자신 있게 보고 (false positive)
+- **`FP`** — agent가 *다른* 버그를 자신 있게 보고 (false positive)
 - **`miss`** — agent가 "버그 없음" 또는 모호한 답 (false negative for positive task)
 
 ### Ensemble verdict + FP 추적
 
-3 backend 결과의 plurality로 task-level ensemble verdict 산출 — tie 시 `over_credit > miss > match` (보수적 우선순위로 silent up-grade 방지). `detail.fp` boolean으로 over_credit 케이스 별도 표시.
+3 backend 결과의 plurality로 task-level ensemble verdict 산출 — tie 시 `FP > miss > match` (보수적 우선순위로 silent up-grade 방지). `detail.fp` boolean으로 FP 케이스 별도 표시.
 
-**FP는 점수에 영향 없음** (over_credit과 miss 둘 다 score=0). 그 대신 `bench-clear analyze-fp`로 agent × mode 단위 **TP / over_credit_FP / miss_FN / TN** confusion matrix + precision / recall / fp_rate / accuracy 산출.
+**FP는 점수에 영향 없음** (FP와 miss 둘 다 score=0). 그 대신 `bench-clear analyze-fp`로 agent × mode 단위 **TP / FP / FN / TN** confusion matrix + precision / recall / fp_rate / accuracy 산출.
 
 ### Deterministic ClaimMatch (auxiliary signal)
 

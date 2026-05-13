@@ -84,7 +84,7 @@ alias bce='uv run bench-clear self-check'
 | `bench-clear self-check <task-dir>` | 작성자 안전망 — 단일 task의 모드별 자가 검증 |
 | `bench-clear show <run-id\|prefix\|all>` | 단일 run 상세 (judge ensemble votes) 또는 다수 run 요약 표 |
 | `bench-clear leaderboard` | grade 이벤트 → agent × mode 리더보드 (cluster bootstrap CI) |
-| `bench-clear analyze-fp` | agent × mode 혼동행렬 (TP / over_credit_FP / miss_FN / TN + precision/recall/fp_rate) |
+| `bench-clear analyze-fp` | agent × mode 혼동행렬 (TP / FP / FN / TN + precision/recall/fp_rate) |
 
 ### `bench-clear run`
 
@@ -525,7 +525,7 @@ bench-clear analyze-fp --out reports/confusion.md
 
 출력 예시:
 ```markdown
-| agent | mode | n | TP | FP (over_credit) | FN (miss) | TN | precision | recall | fp_rate | accuracy |
+| agent | mode | n | TP | FP | FN (miss) | TN | precision | recall | fp_rate | accuracy |
 | openrouter-detect | detect | 6 | 3 | 0 | 3 | 0 | 1.000 | 0.500 | 0.000 | 0.500 |
 ```
 

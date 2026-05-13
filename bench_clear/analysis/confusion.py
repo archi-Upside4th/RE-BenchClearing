@@ -33,13 +33,13 @@ from typing import Literal
 
 from bench_clear.data.manifest import load_manifest
 
-Cell = Literal["TP", "over_credit_FP", "miss_FN", "TN"]
+Cell = Literal["TP", "FP", "FN", "TN"]
 
 
 @dataclass(slots=True)
 class ConfusionCounts:
     tp: int = 0
-    fp: int = 0          # over_credit (regardless of positive/negative ground truth)
+    fp: int = 0          # ensemble verdict = FP (false alarm), any ground truth
     fn: int = 0          # miss on positive samples
     tn: int = 0          # match on negative samples
     n: int = 0           # total trials counted
@@ -56,7 +56,7 @@ class ConfusionCounts:
         return self.tp / denom if denom else 0.0
 
     def fp_rate(self) -> float:
-        """Fraction of trials where the ensemble issued an over-credit verdict."""
+        """Fraction of trials where the ensemble verdict was FP (false alarm)."""
 
         return self.fp / self.n if self.n else 0.0
 
@@ -75,13 +75,17 @@ def _infer_verdict(payload: dict) -> str:
     """Resolve the ensemble verdict for a grade event.
 
     Newer runs carry `detail.ensemble_verdict` directly. Older runs only
-    have a label — we fall back to a conservative mapping.
+    have a label — we fall back to a conservative mapping. Pre-rename runs
+    that used "over_credit" are folded into the canonical "FP" name.
     """
 
     detail = payload.get("detail") or {}
     v = detail.get("ensemble_verdict")
-    if isinstance(v, str) and v in ("match", "over_credit", "miss"):
-        return v
+    if isinstance(v, str):
+        if v in ("match", "FP", "miss"):
+            return v
+        if v == "over_credit":
+            return "FP"
     label = payload.get("label")
     if label == "pass":
         return "match"
@@ -111,12 +115,12 @@ def _resolve_task_negative(
 def _bucket(verdict: str, is_negative: bool | None) -> Cell:
     """Map (verdict, ground-truth polarity) to a confusion cell."""
 
-    if verdict == "over_credit":
-        return "over_credit_FP"
+    if verdict == "FP":
+        return "FP"
     if is_negative is True:
-        return "TN" if verdict == "match" else "over_credit_FP"
+        return "TN" if verdict == "match" else "FP"
     # positive task (or unknown polarity — treat as positive, conservative)
-    return "TP" if verdict == "match" else "miss_FN"
+    return "TP" if verdict == "match" else "FN"
 
 
 def build_confusion_matrix(
@@ -159,9 +163,9 @@ def build_confusion_matrix(
             c = row.counts
             if cell == "TP":
                 c.tp += 1
-            elif cell == "over_credit_FP":
+            elif cell == "FP":
                 c.fp += 1
-            elif cell == "miss_FN":
+            elif cell == "FN":
                 c.fn += 1
             elif cell == "TN":
                 c.tn += 1
@@ -174,8 +178,8 @@ def render_confusion_md(rows: list[_ConfusionRow]) -> str:
 
     lines = [
         "# Confusion matrix\n",
-        "Columns: TP / over_credit_FP / miss_FN / TN, plus precision / recall / fp_rate / accuracy.\n",
-        "| agent | mode | n | TP | FP (over_credit) | FN (miss) | TN | precision | recall | fp_rate | accuracy |",
+        "Columns: TP / FP (false alarm) / FN (miss) / TN, plus precision / recall / fp_rate / accuracy.\n",
+        "| agent | mode | n | TP | FP | FN | TN | precision | recall | fp_rate | accuracy |",
         "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for row in rows:

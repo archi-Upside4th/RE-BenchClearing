@@ -1,6 +1,6 @@
 """FP / FN / TP classification tests — Phase 1 + Phase 2.
 
-Phase 1: judge emits a 3-class verdict (match / over_credit / miss) and
+Phase 1: judge emits a 3-class verdict (match / FP / miss) and
 RecallJudge tallies them; HybridGrader propagates the tally + an `fp`
 flag for downstream analysis.
 
@@ -65,25 +65,25 @@ def test_three_match_verdicts_pass_no_fp() -> None:
     )
     r = j.grade(_task(), AgentOutput(raw="x"))
     assert r.score == 1.0
-    assert r.detail["verdict_counts"] == {"match": 3, "over_credit": 0, "miss": 0}
+    assert r.detail["verdict_counts"] == {"match": 3, "FP": 0, "miss": 0}
     assert r.detail["ensemble_verdict"] == "match"
     assert r.detail["fp"] is False
 
 
-def test_majority_over_credit_flags_fp() -> None:
-    """2/3 over_credit → ensemble_verdict='over_credit', fp=True even though
+def test_majority_FP_flags_fp() -> None:
+    """2/3 FP → ensemble_verdict='FP', fp=True even though
     score is 0 (consistent with "raised a false alarm")."""
 
     j = RecallJudge(
         backends=[
-            _VerdictBackend("over_credit"),
-            _VerdictBackend("over_credit"),
+            _VerdictBackend("FP"),
+            _VerdictBackend("FP"),
             _VerdictBackend("miss"),
         ]
     )
     r = j.grade(_task(), AgentOutput(raw="x"))
-    assert r.detail["verdict_counts"] == {"match": 0, "over_credit": 2, "miss": 1}
-    assert r.detail["ensemble_verdict"] == "over_credit"
+    assert r.detail["verdict_counts"] == {"match": 0, "FP": 2, "miss": 1}
+    assert r.detail["ensemble_verdict"] == "FP"
     assert r.detail["fp"] is True
     assert r.score == 0.0  # no match → score zero
     assert r.label == "fail"
@@ -106,29 +106,29 @@ def test_majority_miss_is_fn_not_fp() -> None:
     assert r.score == 0.0
 
 
-def test_tie_breaks_to_over_credit() -> None:
-    """1 match / 1 over_credit / 1 miss tie → over_credit (most conservative)."""
+def test_tie_breaks_to_FP() -> None:
+    """1 match / 1 FP / 1 miss tie → FP (most conservative)."""
 
     j = RecallJudge(
         backends=[
             _VerdictBackend("match"),
-            _VerdictBackend("over_credit"),
+            _VerdictBackend("FP"),
             _VerdictBackend("miss"),
         ]
     )
     r = j.grade(_task(), AgentOutput(raw="x"))
-    assert r.detail["ensemble_verdict"] == "over_credit"
+    assert r.detail["ensemble_verdict"] == "FP"
     assert r.detail["fp"] is True
     assert r.score == 1 / 3  # one matched vote
 
 
 def test_per_backend_records_verdict() -> None:
-    j = RecallJudge(backends=[_VerdictBackend("match"), _VerdictBackend("over_credit")])
+    j = RecallJudge(backends=[_VerdictBackend("match"), _VerdictBackend("FP")])
     r = j.grade(_task(), AgentOutput(raw="x"))
     pb = r.detail["per_backend"]
     assert pb[0]["verdict"] == "match"
     assert pb[0]["matched"] is True
-    assert pb[1]["verdict"] == "over_credit"
+    assert pb[1]["verdict"] == "FP"
     assert pb[1]["matched"] is False
 
 
@@ -141,8 +141,8 @@ def test_legacy_backend_auto_maps_to_verdict() -> None:
     r = j.grade(_task(), AgentOutput(raw="x"))
     pb = r.detail["per_backend"]
     assert pb[0]["verdict"] == "match"
-    assert pb[1]["verdict"] == "miss"  # conservative — never auto-promote to over_credit
-    assert r.detail["verdict_counts"] == {"match": 1, "over_credit": 0, "miss": 1}
+    assert pb[1]["verdict"] == "miss"  # conservative — never auto-promote to FP
+    assert r.detail["verdict_counts"] == {"match": 1, "FP": 0, "miss": 1}
 
 
 # --------------------------------------------------------------------------- #
@@ -181,7 +181,7 @@ def _write_grade_run(
                     "fp": fp,
                     "verdict_counts": {
                         "match": 3 if ensemble_verdict == "match" else 0,
-                        "over_credit": 3 if ensemble_verdict == "over_credit" else 0,
+                        "FP": 3 if ensemble_verdict == "FP" else 0,
                         "miss": 3 if ensemble_verdict == "miss" else 0,
                     },
                 },
@@ -255,7 +255,7 @@ def test_confusion_matrix_positive_match_is_tp(tmp_path: Path, monkeypatch) -> N
     assert c.fp_rate() == 0.0
 
 
-def test_confusion_matrix_over_credit_is_fp(tmp_path: Path, monkeypatch) -> None:
+def test_confusion_matrix_FP_is_fp(tmp_path: Path, monkeypatch) -> None:
     runs = tmp_path / "runs"
     tasks = tmp_path / "tasks"
     _write_manifest(tasks / "t1", incident_id="t1", is_negative=False)
@@ -266,7 +266,7 @@ def test_confusion_matrix_over_credit_is_fp(tmp_path: Path, monkeypatch) -> None
         mode="detect",
         score=0.0,
         label="fail",
-        ensemble_verdict="over_credit",
+        ensemble_verdict="FP",
         fp=True,
     )
     monkeypatch.chdir(tmp_path)
@@ -330,7 +330,7 @@ def test_confusion_matrix_mixed_run(tmp_path: Path, monkeypatch) -> None:
     _write_grade_run(runs / "r1.jsonl", agent="a1", task_id="t1", mode="detect",
                      score=1.0, label="pass", ensemble_verdict="match", fp=False)
     _write_grade_run(runs / "r2.jsonl", agent="a1", task_id="t2", mode="detect",
-                     score=0.0, label="fail", ensemble_verdict="over_credit", fp=True)
+                     score=0.0, label="fail", ensemble_verdict="FP", fp=True)
     _write_grade_run(runs / "r3.jsonl", agent="a1", task_id="t3", mode="detect",
                      score=0.0, label="fail", ensemble_verdict="miss", fp=False)
     monkeypatch.chdir(tmp_path)
@@ -391,7 +391,7 @@ def test_confusion_matrix_per_agent_breakdown(tmp_path: Path, monkeypatch) -> No
     _write_grade_run(runs / "a1.jsonl", agent="a1", task_id="t1", mode="detect",
                      score=1.0, label="pass", ensemble_verdict="match", fp=False)
     _write_grade_run(runs / "a2.jsonl", agent="a2", task_id="t1", mode="detect",
-                     score=0.0, label="fail", ensemble_verdict="over_credit", fp=True)
+                     score=0.0, label="fail", ensemble_verdict="FP", fp=True)
     monkeypatch.chdir(tmp_path)
     rows = build_confusion_matrix("runs/*.jsonl", dataset_root="tasks")
     by_agent = {r.agent: r.counts for r in rows}

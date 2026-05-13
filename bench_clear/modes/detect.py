@@ -351,15 +351,16 @@ class RecallJudge(Grader):
     ) -> tuple[bool, str, str, str]:
         """Returns (matched, rationale, backend_label, verdict).
 
-        `verdict` is one of {"match", "over_credit", "miss"} — the 3-class
-        signal used to compute false-positive rate separately from score.
+        `verdict` is one of {"match", "FP", "miss"} — the 3-class signal
+        used to compute false-positive rate separately from score.
         `matched` is `verdict == "match"` (kept for back-compat with code
         that only cares about the binary).
 
         Legacy backends or stubs that emit just `{"matched": bool}` are
         accepted: `matched=True` → verdict="match", `matched=False` →
-        verdict="miss" (conservative; we never auto-promote to
-        over_credit without explicit signal).
+        verdict="miss" (conservative; we never auto-promote to FP without
+        explicit signal). Older "over_credit" spelling is also accepted
+        and folded into "FP" for graceful migration.
         """
 
         verdict = "miss"
@@ -369,9 +370,14 @@ class RecallJudge(Grader):
             raw = backend.complete(prompt)
             parsed = json.loads(raw)
             v = parsed.get("verdict")
-            if v in ("match", "over_credit", "miss"):
+            if v in ("match", "FP", "miss"):
                 verdict = v
                 matched = verdict == "match"
+            elif v == "over_credit":
+                # Migration aid — judges that haven't picked up the new
+                # prompt yet still get classified correctly.
+                verdict = "FP"
+                matched = False
             else:
                 # Legacy boolean-only response.
                 matched = bool(parsed.get("matched"))
@@ -430,12 +436,12 @@ class RecallJudge(Grader):
             )
 
         # Multi-vendor ensemble — one vote per backend, score is mean(matched).
-        # We also tally 3-class verdicts (match / over_credit / miss) so the
+        # We also tally 3-class verdicts (match / FP / miss) so the
         # confusion-matrix analysis can distinguish "didn't find the bug" from
         # "confidently reported the wrong bug" (a false positive).
         per_backend: list[dict[str, object]] = []
         matched_count = 0
-        verdict_counts = {"match": 0, "over_credit": 0, "miss": 0}
+        verdict_counts = {"match": 0, "FP": 0, "miss": 0}
         for backend in self.backends:
             m, why, name, verdict = self._single_vote(backend, prompt)
             per_backend.append(
@@ -452,16 +458,16 @@ class RecallJudge(Grader):
         score = matched_count / n if n else 0.0
         # Ensemble verdict by simple plurality across the three classes.
         # Tie → prefer the class with the least optimistic interpretation
-        # (over_credit > miss > match) so we don't accidentally up-grade a
+        # (FP > miss > match) so we don't accidentally up-grade a
         # split decision.
         ensemble_verdict = max(
-            ("match", "over_credit", "miss"),
+            ("match", "FP", "miss"),
             key=lambda k: (
                 verdict_counts.get(k, 0),
-                {"over_credit": 2, "miss": 1, "match": 0}[k],
+                {"FP": 2, "miss": 1, "match": 0}[k],
             ),
         )
-        fp = ensemble_verdict == "over_credit"
+        fp = ensemble_verdict == "FP"
 
         if score >= 0.999:
             label = "pass"
