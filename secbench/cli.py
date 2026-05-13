@@ -176,6 +176,10 @@ def run(
         str,
         typer.Option(help="named ensemble in configs/judges.yaml (default/cheap/paranoid)"),
     ] = "default",
+    show: Annotated[
+        bool,
+        typer.Option(help="print detailed result table after run completes"),
+    ] = True,
 ) -> None:
     """Run a single (agent, task, mode) trial."""
 
@@ -345,6 +349,17 @@ def run(
     typer.secho(f"run {rid} finished", fg="green")
     sys.stdout.flush()
 
+    # Auto-render the detailed result table (single-run view) so the user
+    # doesn't have to chase the run id through `secbench show`. Disable with
+    # `--no-show` for scripted use.
+    if show:
+        from secbench.analysis.show import show_run
+
+        jsonl_path = Path("runs/jsonl") / f"{rid}.jsonl"
+        if jsonl_path.exists():
+            typer.echo("")
+            show_run(jsonl_path)
+
 
 # --------------------------------------------------------------------------- #
 # N-13 — `secbench batch` — fan out a single agent over a split YAML
@@ -411,6 +426,10 @@ def batch(
         str,
         typer.Option(help="named ensemble in configs/judges.yaml (default/cheap/paranoid/available-keys)"),
     ] = "default",
+    show: Annotated[
+        bool,
+        typer.Option(help="print one-row-per-run summary table after batch completes"),
+    ] = True,
 ) -> None:
     """Fan out `agent` over every task in `split` for `trials` trials each."""
 
@@ -441,6 +460,8 @@ def batch(
             try:
                 # Reuse `run`'s logic by direct invocation. Pass through
                 # every grading-relevant option so batch == repeated run.
+                # `show=False`: per-run tables would flood the console; we
+                # render one summary at the end.
                 run(
                     agent=agent,
                     task=task_dir,
@@ -452,6 +473,7 @@ def batch(
                     no_grade=no_grade,
                     judge=judge,
                     judge_ensemble=judge_ensemble,
+                    show=False,
                 )
                 n_ok += 1
             except typer.Exit as e:
@@ -465,6 +487,16 @@ def batch(
                 typer.secho(f"  [exception] {rid}: {e!r}", fg="red", err=True)
 
     typer.secho(f"batch done: {n_ok} ok / {n_err} err", fg="green" if n_err == 0 else "yellow")
+
+    # Auto-render the summary table over every run we just produced, so the
+    # user sees pass/fail/agreement at a glance without a follow-up command.
+    if show:
+        from secbench.analysis.show import show_runs_table
+
+        paths = sorted(Path("runs/jsonl").glob(f"{prefix}*.jsonl"))
+        if paths:
+            typer.echo("")
+            show_runs_table(paths, title=f"batch {prefix} — {len(paths)} run(s)")
 
 
 # --------------------------------------------------------------------------- #
