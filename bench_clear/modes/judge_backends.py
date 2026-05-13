@@ -234,7 +234,7 @@ class OpenRouterJudgeBackend(JudgeBackend):
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/archi-Upside4th/RE-BenchClearing",
+            "HTTP-Referer": "https://github.com/archi-Upside4th/bench-clear",
             "X-Title": "bench-clear-judge",
         }
         payload: dict[str, Any] = {

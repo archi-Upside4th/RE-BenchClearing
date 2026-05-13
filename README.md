@@ -1,4 +1,4 @@
-# bench-clear (RE-BenchClearing)
+# bench-clear
 
 스마트 컨트랙트 보안 LLM 에이전트 벤치마크 인프라.
 Detect / Exploit / Patch 세 가지 모드를 지원하며, `--network blocked`에서는

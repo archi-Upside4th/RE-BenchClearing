@@ -88,7 +88,7 @@ lib/
 *.fork
 
 # ───────────────────────────────────────────────────────────────────
-# secbench runtime artefacts (keep dir placeholders via .gitkeep)
+# bench-clear runtime artefacts (keep dir placeholders via .gitkeep)
 # ───────────────────────────────────────────────────────────────────
 runs/jsonl/*
 !runs/jsonl/.gitkeep

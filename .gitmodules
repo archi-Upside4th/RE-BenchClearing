@@ -7,7 +7,7 @@
 ;
 ; Once initialized, point the converter at the local audits directory:
 ;
-;   secbench convert-evmbench --src frontier-evals/audits --dst data/tasks
+;   bench-clear convert-evmbench --src frontier-evals/audits --dst data/tasks
 ;
 ; Note: ReEVMBench (the paper) adapted a subset of frontier-evals data.
 ; If your audits live in a separate checkout, pass that path to --src

@@ -49,7 +49,7 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
             # OpenRouter best-practice headers — optional but help with attribution
-            "HTTP-Referer": "https://github.com/archi-Upside4th/RE-BenchClearing",
+            "HTTP-Referer": "https://github.com/archi-Upside4th/bench-clear",
             "X-Title": "bench_clear",
         }
         timeout = httpx.Timeout(120.0, connect=10.0)
