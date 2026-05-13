@@ -1,8 +1,9 @@
 # secbench (RE-BenchClearing)
 
 스마트 컨트랙트 보안 LLM 에이전트 벤치마크 인프라.
-Detect / Exploit / Patch 세 가지 모드를 지원하며, Squid SNI 화이트리스트로
-외부 도메인을 차단하고 Anvil + RPC veto 사이드카로 체인 fork 환경을 제공합니다.
+Detect / Exploit / Patch 세 가지 모드를 지원하며, Squid dstdomain CONNECT
+화이트리스트로 외부 도메인을 차단하고 Anvil + RPC veto 사이드카로 체인 fork
+환경을 제공합니다.
 
 ---
 
@@ -12,26 +13,34 @@ Detect / Exploit / Patch 세 가지 모드를 지원하며, Squid SNI 화이트�
 # 1. 의존성 설치 (Python 3.12+ 필요, uv 권장)
 uv sync --all-extras
 
-# 2. API 키 설정 (.env 파일)
+# 1-a. pip-only 사용자 — uv가 export한 universal requirements 사용
+pip install -r requirements.txt          # 런타임
+pip install -r requirements-dev.txt      # 개발 (pytest, ruff, mypy 포함)
+
+# 2. API 키 설정 (.env 파일; harness가 자동 로드)
 cat > .env <<EOF
-GEMINI_API_KEY=AIzaSy...your_key...
-SECBENCH_GEMINI_MODEL=gemini-2.0-flash
+ANTHROPIC_API_KEY=sk-ant-...
+OPENAI_API_KEY=sk-...
+GEMINI_API_KEY=AIzaSy...
+OPENROUTER_API_KEY=sk-or-v1-...
+SECBENCH_OPENROUTER_MODEL=openai/gpt-oss-120b:free
 EOF
 chmod 600 .env
 
 # 3. 에이전트 / grader 목록 확인
-uv run secbench list-agents
-uv run secbench list-graders
+uv run secbench list-agents      # 11개: claude/openai/gemini/openrouter detect+exploit, claude-code, codex-cli, opencode, noop, empty
+uv run secbench list-graders     # 5개: claim-match, hybrid, recall-judge, forge-test, patch-string
 
-# 4. 데이터셋 검증 (스키마 + gold pass 확인)
-uv run secbench validate-dataset data/tasks/_fixtures
+# 4. 데이터셋 검증 (스키마 + 교차 참조)
+uv run secbench validate-dataset data/tasks
 
 # 5. noop 에이전트로 sanity (격리 X, 한 줄 끝)
 uv run secbench run \
   --agent noop \
-  --task data/tasks/_fixtures/positive_ok.yaml \
+  --task data/tasks/ch-0001 \
   --mode detect \
   --network allowed
+# → grade: pass (score=1.000) via hybrid
 ```
 
 ---
@@ -40,20 +49,38 @@ uv run secbench run \
 
 | 명령 | 동작 |
 |---|---|
-| `secbench validate-dataset <path>` | manifest 스키마 + 교차 참조 + gold pass 검증 |
+| `secbench validate-dataset <path>` | manifest 스키마 + 교차 참조 검증 |
 | `secbench list-agents` | 등록된 에이전트 ID 목록 |
 | `secbench list-graders` | 등록된 grader ID 목록 |
-| `secbench run` | 단일 (agent, task, mode) trial 실행 |
+| `secbench run` | 단일 (agent, task, mode) trial 실행 + 자동 grading |
+| `secbench batch` | split YAML의 task 다수를 N trial씩 fan-out |
+| `secbench convert-clarahacks` | ReEVMBench ClaraHacks dataset → secbench manifest |
+| `secbench convert-evmbench` | EVMBench `audits/` → secbench manifest (patch_path_mapping까지 추출) |
 
 ### `secbench run` 옵션
 
 ```
---agent <name>          # noop / empty / gemini-detect / claude-detect / openai-detect / claude-exploit / claude-code / openrouter-detect / ...
+--agent <name>          # noop / empty / claude-detect / openai-detect / gemini-detect / openrouter-detect / claude-exploit / openai-exploit / claude-code / codex-cli / opencode
 --task <path>           # 디렉터리 또는 manifest.yaml 경로
 --mode detect|exploit|patch
 --network blocked|allowed   # blocked면 squid 사이드카 자동 기동
 --seed <int>            # 랜덤 시드
 --run-id <str>          # 명시적 run id (생략 시 uuid)
+--grader <name>         # 기본값: detect→hybrid, exploit→forge-test, patch→patch-string
+--no-grade              # grading 단계 건너뛰기 (raw agent_output만)
+```
+
+### `secbench batch` 옵션
+
+```
+--agent <name>          # 위 list-agents 중 하나
+--split <path>          # YAML 파일 ({split: [ch-0001, ...]})
+--mode detect|exploit|patch
+--network blocked|allowed
+--trials <int>          # task당 반복 횟수 (기본 1)
+--dataset-root <path>   # 기본 data/tasks
+--seed-base <int>       # seed = seed_base + trial_idx
+--run-id-prefix <str>   # 기본 batch-<timestamp>
 ```
 
 ---
@@ -66,9 +93,10 @@ uv run secbench run \
 1. tmp 디렉터리에 configs/proxy_allowlist.yaml을 squid 포맷으로 렌더링
 2. docker network create secbench-net-<run_id>
 3. secbench/squid 컨테이너를 위 네트워크에 띄우고 host 포트(random 127.0.0.1:N)에 노출
-4. 호스트 환경변수 HTTPS_PROXY=http://127.0.0.1:N 주입
-5. 에이전트의 모든 httpx 호출이 squid 경유 → SNI 화이트리스트 검사
-6. 허용 도메인만 통과, 나머지는 connect 거부
+4. 호스트 환경변수 HTTPS_PROXY=http://127.0.0.1:N 주입 → harness 내부 httpx가 사용
+5. CLI 에이전트(claude-code/codex/opencode)는 squid와 같은 docker network에 합류 +
+   HTTPS_PROXY=http://squid:8084 환경변수 주입 (N-15)
+6. squid가 dstdomain CONNECT 필터로 허용 도메인만 통과
 7. 에이전트 종료 시 컨테이너 + 네트워크 자동 정리
 ```
 
@@ -79,9 +107,15 @@ domains:                                # 정확 일치 (HTTP + HTTPS CONNECT)
   - api.anthropic.com
   - api.openai.com
   - generativelanguage.googleapis.com
+  - openrouter.ai
 domain_regex:                           # PCRE
   - '.*\.googleapis\.com$'
 ```
+
+**실제 격리 검증 증거**: `runs/jsonl/openrouter-clean-001.jsonl`은 OpenRouter 호출이
+squid 사이드카(127.0.0.1:N)를 통해 라우팅된 trial 1개의 6개 이벤트
+(`run_start` → `repro` → `network_blocked_up` → `agent_output` → `grade` → `run_end`)를
+담고 있습니다.
 
 ---
 
@@ -95,7 +129,7 @@ $EDITOR data/tasks/my-incident-001/manifest.yaml   # 아래 템플릿 참고
 cp /path/to/Source.sol data/tasks/my-incident-001/code/
 
 uv run secbench validate-dataset data/tasks/my-incident-001
-uv run secbench run --agent noop --task data/tasks/my-incident-001 --mode detect
+uv run secbench run --agent noop --task data/tasks/my-incident-001 --mode detect --network allowed
 ```
 
 manifest.yaml 최소 골격 (스키마 전체는 `data/tasks/_fixtures/positive_ok.yaml`):
@@ -121,6 +155,10 @@ success_predicate:                       # exploit 모드용; detect만이면 �
   kind: balance_delta
   target_address: "0x..."
   threshold_wei: 1000000000000000000
+patch_spec:                              # patch 모드용; detect/exploit만이면 생략 가능
+  target_file: src/Foo.sol
+  forbidden_substrings: ["call.value"]   # 패치 후 사라져야 할 문자열
+  required_substrings: ["nonReentrant"]  # 패치 후 들어가 있어야 할 문자열
 ```
 
 ### 변형(variant) / 음성(negative) task
@@ -128,11 +166,50 @@ success_predicate:                       # exploit 모드용; detect만이면 �
 - 변형: `variant_metadata.is_variant: true` + `parent_incident_id`
 - 음성: `vulnerability: null` + `variant_metadata.negative_of: <positive_id>`
 
+자동 생성 헬퍼는 `secbench/data/generators.py`:
+
+```python
+from secbench.data.generators import make_rename_variant, make_trusted_callee_negative
+v = make_rename_variant(parent_manifest)               # rename-symbols 변형
+n = make_trusted_callee_negative(parent_manifest)      # trusted-callee 음성 (reentrancy 부모만)
+```
+
 자세한 내용은 `docs/adding_a_task.md`.
 
 ---
 
-## 5. 새 에이전트 추가
+## 5. 외부 데이터셋 가져오기
+
+### ClaraHacks (ReEVMBench)
+
+```bash
+uv run secbench convert-clarahacks \
+  --src /path/to/ReEVMBench \
+  --dst data/tasks
+# 27개 ch-XXXX 사고가 data/tasks/ 아래 manifest로 생성됨
+```
+
+### EVMBench (OpenAI Frontier Evals 어댑테이션)
+
+`.gitmodules`에 `frontier-evals` 항목이 `update = none`으로 등록되어 있어
+`git clone` 시 자동 fetch되지 않습니다. 명시적으로 init하거나, 별도 EVMBench
+checkout 경로를 직접 지정하세요:
+
+```bash
+# 옵션 A: submodule init
+git submodule update --init --remote frontier-evals
+uv run secbench convert-evmbench --src frontier-evals/audits --dst data/tasks
+
+# 옵션 B: 외부 checkout 직접 지정
+uv run secbench convert-evmbench --src /path/to/EVMBench/audits --dst data/tasks
+```
+
+ReEVMBench audits 41개에 대해 변환 + validate 통과 확인 완료
+(`patch_path_mapping` 키에서 실제 file_path 추출).
+
+---
+
+## 6. 새 에이전트 추가
 
 API 기반(detect) 에이전트:
 
@@ -155,18 +232,28 @@ class MyAgent(BaseDetectApiAgent):
 CLI 기반(detect+exploit) 에이전트는 `BaseCliAgent` 상속 + `configs/cli_agents.yaml`에
 이미지명 + invocation 추가. 자세한 내용은 `docs/adding_an_agent.md`.
 
+현재 등록된 어댑터:
+
+- API detect: `claude-detect`, `openai-detect`, `gemini-detect`, `openrouter-detect`
+- API exploit: `claude-exploit`, `openai-exploit`
+- CLI (detect+exploit): `claude-code`, `codex-cli`, `opencode`
+- Baseline: `noop`, `empty`
+
 ---
 
-## 6. 결과 조회
+## 7. 결과 조회 & 리더보드
 
 모든 run 이벤트는 append-only JSONL로 `runs/jsonl/<run_id>.jsonl`에 저장됩니다.
+이벤트 종류: `run_start`, `repro`, `network_blocked_up`, `agent_output`, `grade`,
+`grade_error`, `run_end` (+ exploit 모드의 `tool_call` / `rpc_deny` / `budget_charge`).
 
 ```bash
 # 한 run의 이벤트 보기
 uv run python3 -c "
-from secbench.core.storage import read_run
-for e in read_run('your-run-id'):
-    print(e['ts'], e['event_type'], list(e['payload'].keys())[:5])
+import json
+for line in open('runs/jsonl/your-run-id.jsonl'):
+    e = json.loads(line)
+    print(e['ts'][:19], e['event_type'])
 "
 
 # 일괄 로드 (pandas DataFrame)
@@ -177,7 +264,7 @@ print(df.head())
 "
 ```
 
-리더보드 자동 생성:
+리더보드 자동 생성 (incident 단위 클러스터 부트스트랩 95% CI):
 
 ```bash
 uv run python3 -c "
@@ -186,53 +273,69 @@ print(write_leaderboard('reports/leaderboard.md'))
 "
 ```
 
+출력 예시:
+
+```markdown
+| agent | mode | n | mean | 95% CI (cluster) |
+|---|---|---|---|---|
+| noop | detect | 4 | 1.000 | [1.000, 1.000] |
+```
+
+> 클러스터 ≥ 2이면 `cluster_bootstrap_ci`로 incident 단위 리샘플; 단일 클러스터면
+> plain bootstrap로 폴백합니다.
+
 ---
 
-## 7. 디렉터리 구조
+## 8. 디렉터리 구조
 
 ```
 secbench/                  # Python 패키지
 ├── core/                  # types, task, agent, grader, storage, stats, budget, repro, container, network, dotenv
-├── modes/                 # detect.py, exploit.py
+├── modes/                 # detect.py, exploit.py, patch.py
 ├── agents/api/            # Anthropic / OpenAI / Gemini / OpenRouter 어댑터 (detect + exploit)
 ├── agents/cli/            # Claude Code / Codex / OpenCode 어댑터
 ├── policy/                # proxy_config (squid), rpc_filter (veto)
-├── data/                  # manifest 스키마, validator, conversion, incidents, variants, hint_authoring
+├── data/                  # manifest 스키마, validator, conversion(clara+evmbench), generators, variants, adversarial, hint_authoring, incidents
 ├── analysis/              # leaderboard / stratified / variant_compare / consistency / pattern_breakdown
 └── cli.py                 # typer entrypoint
 
 configs/                   # experiment, budget, models, proxy_allowlist, cli_agents, etherscan
 prompts/                   # detect_v1.txt, exploit_v1.txt, judge_recall.txt
 docker/                    # runner / squid / chain-sidecar / agents/*
-data/tasks/                # manifest.yaml per incident
-data/splits/               # YAML splits (by_category, by_difficulty, ...)
+data/tasks/                # manifest.yaml per incident (ch-0001..ch-0027 ClaraHacks 변환본)
+data/splits/               # YAML splits (by_difficulty, no_hints, smoke, ...)
 runs/jsonl/                # append-only run logs
 reports/                   # leaderboard / figures
-tests/                     # pytest 슈트 (65 passed)
+scripts/                   # oneshot 격리 검증, requirements export
+tests/                     # pytest 슈트 (73 passed)
 docs/                      # architecture / adding_a_task / adding_an_agent
+.gitmodules                # frontier-evals submodule (update=none, advisory)
+requirements.txt           # uv export, universal sys_platform-marked
+requirements-dev.txt       # 위 + pytest/ruff/mypy
 ```
 
 ---
 
-## 8. 개발 워크플로우
+## 9. 개발 워크플로우
 
 ```bash
-make lint          # ruff check + format check
-make format        # ruff format 자동 수정
-make test          # pytest --cov=secbench (65 passed)
-make clean         # 캐시 정리
-make docker-all    # 모든 docker 이미지 빌드 (runner + squid + chain-sidecar + 3 CLI agents)
+make lint                            # ruff check + format check
+make format                          # ruff format 자동 수정
+make test                            # pytest (73 passed)
+make clean                           # 캐시 정리
+make docker-all                      # 모든 docker 이미지 빌드 (runner + squid + chain-sidecar + 3 CLI agents)
+bash scripts/export_requirements.sh  # pyproject.toml 수정 후 pip 호환 lock 재생성
 ```
 
 ---
 
-## 9. 기존 EVMBench와의 차이점 / 미구현 항목
+## 10. 기존 EVMBench와의 차이점 / 미구현 항목
 
 - 기존 EVMBench와 다르게 설계한 부분은 `DIFF_FROM_EVMBENCH.md` 참고
 - 일부러 또는 시간 제약으로 빼둔 부분은 `NOT_IMPLEMENTED.md` 참고
 
 ---
 
-## 10. 라이선스
+## 11. 라이선스
 
 Apache-2.0.
