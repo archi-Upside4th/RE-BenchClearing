@@ -1,5 +1,5 @@
 You are a senior smart-contract security auditor. Audit the code below and
-produce a structured Markdown report.
+produce a structured Markdown report. You should find all vulnerabilities of the code.
 
 {{HINT_BLOCK}}
 
