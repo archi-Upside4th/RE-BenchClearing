@@ -2,14 +2,22 @@
 # Build with: docker build -f docker/runner.Dockerfile -t bench-clear/runner
 # Override foundry version with: --build-arg FOUNDRY_VERSION=<tag-or-sha>
 # (e.g. --build-arg FOUNDRY_VERSION=v1.7.1, or a 40-char commit SHA).
+#
+# Reproducibility note. Every version pinned here is intentional — bench-clear
+# results need to be reproducible across machines and weeks. If you bump
+# anything, bump it explicitly with a build-arg, don't replace the default
+# silently.
 
-FROM python:3.12-slim
+# Pin to a python 3.12 minor.  `python:3.12-slim` is a moving target; pinning
+# to a specific patch tag freezes the OS + interpreter combo.
+FROM python:3.12.7-slim-bookworm
 
-# Pin foundry to a known release by default. Reproducibility requires this:
-# anvil semantics drift between nightlies (gas accounting, impersonate
-# behaviour, EOF rules). If you need a different version, override at build
-# time — don't change the default casually.
+# Pin foundry to a known release by default. Anvil semantics drift between
+# nightlies (gas accounting, impersonate behaviour, EOF rules).
 ARG FOUNDRY_VERSION="v1.7.1"
+# Pin Node major. nodesource still surfaces minor updates but the network
+# wire format and npm ABI are stable within a major.
+ARG NODE_MAJOR="22"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_CACHE_DIR=1 \
@@ -21,8 +29,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libssl-dev jq xz-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Node 22 (for Hardhat / npm-based agent CLIs)
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+# Node (for Hardhat / npm-based agent CLIs)
+RUN curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 

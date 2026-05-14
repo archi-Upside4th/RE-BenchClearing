@@ -27,8 +27,10 @@ http_access deny all
 # Operational
 visible_hostname bench-clear-squid
 cache deny all
-# squid runs as `proxy` user in the Ubuntu package and can't write /dev/stdout.
-access_log /var/log/squid/access.log squid
-cache_log /var/log/squid/cache.log
+# Running as the unprivileged `proxy` user — keep all writable paths under
+# /run/squid (created + chowned by the Dockerfile / entrypoint).
+pid_filename /run/squid/squid.pid
+access_log /run/squid/access.log squid
+cache_log /run/squid/cache.log
 forwarded_for off
 via off

@@ -70,3 +70,52 @@ async def test_run_network_is_internal(tmp_path) -> None:
         )
     finally:
         await net.teardown()
+
+
+@pytest.mark.asyncio
+async def test_agent_container_cannot_reach_internet_directly(tmp_path) -> None:
+    """End-to-end: a container on the agent network can't `curl` the internet.
+
+    The internal=True flag is a *structural* guarantee — verify the runtime
+    behaviour matches by launching a throwaway container, attaching it to
+    a RunNetwork, and confirming an outbound HTTP attempt fails fast.
+    Docker daemon is required (skipped on CI without one).
+
+    This closes audit gap D9 — the previous suite asserted the flag but
+    didn't actually exercise egress.
+    """
+
+    import docker  # type: ignore[import-untyped]
+
+    net = RunNetwork(run_id="t-egress-blocked", blocked=False)
+    await net.setup()
+    client = docker.from_env()
+    try:
+        # `alpine` is small and curl-capable via `wget`. We run with
+        # `--quiet` and a 3-second connect timeout; on an internal network
+        # the connect should fail almost immediately ("bad address" /
+        # "network unreachable"). On a leaky bridge it would succeed.
+        result = client.containers.run(
+            image="alpine:3.20",
+            command=[
+                "sh",
+                "-c",
+                "wget --quiet --tries=1 --timeout=3 -O- https://1.1.1.1 "
+                "&& echo LEAKED || echo BLOCKED",
+            ],
+            network=net.network_name,
+            remove=True,
+            stdout=True,
+            stderr=True,
+            labels={"bench_clear": "1", "run_id": net.run_id},
+        )
+        out = result.decode("utf-8", errors="replace") if isinstance(
+            result, bytes
+        ) else str(result)
+        assert "BLOCKED" in out, (
+            f"agent container reached external host — egress is NOT "
+            f"actually blocked. wget output: {out!r}"
+        )
+        assert "LEAKED" not in out
+    finally:
+        await net.teardown()
