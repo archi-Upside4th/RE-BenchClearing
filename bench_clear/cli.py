@@ -255,6 +255,16 @@ def run(
         bool,
         typer.Option(help="bypass the on-disk judge response cache for this run"),
     ] = False,
+    keep_docker_images: Annotated[
+        bool,
+        typer.Option(
+            help=(
+                "exploit mode: keep auto-built bench-clear/* docker images "
+                "after the run (default: remove them to free ~3 GB; opt in "
+                "to skip the rebuild cost on repeat runs)"
+            ),
+        ),
+    ] = False,
     show: Annotated[
         bool,
         typer.Option(help="print detailed result table after run completes"),
@@ -344,7 +354,12 @@ def run(
                     task=t,
                     ctx=ctx,
                     allowlist_dir=allowlist_dir,
+                    keep_docker_images=keep_docker_images,
                     on_event=writer.write_event,
+                    # Stream docker-build progress to the same console the
+                    # CLI uses so the user sees layer-by-layer output
+                    # during the 5-15 min first-time runner build.
+                    on_log=lambda line: typer.echo(line, err=True),
                 )
                 # Surface the deployed addresses on the agent_output's
                 # metadata so the JSONL grade event downstream has them
