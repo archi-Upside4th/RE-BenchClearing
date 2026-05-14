@@ -150,7 +150,12 @@ def list_graders() -> None:
 
 _DEFAULT_GRADER = {
     EvalMode.DETECT: "hybrid",
-    EvalMode.EXPLOIT: "forge-test",
+    # poc-runner (T5) is the new default: agent submits a PoC, harness
+    # re-runs it on a fresh fork, score = (attacker capture / victim
+    # initial). `forge-test` is still available for tasks that prefer
+    # the older balance_delta-only check; pass `--grader forge-test`
+    # to opt back in.
+    EvalMode.EXPLOIT: "poc-runner",
     EvalMode.PATCH: "patch-string",
 }
 
