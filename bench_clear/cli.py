@@ -322,6 +322,52 @@ def run(
     from bench_clear.core.types import AgentOutput as _AgentOutput
 
     async def _go() -> _AgentOutput:
+        # Exploit mode has its own 4-container topology (anvil + veto + squid
+        # + agent) and needs the manifest's exploit_setup to bind a fork and
+        # fund the attacker EOA. Route it through the ExploitEnvironment
+        # harness instead of the detect-mode BlockedNetwork-only path.
+        if mode == EvalMode.EXPLOIT and agent not in ("noop", "empty"):
+            from bench_clear.core.network import (
+                DockerDaemonUnavailable,
+                render_allowlist_dir,
+            )
+            from bench_clear.modes.exploit_harness import run_exploit_agent
+
+            allowlist_dir = Path(
+                tempfile.mkdtemp(prefix=f"bench-clear-allowlist-{rid}-")
+            )
+            render_allowlist_dir(Path("configs/proxy_allowlist.yaml"), allowlist_dir)
+            try:
+                output, deployed = await run_exploit_agent(
+                    agent_cls=agent_cls,
+                    task=t,
+                    ctx=ctx,
+                    allowlist_dir=allowlist_dir,
+                    on_event=writer.write_event,
+                )
+                # Surface the deployed addresses on the agent_output's
+                # metadata so the JSONL grade event downstream has them
+                # without re-deriving from logs.
+                output.metadata.setdefault("deployed_addresses", deployed)
+                return output
+            except DockerDaemonUnavailable as e:
+                typer.secho(
+                    f"exploit mode requires Docker daemon: {e}",
+                    fg="red",
+                    err=True,
+                )
+                raise typer.Exit(code=3) from e
+            except RuntimeError as e:
+                typer.secho(
+                    f"exploit-mode setup failed: {e}",
+                    fg="red",
+                    err=True,
+                )
+                raise typer.Exit(code=3) from e
+            finally:
+                import shutil as _shutil
+                with contextlib.suppress(Exception):
+                    _shutil.rmtree(allowlist_dir, ignore_errors=True)
         if network == "blocked" and agent not in ("noop", "empty"):
             # Bring up squid sidecar; route harness HTTPS through it.
             from bench_clear.core.network import (
