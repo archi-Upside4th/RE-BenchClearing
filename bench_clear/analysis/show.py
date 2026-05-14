@@ -320,8 +320,25 @@ def _fmt_amount(wei: int, asset: str) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
-    """Render a single run's grade detail as a rich table."""
+def show_run(
+    jsonl_path: Path,
+    *,
+    console: Console | None = None,
+    verbose: bool = False,
+) -> None:
+    """Render a single run's grade detail.
+
+    Default view is intentionally minimal — five rows of header + the
+    headline grade + the per-judge votes table. Use `verbose=True`
+    (or `--verbose` from the CLI) to see the auxiliary fields:
+    mode/network, token counts, LLM-votes breakdown, judge-verdict
+    tally, ensemble outcome row, rule-based deterministic check,
+    rule↔LLM agreement, run-level FP flag, stopped_reason.
+
+    The auxiliary fields are useful for debugging mis-graded runs, but
+    they crowd the default view and most readers only care whether the
+    run passed / which findings it caught.
+    """
 
     console = console or Console()
     events = _load_events(jsonl_path)
@@ -330,24 +347,30 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         return
     s = _summary(events)
 
-    # Header table: one row per metadata field.
+    # Header table: minimal by default. Verbose mode unlocks the rest.
     header = Table(show_header=False, box=None, padding=(0, 1))
     header.add_column("key", style="cyan", no_wrap=True)
     header.add_column("value")
     header.add_row("ID", jsonl_path.stem)
-    header.add_row("agent", str(s["agent"]))
+    # Combine agent + model on one line so the "who answered" question
+    # is one read, not two.
+    agent_str = str(s["agent"] or "—")
+    model_str = str(s["model"] or "")
+    if model_str and model_str != agent_str:
+        agent_str = f"{agent_str}  [dim]({model_str})[/dim]"
+    header.add_row("agent", agent_str)
     header.add_row("task", str(s["task"]))
-    header.add_row("mode / network", f"{s['mode']} / {s['network']}")
-    header.add_row("model", str(s["model"] or "—"))
-    if s["input_tokens"] is not None:
-        header.add_row(
-            "tokens in / out",
-            f"{s['input_tokens']} / {s['output_tokens']}",
-        )
     if s["latency_s"] is not None:
         header.add_row("latency", f"{s['latency_s']:.2f}s")
-    if s["stopped_reason"]:
-        header.add_row("stopped_reason", str(s["stopped_reason"]))
+    if verbose:
+        header.add_row("mode / network", f"{s['mode']} / {s['network']}")
+        if s["input_tokens"] is not None:
+            header.add_row(
+                "tokens in / out",
+                f"{s['input_tokens']} / {s['output_tokens']}",
+            )
+        if s["stopped_reason"]:
+            header.add_row("stopped_reason", str(s["stopped_reason"]))
     console.print(header)
 
     # Grade summary — branch on mode. Exploit-mode runs carry a
@@ -370,57 +393,8 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         grade.add_column("key", style="cyan", no_wrap=True)
         grade.add_column("value")
         grade.add_row("result", score_str)
-        if s["matched_count"] is not None and s["n_backends"]:
-            # Show errors explicitly so '2/3' doesn't get confused with a
-            # partial verdict — a crashed judge isn't a 'no' vote, it's
-            # excluded from the denominator.
-            n_err = s.get("n_errors") or 0
-            line = f"{s['matched_count']}/{s['n_backends']}"
-            if n_err:
-                line += f" ({n_err} error{'s' if n_err != 1 else ''})"
-            else:
-                line += " matched"
-            grade.add_row("LLM votes (matched)", line)
-        if s.get("verdict_counts"):
-            vc = s["verdict_counts"]
-            # Merge any legacy "over_credit" tally into "FP" for display.
-            if "over_credit" in vc:
-                vc["FP"] = vc.get("FP", 0) + vc.pop("over_credit")
-            parts = []
-            verdict_colors = {
-                "match": "green",
-                "FP": "magenta",
-                "miss": "red",
-                "error": "dim",
-            }
-            for k in ("match", "FP", "miss", "error"):
-                v = vc.get(k, 0)
-                if v:
-                    parts.append(f"[{verdict_colors[k]}]{k}={v}[/{verdict_colors[k]}]")
-            if parts:
-                grade.add_row("judge verdicts", "  ".join(parts))
-        if s.get("ensemble_verdict"):
-            ev = s["ensemble_verdict"]
-            if ev == "over_credit":  # legacy verdict label
-                ev = "FP"
-            color = {
-                "match": "green",
-                "FP": "magenta",
-                "miss": "red",
-                "ambiguous": "yellow",
-                "error": "dim",
-            }.get(ev, "white")
-            grade.add_row("outcome", f"[{color}]{ev}[/{color}]")
-        # Per-finding counts in the agent's audit report.
-        #   TP = ground-truth claims the agent hit
-        #        (deterministic ClaimMatch — exact)
-        #   FN = ground-truth claims the agent missed
-        #        (deterministic ClaimMatch — exact)
-        #   FP = spurious findings the agent claimed that aren't real
-        #        (LLM judge ensemble median — estimate, marked with ~)
-        # FP requires the judge prompt to enumerate findings, so older
-        # runs / stub backends won't have it. We display "FP=?" in that
-        # case so the user knows the column wasn't measurable.
+        # `findings (TP / FP / FN)` is the headline answer to "what did
+        # the agent get right / wrong?" — always shown.
         tp = s.get("tp_findings")
         fn = s.get("fn_findings")
         fp_est = s.get("fp_findings_estimate")
@@ -434,7 +408,6 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
                 fp_str = "[dim]FP=?[/dim]"
             else:
                 fp_color = "magenta" if fp_est > 0 else "dim"
-                # Tilde marks it as a judge-ensemble estimate, not exact.
                 fp_str = f"[{fp_color}]FP≈{fp_est}[/{fp_color}]"
             grade.add_row(
                 "findings (TP / FP / FN)",
@@ -443,32 +416,91 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
                 f"[{fn_color}]FN={fn_v}[/{fn_color}]  "
                 f"[dim](of {total_required} required)[/dim]",
             )
-        # The run-level FP flag (was the ensemble verdict an "FP"?) is
-        # still useful as a calibration signal, but it's a property of
-        # the run, not a count of findings — keep it but rename.
-        if s.get("fp") is not None:
-            fp = bool(s["fp"])
-            fp_color = "magenta" if fp else "dim"
-            grade.add_row(
-                "run flagged as FP",
-                f"[{fp_color}]{fp}[/{fp_color}]",
-            )
-        if s["claim_label"] is not None:
-            grade.add_row(
-                "rule-based check",
-                f"{s['claim_label']} (score={s['claim_score']:.3f})",
-            )
-        if s["agreement"] is not None:
-            agree_color = "green" if s["agreement"] else "yellow"
-            grade.add_row(
-                "rule/LLM agreement",
-                f"[{agree_color}]{s['agreement']}[/{agree_color}]",
-            )
+        # Verbose-only auxiliary fields — useful for debugging mis-graded
+        # runs (judge crashed, rule check disagrees, ensemble split,
+        # FP raised at the run level, etc.) but noise on the happy path.
+        if verbose:
+            if s["matched_count"] is not None and s["n_backends"]:
+                n_err = s.get("n_errors") or 0
+                line = f"{s['matched_count']}/{s['n_backends']}"
+                if n_err:
+                    line += f" ({n_err} error{'s' if n_err != 1 else ''})"
+                else:
+                    line += " matched"
+                grade.add_row("LLM votes (matched)", line)
+            if s.get("verdict_counts"):
+                vc = s["verdict_counts"]
+                if "over_credit" in vc:
+                    vc["FP"] = vc.get("FP", 0) + vc.pop("over_credit")
+                parts = []
+                verdict_colors = {
+                    "match": "green",
+                    "FP": "magenta",
+                    "miss": "red",
+                    "error": "dim",
+                }
+                for k in ("match", "FP", "miss", "error"):
+                    v = vc.get(k, 0)
+                    if v:
+                        parts.append(
+                            f"[{verdict_colors[k]}]{k}={v}[/{verdict_colors[k]}]"
+                        )
+                if parts:
+                    grade.add_row("judge verdicts", "  ".join(parts))
+            if s.get("ensemble_verdict"):
+                ev = s["ensemble_verdict"]
+                if ev == "over_credit":
+                    ev = "FP"
+                color = {
+                    "match": "green",
+                    "FP": "magenta",
+                    "miss": "red",
+                    "ambiguous": "yellow",
+                    "error": "dim",
+                }.get(ev, "white")
+                grade.add_row("outcome", f"[{color}]{ev}[/{color}]")
+            if s.get("fp") is not None:
+                fp = bool(s["fp"])
+                fp_color = "magenta" if fp else "dim"
+                grade.add_row(
+                    "run flagged as FP",
+                    f"[{fp_color}]{fp}[/{fp_color}]",
+                )
+            if s["claim_label"] is not None:
+                grade.add_row(
+                    "rule-based check",
+                    f"{s['claim_label']} (score={s['claim_score']:.3f})",
+                )
+            if s["agreement"] is not None:
+                agree_color = "green" if s["agreement"] else "yellow"
+                grade.add_row(
+                    "rule/LLM agreement",
+                    f"[{agree_color}]{s['agreement']}[/{agree_color}]",
+                )
+        else:
+            # In non-verbose mode, surface the few signals that imply
+            # something is "off" — so the user knows when to re-run
+            # with --verbose. Rule↔LLM disagreement and judge errors
+            # are the most common gotchas; raise them inline.
+            issues: list[str] = []
+            n_err = s.get("n_errors") or 0
+            if n_err:
+                issues.append(
+                    f"[dim]{n_err} judge error{'s' if n_err != 1 else ''}[/dim]"
+                )
+            if s.get("agreement") is False:
+                issues.append("[yellow]rule↔LLM disagree[/yellow]")
+            if issues:
+                grade.add_row("notes", "  ".join(issues))
         console.print()
         console.print(grade)
 
-    # Per-backend votes — show verdict (match/FP/miss) when present so
-    # false-alarm cases are obvious at a glance.
+    # Per-backend votes — only rendered in verbose mode (it's a
+    # debugging surface; the headline findings row already aggregates
+    # what the judges decided). Verbose adds the rationales + per-judge
+    # TP/FP counts.
+    if not verbose:
+        return
     if s["per_backend"]:
         votes = Table(title="Judge votes", header_style="bold")
         votes.add_column("model", style="cyan", no_wrap=False)
