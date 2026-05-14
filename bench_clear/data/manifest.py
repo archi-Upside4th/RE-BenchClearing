@@ -156,16 +156,21 @@ class SuccessPredicate(BaseModel):
         """Cross-field validation per predicate kind.
 
         Previously the model accepted any kind/field combination — a
-        balance_delta predicate with target_address=None would validate
-        cleanly and then crash at grading time. Catch the misconfig at
-        load time instead, with a clear error pointing at the missing field.
+        balance_delta predicate with negative thresholds or partial >= full
+        would validate cleanly and then mis-grade silently. Catch the
+        statically-determinable misconfig at load time instead.
+
+        Note: `target_address` is intentionally NOT required for
+        `balance_delta`. Synthetic CTF tasks (`task_type: synthetic_ctf`)
+        deploy contracts at run time on a fresh anvil, so the victim
+        address is only known after the DeploymentSpec executes — the
+        runner fills it in before grading. `_grade_balance` already
+        returns a clean "missing target_address" failure if it's still
+        unset at grading time, so this layer doesn't need to second-guess.
         """
         if self.kind == "balance_delta":
-            if not self.target_address:
-                raise ValueError(
-                    "SuccessPredicate(kind='balance_delta') requires "
-                    "target_address"
-                )
+            # threshold_wei must be present and non-negative — these are
+            # always statically determinable.
             if self.threshold_wei is None:
                 raise ValueError(
                     "SuccessPredicate(kind='balance_delta') requires "

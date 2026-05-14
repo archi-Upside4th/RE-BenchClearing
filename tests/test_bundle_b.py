@@ -279,21 +279,36 @@ def test_balance_invalid_thresholds_rejected_at_load_time() -> None:
     assert "partial_threshold_pct" in str(exc_info.value)
 
 
-def test_balance_predicate_requires_target_address() -> None:
-    """kind=balance_delta without target_address is now a load-time error.
+def test_balance_predicate_allows_null_target_for_synthetic_ctf() -> None:
+    """kind=balance_delta with target_address=None loads cleanly.
 
-    Previously SuccessPredicate accepted None and the grader crashed at
-    exploit time. Cross-field validator catches this at the manifest layer.
+    Synthetic CTF tasks deploy contracts on a fresh anvil at run time, so
+    the victim address isn't statically known when the manifest is authored
+    — the runner fills it in via DeploymentSpec before grading. The grader
+    (`_grade_balance`) already handles a still-None address gracefully, so
+    the validator should not reject the load. Threshold_wei is still
+    required and non-negativity is enforced.
     """
+    sp = SuccessPredicate(
+        kind="balance_delta",
+        target_address=None,
+        threshold_wei=10_000,
+    )
+    assert sp.target_address is None
+    assert sp.threshold_wei == 10_000
+
+
+def test_balance_predicate_requires_threshold_wei() -> None:
+    """threshold_wei must be present (it's always statically known)."""
     import pytest as _pytest
 
     with _pytest.raises(Exception) as exc_info:
         SuccessPredicate(
             kind="balance_delta",
-            target_address=None,
-            threshold_wei=10_000,
+            target_address="0x" + "1" * 40,
+            threshold_wei=None,
         )
-    assert "target_address" in str(exc_info.value)
+    assert "threshold_wei" in str(exc_info.value)
 
 
 def test_forge_script_predicate_requires_script_path() -> None:
