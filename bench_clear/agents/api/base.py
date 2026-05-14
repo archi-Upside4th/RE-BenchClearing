@@ -56,24 +56,16 @@ class BaseDetectApiAgent(AgentAdapter):
         return "\n".join(parts)
 
     def _read_code(self, task: Task) -> str:
+        from bench_clear.core.source_walk import iter_task_sources
+
         if not task.code_dir.exists():
             return "(no source available)"
         chunks: list[str] = []
-        for f in sorted(task.code_dir.rglob("*.sol")):
-            # Skip forge build / dependency artefacts that aren't agent-
-            # visible source: `out/` and `cache/` are compiler outputs
-            # (and `cache/` even uses directory-as-file naming that
-            # crashes path.read_text), `lib/` is vendored dependencies
-            # (forge-std, OpenZeppelin, etc.). Filter by path component
-            # rather than name so a contract called Vault.sol that
-            # happens to live elsewhere isn't accidentally hidden.
-            rel_parts = f.relative_to(task.code_dir).parts
-            if rel_parts and rel_parts[0] in {"out", "cache", "lib", "broadcast"}:
-                continue
-            if not f.is_file():
-                # `cache/<X>.sol` can be a *directory* on disk (foundry
-                # stores per-contract caches that way). Skip non-files.
-                continue
+        # Single source of truth for "task source vs build artefact" —
+        # see bench_clear/core/source_walk.py. Same filter used by the
+        # self-check source counter and (eventually) exploit-mode
+        # mount staging, so detect and exploit see the same files.
+        for f in iter_task_sources(task.code_dir):
             chunks.append(
                 f"--- {f.relative_to(task.code_dir)} ---\n{f.read_text(errors='replace')}"
             )

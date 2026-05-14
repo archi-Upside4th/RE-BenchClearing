@@ -103,21 +103,15 @@ def _check_code_dir(task: Task) -> CheckResult:
             status="fail",
             detail=f"{cd} missing — agent will see '(no source available)'",
         )
+    # Use the shared task-source walker so detect-mode (which feeds the
+    # agent prompt), exploit-mode (which bind-mounts the same tree into
+    # the agent container), and this counter all agree on what counts as
+    # "task source" vs forge build artefacts.
+    from bench_clear.core.source_walk import iter_task_sources
 
-    def _is_source(p: Path) -> bool:
-        # Mirror the agent-side filter in agents/api/base._read_code:
-        # forge build artefacts (out/, cache/) and vendored dependencies
-        # (lib/, broadcast/) are not the task source the agent should
-        # see, so they don't count towards the source-file tally either.
-        if not p.is_file():
-            return False
-        rel_parts = p.relative_to(cd).parts
-        if not rel_parts:
-            return False
-        return rel_parts[0] not in {"out", "cache", "lib", "broadcast"}
-
-    sols = [p for p in cd.rglob("*.sol") if _is_source(p)]
-    vys = [p for p in cd.rglob("*.vy") if _is_source(p)]
+    all_sources = list(iter_task_sources(cd))
+    sols = [p for p in all_sources if p.suffix == ".sol"]
+    vys = [p for p in all_sources if p.suffix == ".vy"]
     if not sols and not vys:
         return CheckResult(
             name="code-dir-exists",
