@@ -403,7 +403,19 @@ def run(
     output = asyncio.run(_go())
     writer.write_event(
         "agent_output",
-        {"raw_len": len(output.raw), "metadata": output.metadata, "parsed": output.parsed},
+        {
+            "raw_len": len(output.raw),
+            # Persist the actual report text so judges' decisions can be
+            # audited after the fact (e.g. "did the agent really claim N
+            # spurious bugs?"). Truncated at 200 KB to keep JSONL files
+            # bounded; agents that need to dump more should write a side
+            # file. Without this field there is no way to verify a stored
+            # FP-finding count against the report it was derived from.
+            "raw": output.raw[:200_000],
+            "raw_truncated": len(output.raw) > 200_000,
+            "metadata": output.metadata,
+            "parsed": output.parsed,
+        },
     )
 
     # Grading hook. Default grader per mode; skippable via --no-grade.
