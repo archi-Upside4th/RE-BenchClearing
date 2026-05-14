@@ -10,8 +10,18 @@ FROM ghcr.io/foundry-rs/foundry:v1.7.1
 # `foundry` user shipped by the base image. The previous revision left
 # USER=root for the entrypoint, which meant anvil listened on 0.0.0.0:8545
 # as root — combine with a container escape and that's host-root.
+#
+# Base image switched from Alpine to Ubuntu somewhere in the foundry
+# v1.x line; use apt-get and detect the package manager defensively so
+# this Dockerfile keeps building if foundry ever swaps base again.
 USER root
-RUN apk add --no-cache curl jq || true
+RUN if command -v apt-get >/dev/null 2>&1; then \
+        apt-get update && \
+        apt-get install -y --no-install-recommends curl jq && \
+        rm -rf /var/lib/apt/lists/*; \
+    elif command -v apk >/dev/null 2>&1; then \
+        apk add --no-cache curl jq; \
+    fi
 USER foundry
 
 EXPOSE 8545
