@@ -110,7 +110,7 @@ bench_clear/               # Python 패키지 (module 이름은 underscore)
 ├── agents/api/            # Anthropic / OpenAI / Gemini / OpenRouter 어댑터 (detect + exploit)
 ├── agents/cli/            # Claude Code / Codex / OpenCode 어댑터
 ├── policy/                # proxy_config (squid), rpc_filter (veto)
-├── data/                  # manifest, validator, conversion(clara+evmbench), generators, scaffold, self_check, label_synonyms, hint_authoring
+├── data/                  # manifest, validator, conversion (clarahacks + audit-dataset), generators, scaffold, self_check, label_synonyms, hint_authoring
 ├── analysis/              # leaderboard / show / confusion / stratified / variant_compare / consistency / pattern_breakdown
 └── cli.py                 # typer entrypoint
 
@@ -125,7 +125,6 @@ reports/                   # leaderboard / confusion matrix
 scripts/                   # oneshot 격리 검증, requirements export
 tests/                     # pytest 슈트 (196 passed)
 docs/                      # architecture, adding_a_task, adding_an_agent, authoring_ctf_tasks
-.gitmodules                # frontier-evals submodule (update=none, advisory)
 .env                       # API 키 + 모델 ID override (gitignored, chmod 600)
 requirements.txt           # uv export, universal sys_platform-marked
 requirements-dev.txt       # 위 + pytest/ruff/mypy

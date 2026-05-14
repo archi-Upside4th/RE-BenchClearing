@@ -784,7 +784,7 @@ def self_check_cmd(
 
 @app.command("convert-clarahacks")
 def convert_clarahacks_cmd(
-    src: Annotated[Path, typer.Option(help="ReEVMBench clarahacks root")],
+    src: Annotated[Path, typer.Option(help="ClaraHacks dataset root")],
     dst: Annotated[
         Path,
         typer.Option(
@@ -796,7 +796,7 @@ def convert_clarahacks_cmd(
         typer.Option(help="optional ch-XXXX allow-list (repeat flag)"),
     ] = None,
 ) -> None:
-    """Convert ClaraHacks ReEVMBench dataset → bench-clear manifests (fixtures)."""
+    """Convert ClaraHacks dataset → bench-clear manifests (fixtures)."""
 
     from bench_clear.data.conversion.from_clarahacks import convert_directory
 
@@ -804,21 +804,22 @@ def convert_clarahacks_cmd(
     typer.secho(f"wrote {len(written)} manifest(s) to {dst}", fg="green")
 
 
-@app.command("convert-evmbench")
-def convert_evmbench_cmd(
-    src: Annotated[Path, typer.Option(help="EVMBench audits/ root")],
+@app.command("convert-audit-dataset")
+def convert_audit_dataset_cmd(
+    src: Annotated[Path, typer.Option(help="root of the audit dataset (audits/ folder)")],
     dst: Annotated[Path, typer.Option(help="output data/tasks dir")] = Path("data/tasks"),
     source_commit: Annotated[
-        str | None, typer.Option(help="EVMBench source commit SHA")
+        str | None, typer.Option(help="source commit SHA recorded in the manifest")
     ] = None,
 ) -> None:
-    """Convert EVMBench audits → bench-clear manifests.
+    """Convert an external audit dataset → bench-clear manifests.
 
-    Expects a checkout of `frontier-evals/evmbench` (or similar) and points
-    `--src` at its `audits/` directory.
+    Expects each audit folder to contain an ``audit.yaml`` / ``config.yaml``
+    metadata file plus a Solidity source tree. ``--src`` should point at
+    the directory holding those audit folders.
     """
 
-    from bench_clear.data.conversion.from_evmbench import convert_directory
+    from bench_clear.data.conversion.from_audit_dataset import convert_directory
 
     written = convert_directory(src, dst, source_commit=source_commit)
     typer.secho(f"wrote {len(written)} manifest(s)", fg="green")

@@ -50,14 +50,14 @@
 
 Two converters are wired so you don't author manifests by hand for known sources:
 
-- `bench-clear convert-clarahacks --src <ReEVMBench-root>` — handles the
+- `bench-clear convert-clarahacks --src <clarahacks-root>` — handles the
   `clarahacks/ch-XXXX/` layout (config.yaml + findings/H-01.md +
   exploit/fork_config.json) and emits one manifest per incident, including
   `repro_context` and a `balance_delta` `success_predicate` derived from the
   exploit's `loss_breakdown`.
-- `bench-clear convert-evmbench --src <audits-dir>` — handles
-  `audits/<id>/audit.yaml`, extracting real `file_path` / `function_signature`
-  from `patch_path_mapping` keys.
+- `bench-clear convert-audit-dataset --src <audits-dir>` — handles
+  `audits/<id>/audit.yaml`, extracting real `file_path` /
+  `function_signature` from `patch_path_mapping` keys.
 
 After conversion, run `bench-clear validate-dataset data/tasks` to catch any
 manifest the auto-converter couldn't fill in completely.

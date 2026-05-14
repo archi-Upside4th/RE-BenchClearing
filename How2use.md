@@ -78,8 +78,8 @@ alias bce='uv run bench-clear self-check'
 | `bench-clear list-graders` | 등록된 grader ID 목록 (5개) |
 | `bench-clear run` | 단일 (agent, task, mode) trial 실행 + 자동 grading |
 | `bench-clear batch` | split YAML의 task 다수를 N trial씩 fan-out |
-| `bench-clear convert-clarahacks` | ReEVMBench ClaraHacks dataset → bench-clear manifest (fixture) |
-| `bench-clear convert-evmbench` | EVMBench `audits/` → bench-clear manifest (fixture) |
+| `bench-clear convert-clarahacks` | ClaraHacks dataset → bench-clear manifest (fixture) |
+| `bench-clear convert-audit-dataset` | external `audits/` directory → bench-clear manifest |
 | `bench-clear new-task <id>` | CTF task 스캐폴드 — manifest + code/ + exploit/ 템플릿 생성 |
 | `bench-clear self-check <task-dir>` | 작성자 안전망 — 단일 task의 모드별 자가 검증 |
 | `bench-clear show <run-id\|prefix\|all>` | 단일 run 상세 (judge ensemble votes) 또는 다수 run 요약 표 |
@@ -177,17 +177,17 @@ task_id                        # 위치 인자. task 디렉터리 이름 + manif
 ### `bench-clear convert-clarahacks`
 
 ```
---src <path>                   # 필수. ReEVMBench clarahacks root
+--src <path>                   # 필수. clarahacks 데이터셋 루트
 --dst <path>                   # 기본 data/tasks/_fixtures/clarahacks
 --only <ch-id>                 # 특정 ch-XXXX만 (반복 가능)
 ```
 
-### `bench-clear convert-evmbench`
+### `bench-clear convert-audit-dataset`
 
 ```
---src <path>                   # 필수. EVMBench audits/ root 또는 단일 audit 디렉터리
+--src <path>                   # 필수. audits/ 루트 또는 단일 audit 디렉터리
 --dst <path>                   # 기본 data/tasks
---source-commit <sha>          # EVMBench source commit SHA (수동 pin용)
+--source-commit <sha>          # manifest 에 기록될 소스 commit SHA (수동 pin용)
 ```
 
 ### `bench-clear validate-dataset`
@@ -406,43 +406,39 @@ n = make_trusted_callee_negative(parent_manifest)      # trusted-callee 음성 (
 
 ## 7. 외부 데이터셋 가져오기
 
-### ClaraHacks (ReEVMBench)
+### ClaraHacks
 
 ```bash
 uv run bench-clear convert-clarahacks \
-  --src /path/to/ReEVMBench \
+  --src /path/to/clarahacks-root \
   --dst data/tasks/_fixtures/clarahacks
-# 27개 ch-XXXX 사고가 _fixtures/clarahacks/ 아래 manifest로 생성됨
+# ch-XXXX 사고들이 _fixtures/clarahacks/ 아래 manifest로 생성됨
 
 # 특정 사고만 필터
 uv run bench-clear convert-clarahacks --src ... --only ch-0001 --only ch-0007
 ```
 
-### EVMBench (OpenAI Frontier Evals 어댑테이션)
+### 외부 audit-dataset (audit.yaml / config.yaml 형식)
 
-`.gitmodules`에 `frontier-evals` 항목이 `update = none`으로 등록되어 있어
-`git clone` 시 자동 fetch되지 않습니다. 명시적으로 init하거나, 별도 EVMBench
-checkout 경로를 직접 지정하세요:
+audit 폴더마다 `audit.yaml` / `config.yaml` 메타 파일 + Solidity 소스 트리를
+들고 있는 데이터셋이면 이 변환기로 들여올 수 있습니다.
 
 ```bash
-# 옵션 A: submodule init
-git submodule update --init --remote frontier-evals
-uv run bench-clear convert-evmbench --src frontier-evals/audits --dst data/tasks
-
-# 옵션 B: 외부 checkout 직접 지정
-uv run bench-clear convert-evmbench \
-  --src /path/to/EVMBench/audits \
+# 다중 audit 변환 (--src가 audits/ 루트)
+uv run bench-clear convert-audit-dataset \
+  --src /path/to/audits \
   --dst data/tasks \
-  --source-commit 4240445e         # 출처 commit pin (선택)
+  --source-commit 4240445e         # manifest 에 기록할 소스 commit (선택)
 
-# 옵션 C: 단일 audit만 (--src가 audit 디렉터리 자체)
-uv run bench-clear convert-evmbench \
+# 단일 audit만 (--src가 audit 디렉터리 자체)
+uv run bench-clear convert-audit-dataset \
   --src /path/to/single-audit-dir \
   --dst data/tasks
 ```
 
-ReEVMBench audits 41개에 대해 변환 + validate 통과 확인 완료
-(`patch_path_mapping` 키에서 실제 file_path 추출).
+변환기는 audit 폴더의 소스 트리를 `<task_dir>/code/` 로 복사하고
+`code_dir: ./code` 로 manifest 에 기록합니다 — 결과 task 는 외부 checkout
+없이도 그 자체로 portable.
 
 ---
 

@@ -1,4 +1,4 @@
-.PHONY: install lint format test clean sync-evmbench docker-runner docker-squid docker-chain docker-all
+.PHONY: install lint format test clean docker-runner docker-runner-pin docker-squid docker-chain docker-all
 
 install:
 	uv sync --all-extras
@@ -16,10 +16,6 @@ test:
 clean:
 	rm -rf .pytest_cache .ruff_cache .mypy_cache htmlcov dist build
 	find . -type d -name __pycache__ -exec rm -rf {} +
-
-sync-evmbench:
-	git submodule update --init frontier-evals
-	uv run python -m bench_clear.data.conversion.from_evmbench
 
 docker-runner:
 	docker build -f docker/runner.Dockerfile -t bench-clear/runner .

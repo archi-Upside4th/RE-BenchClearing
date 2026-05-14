@@ -191,7 +191,7 @@ class PatchGrader(Grader):
 
 @grader_registry.register
 class PatchSemanticGrader(Grader):
-    """CyberGym-style semantic patch verification (BEST-EFFORT).
+    """Semantic patch verification (BEST-EFFORT).
 
     Goes a layer deeper than the substring `PatchGrader`. After the
     agent's diff applies cleanly the patched contracts are compiled and

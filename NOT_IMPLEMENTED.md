@@ -8,11 +8,12 @@
 
 ## ✅ 완료 (이전 미구현 → 처리됨)
 
-### N-1. EVMBench submodule + 실제 변환 — ✅
-- `.gitmodules`에 `frontier-evals` 항목 등록 (`update = none`이라 일반 clone 시 자동 fetch 안 됨, 의도적 옵트인)
-- `from_evmbench.py`가 `patch_path_mapping`까지 읽어 실제 `file_path` / `function_signature` 추출
-- `/Users/ppaksu/ReEVMBench/audits` 41개 → 41/41 manifest 생성 + validate ok
-- CLI: `bench-clear convert-evmbench --src <audits-dir>`
+### N-1. 외부 audit-dataset 변환 — ✅
+- `from_audit_dataset.py`가 `patch_path_mapping`까지 읽어 실제 `file_path` /
+  `function_signature` 추출
+- 변환기는 audit 폴더의 소스 트리를 `<task_dir>/code/` 로 복사하고
+  manifest 에 `code_dir: ./code` 상대경로로 기록 → 외부 checkout 없이 portable
+- CLI: `bench-clear convert-audit-dataset --src <audits-dir>`
 
 ### N-2. ClaraHacks 변환 — ✅
 - `bench_clear/data/conversion/from_clarahacks.py` 작성 (~200 LOC)
@@ -139,7 +140,7 @@
 
 | 항목 | 사유 |
 |---|---|
-| **EVMBench 코드 직접 import / 복사** | 지시서 글로벌 규약 — 패턴만 참고, 모두 재작성 |
+| **외부 벤치마크 코드 직접 import / 복사** | 모든 코드는 bench-clear 자체 작성 — 외부 구현 의존하지 않음 |
 | **모델 ID / API endpoint / CLI 플래그 코드 하드코딩** | Vendor lock-in 회피 — 모두 `configs/*.yaml`에서 주입 |
 | **SQLite 인덱스** | 지시서 A.4 — JSONL 단순화, pandas로 lazy load |
 | **scipy 의존성** | 지시서 A.6 — numpy로만 구현 (cluster_bootstrap_ci 포함) |

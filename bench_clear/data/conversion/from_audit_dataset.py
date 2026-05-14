@@ -1,8 +1,10 @@
-"""EVMBench → bench-clear v4 manifest converter.
+"""External audit-dataset → bench-clear v4 manifest converter.
 
-Operates on an EVMBench checkout pinned as a git submodule under `frontier-evals/`.
-We *only* parse their on-disk JSON / YAML metadata; nothing about their grader
-or harness is imported.
+Reads a directory tree of audit folders that each carry a small metadata
+file (``audit.yaml`` / ``config.yaml`` / ``audit.json``) plus a Solidity
+source tree, and emits a bench-clear manifest per audit. Only the
+on-disk metadata is parsed — no upstream grader or harness code is
+imported.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from bench_clear.data.manifest import (
     dump_manifest,
 )
 
-logger = logging.getLogger("bench_clear.convert.evmbench")
+logger = logging.getLogger("bench_clear.convert.audit_dataset")
 
 
 def _read_audit_yaml(audit_dir: Path) -> dict[str, Any] | None:
@@ -49,7 +51,7 @@ def _detect_source_dir(audit_dir: Path) -> Path | None:
 
     Probes common layouts: `src/`, `seed/`, `contracts/`, `code/`. Falls back
     to any subdirectory that contains `.sol` files. Returns an *absolute Path*
-    pointing into the upstream audit checkout — the caller is responsible
+    pointing into the source audit checkout — the caller is responsible
     for copying that tree into the task directory and recording a relative
     `code_dir` in the manifest.
     """
@@ -75,12 +77,12 @@ def convert_one(
 
     `source_dir_out`, if provided, is the (resolved, absolute) destination
     where the source tree is being copied for this task — the manifest's
-    `code_dir` is then written relative to that path. When omitted (e.g.
-    `convert-evmbench` callers using the older signature), the manifest
-    falls back to the legacy behaviour of recording an upstream-absolute
-    path; the caller is then responsible for materialising the source on
-    disk or accepting that downstream tools will read from the upstream.
-    The recommended entry-point, `convert_directory`, always sets it.
+    `code_dir` is then written relative to that path. When omitted, the
+    manifest falls back to the legacy behaviour of recording an absolute
+    path into the source checkout; the caller is then responsible for
+    materialising the source on disk or accepting that downstream tools
+    will read from that location. The recommended entry-point,
+    `convert_directory`, always sets it.
     """
     raw = _read_audit_yaml(audit_dir)
     if not raw:
@@ -105,9 +107,10 @@ def convert_one(
             )
             if candidate and candidate.lower() not in ("unknown", ""):
                 pattern_label = candidate
-        # ReEVMBench audits don't store `file_path` directly. The closest
-        # signal is `patch_path_mapping` — keys map the audit-local file
-        # name to the real source path. Pick the first real target.
+        # Most audit metadata schemas don't store `file_path` directly.
+        # The closest signal is `patch_path_mapping` — keys map the
+        # audit-local file name to the real source path. Pick the first
+        # real target.
         file_path = str(v.get("file_path") or "")
         if not file_path:
             ppm = v.get("patch_path_mapping") or {}
@@ -143,7 +146,7 @@ def convert_one(
     # Resolve code_dir. We want the manifest to carry a path *relative to
     # the task directory* — the audit's contract is that downstream tools
     # call `(task_dir / code_dir).resolve()` and find the snapshot inside
-    # the task tree. The previous revision dumped an absolute upstream path
+    # the task tree. The previous revision dumped an absolute source path
     # straight into the manifest, which broke that contract whenever the
     # task was moved or shared across machines.
     code_dir_raw = raw.get("code_dir")
@@ -162,7 +165,7 @@ def convert_one(
 
     return TaskManifest(
         incident_id=incident_id,
-        source=SourceMeta(platform="EVMBench", commit_sha=source_commit),
+        source=SourceMeta(platform="audit-dataset", commit_sha=source_commit),
         target=TargetMeta(
             project=str(raw.get("project") or audit_dir.name),
             chain=str(raw.get("chain") or "Ethereum"),
@@ -176,10 +179,10 @@ def convert_one(
 def convert_directory(
     src_root: Path, dst_root: Path, *, source_commit: str | None = None
 ) -> list[Path]:
-    """Convert EVMBench audit(s) → bench-clear manifests.
+    """Convert one or more audit folders → bench-clear manifests.
 
     `src_root` can be either:
-    - A multi-audit folder (the usual EVMBench `audits/` layout) — every
+    - A multi-audit folder (the typical `audits/` layout) — every
       subdirectory containing an audit.yaml / config.yaml is converted.
     - A single audit directory itself (config.yaml directly under src_root)
       — only that one is converted. Use this when you want to import a

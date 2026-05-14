@@ -4,7 +4,7 @@
 구성됩니다. 이 문서는 그런 문제 하나를 처음부터 작성하는 절차입니다.
 
 > 외부 incident을 import하는 워크플로우는 `adding_a_task.md` 참고.
-> ClaraHacks / EVMBench 변환기는 fixture 생성용 (`data/tasks/_fixtures/`)
+> 외부 데이터셋 변환기들은 fixture 생성용 (`data/tasks/_fixtures/`)
 > 이지 실 평가용 task가 아닙니다.
 
 ---

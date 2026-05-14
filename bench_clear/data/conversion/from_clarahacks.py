@@ -1,6 +1,6 @@
 """ClaraHacks → bench-clear v4 manifest converter.
 
-Source layout (ReEVMBench clarahacks dataset):
+Source layout (clarahacks dataset):
 
     <clarahacks_root>/
     ├── id_map.tsv                                (optional — incident URLs)
@@ -325,7 +325,7 @@ def convert_directory(
     """Walk src_root/clarahacks/ch-XXXX/ and write bench-clear manifests.
 
     Args:
-        src_root: ReEVMBench clarahacks root (contains `clarahacks/` and `id_map.tsv`).
+        src_root: clarahacks dataset root (contains `clarahacks/` and `id_map.tsv`).
         dst_root: bench-clear `data/tasks/` directory.
         only: optional incident_id allow-list.
     """

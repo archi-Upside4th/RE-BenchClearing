@@ -3,7 +3,7 @@ task_type: null
 author: null
 version: null
 source:
-  platform: EVMBench
+  platform: audit-dataset
   report_link: null
   commit_sha: null
 target:

@@ -118,8 +118,8 @@ patch_spec:
 
 | Source | CLI | Notes |
 |---|---|---|
-| ClaraHacks (ReEVMBench) | `bench-clear convert-clarahacks --src <root>` | 27 ch-XXXX manifests in `data/tasks/` |
-| EVMBench (Frontier Evals) | `bench-clear convert-evmbench --src <audits-dir>` | reads `patch_path_mapping` for real file paths; 41/41 audits validated |
+| ClaraHacks dataset | `bench-clear convert-clarahacks --src <root>` | per-incident manifests in `data/tasks/_fixtures/clarahacks/` |
+| External audit dataset | `bench-clear convert-audit-dataset --src <audits-dir>` | reads `patch_path_mapping` for real file paths; copies the source tree into `<task_dir>/code/` |
 
 ## Variant / negative generators
 

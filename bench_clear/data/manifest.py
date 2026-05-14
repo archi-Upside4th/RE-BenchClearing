@@ -1,7 +1,4 @@
-"""Task manifest pydantic v2 models — single source of truth for dataset entries.
-
-Loosely inspired by EVMBench `audit.py` field layout; field set is our own design (v4).
-"""
+"""Task manifest pydantic v2 models — single source of truth for dataset entries."""
 
 from __future__ import annotations
 
@@ -23,7 +20,7 @@ class SourceMeta(BaseModel):
     """Where the task originally came from."""
 
     model_config = ConfigDict(extra="forbid")
-    platform: str  # e.g. "EVMBench", "ClaraHacks", "Code4rena", "Manual"
+    platform: str  # e.g. "audit-dataset", "ClaraHacks", "Code4rena", "Manual"
     report_link: str | None = None
     commit_sha: str | None = None  # original source SHA when imported from another repo
 

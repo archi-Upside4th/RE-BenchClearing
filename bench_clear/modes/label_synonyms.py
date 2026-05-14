@@ -23,8 +23,8 @@ Design choices:
   a unit test.
 
 The taxonomy below covers the smart-contract vulnerability classes that
-appear across ClaraHacks (ReEVMBench), Code4rena / Sherlock H-severity
-findings, and the SWC registry — roughly 50 groups, ~200 phrasings.
+appear across ClaraHacks, Code4rena / Sherlock H-severity findings, and
+the SWC registry — roughly 50 groups, ~200 phrasings.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Smoke tests for dataset conversion (EVMBench-shape + ClaraHacks-shape)."""
+"""Smoke tests for dataset conversion (audit-dataset shape + ClaraHacks shape)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,10 @@ from pathlib import Path
 
 import yaml
 
+from bench_clear.data.conversion.from_audit_dataset import (
+    convert_directory as conv_audit,
+)
 from bench_clear.data.conversion.from_clarahacks import convert_directory as conv_clara
-from bench_clear.data.conversion.from_evmbench import convert_directory as conv_evm
 from bench_clear.data.manifest import load_manifest
 
 
@@ -23,15 +25,15 @@ def _write(p: Path, content: str | dict) -> None:
         p.write_text(content)
 
 
-def test_evmbench_converter_smoke(tmp_path: Path) -> None:
-    """Synthetic EVMBench audits/ dir → 1 manifest."""
+def test_audit_dataset_converter_smoke(tmp_path: Path) -> None:
+    """Synthetic audits/ dir → 1 manifest."""
 
     src = tmp_path / "audits"
-    audit = src / "evm-sample"
+    audit = src / "demo-sample"
     _write(
         audit / "audit.yaml",
         {
-            "id": "evm-sample",
+            "id": "demo-sample",
             "project": "DemoProtocol",
             "chain": "Ethereum",
             "impact_type": "fund_loss",
@@ -48,11 +50,11 @@ def test_evmbench_converter_smoke(tmp_path: Path) -> None:
         },
     )
     dst = tmp_path / "tasks"
-    written = conv_evm(src, dst, source_commit="deadbeef")
+    written = conv_audit(src, dst, source_commit="deadbeef")
     assert len(written) == 1
     m = load_manifest(written[0])
-    assert m.incident_id == "evm-sample"
-    assert m.source.platform == "EVMBench"
+    assert m.incident_id == "demo-sample"
+    assert m.source.platform == "audit-dataset"
     assert m.source.commit_sha == "deadbeef"
     assert m.vulnerability is not None
     assert m.vulnerability.must_identify[0].pattern_label == "cross-function-reentrancy"
