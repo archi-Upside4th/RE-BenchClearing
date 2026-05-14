@@ -203,8 +203,12 @@ class Container:
 
     async def cleanup(self) -> None:
         if self._container is not None:
-            try:
+            # Graceful stop first (SIGTERM, 10s wait) so the agent can
+            # flush its file handles before the SIGKILL fallback —
+            # `remove(force=True)` alone goes straight to SIGKILL and
+            # can leave half-written files on shared mounts.
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(self._container.stop, timeout=10)
+            with contextlib.suppress(Exception):
                 await asyncio.to_thread(self._container.remove, force=True)
-            except Exception:
-                pass
             self._container = None

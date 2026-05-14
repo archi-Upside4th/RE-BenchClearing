@@ -38,7 +38,19 @@ except Exception:  # pragma: no cover
 
 
 def _free_port() -> int:
+    """Find an ephemeral free port on 127.0.0.1.
+
+    There's an unavoidable TOCTOU window between us closing the probe
+    socket and docker actually publishing the port: another process can
+    grab the port in between. The reaper-level fix is to keep the docker
+    `containers.run` call resilient to "port already in use" — but at
+    minimum, set SO_REUSEPORT/SO_REUSEADDR on the probe so we don't get
+    a TIME_WAIT collision on rapid batch runs, and let the kernel pick
+    a port we know the OS just released.
+    """
+
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
@@ -164,6 +176,8 @@ class BlockedNetwork:
         # 2. squid sidecar — start on the agent (internal) network so its
         # `squid` alias resolves there, then *also* attach the egress network
         # so it can reach the outside world.
+        # _free_port() probes then closes, so there's a TOCTOU window;
+        # retry a small number of times if docker reports the port busy.
         self.host_port = _free_port()
         port_bindings = {"8084/tcp": (self.host_bind, self.host_port)}
         # Mount read-only: the entrypoint now renders squid.conf into a
@@ -173,40 +187,65 @@ class BlockedNetwork:
         volumes = {
             str(self.allowlist_dir.resolve()): {"bind": "/etc/squid", "mode": "ro"},
         }
-        self._squid = await asyncio.to_thread(
-            self._client.containers.run,
-            self.squid_image,
-            name=f"squid-{self.run_id}",
-            detach=True,
-            network=self.network_name,
-            ports=port_bindings,
-            volumes=volumes,
-            # Resource caps + capability drop: same as
-            # bench_clear.core.container.RunNetwork.
-            mem_limit="512m",
-            nano_cpus=1_000_000_000,  # 1 vCPU
-            pids_limit=256,
-            cap_drop=["ALL"],
-            cap_add=["NET_BIND_SERVICE"],
-            labels={
-                "bench_clear": "1",
-                "run_id": self.run_id,
-                "bench-clear-role": "squid",
-            },
+        last_exc: Exception | None = None
+        for _attempt in range(3):
+            try:
+                self._squid = await asyncio.to_thread(
+                    self._client.containers.run,
+                    self.squid_image,
+                    name=f"squid-{self.run_id}",
+                    detach=True,
+                    network=self.network_name,
+                    ports=port_bindings,
+                    volumes=volumes,
+                    # Resource caps + capability drop: same as
+                    # bench_clear.core.container.RunNetwork.
+                    mem_limit="512m",
+                    nano_cpus=1_000_000_000,  # 1 vCPU
+                    pids_limit=256,
+                    cap_drop=["ALL"],
+                    cap_add=["NET_BIND_SERVICE"],
+                    labels={
+                        "bench_clear": "1",
+                        "run_id": self.run_id,
+                        "bench-clear-role": "squid",
+                    },
+                )
+                break
+            except Exception as e:  # noqa: BLE001 — docker exception types vary
+                last_exc = e
+                # Only retry on port-bind collisions; other failures (image
+                # missing, daemon error) are not transient.
+                msg = str(e).lower()
+                if "port is already allocated" not in msg and "bind" not in msg:
+                    raise
+                self.host_port = _free_port()
+                port_bindings = {"8084/tcp": (self.host_bind, self.host_port)}
+        else:
+            assert last_exc is not None
+            raise last_exc
+        # Reconnect on agent-net with alias=squid. If the reconnect fails,
+        # squid is unreachable on the agent network and every subsequent
+        # agent call goes straight to a connection error — but the harness
+        # would treat it as an agent failure. Surface the misconfig
+        # explicitly so the outer setup() teardown wrapper cleans up.
+        await asyncio.to_thread(
+            self._client.api.disconnect_container_from_network,
+            self._squid.id,
+            self.network_name,
         )
-        # Reconnect on agent-net with alias=squid
-        with contextlib.suppress(Exception):
-            await asyncio.to_thread(
-                self._client.api.disconnect_container_from_network,
-                self._squid.id,
-                self.network_name,
-            )
+        try:
             await asyncio.to_thread(
                 self._client.api.connect_container_to_network,
                 self._squid.id,
                 self.network_name,
                 aliases=["squid"],
             )
+        except Exception as e:  # noqa: BLE001
+            raise DockerDaemonUnavailable(
+                f"failed to reconnect squid on agent network with "
+                f"alias=squid: {e}"
+            ) from e
         # Attach squid to the egress bridge so it has a path to the internet.
         if self.egress_mode == "strict" and self._egress_network is not None:
             with contextlib.suppress(Exception):

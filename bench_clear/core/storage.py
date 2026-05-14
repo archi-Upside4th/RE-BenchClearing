@@ -6,6 +6,7 @@ No SQLite index — we keep things simple and re-derive views via pandas on dema
 from __future__ import annotations
 
 import json
+import os
 import threading
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
@@ -15,6 +16,28 @@ from typing import Any
 from filelock import FileLock
 
 _DEFAULT_BASE = Path("runs/jsonl")
+
+
+def _json_default(obj: Any) -> Any:
+    """Coerce non-JSON-native objects to strings.
+
+    Without this, payloads carrying `Path`, `datetime`, `Decimal`, or numpy
+    scalars (which agents often inject via metadata) raise `TypeError`
+    inside `json.dumps`, so `write_event` aborts mid-event with no
+    `run_end` and no diagnostic. `str(obj)` is the least surprising
+    fallback for diagnostics; downstream readers were already tolerant.
+    """
+
+    if isinstance(obj, Path):
+        return str(obj)
+    if hasattr(obj, "isoformat"):  # datetime / date
+        return obj.isoformat()
+    if hasattr(obj, "item"):  # numpy scalar
+        try:
+            return obj.item()
+        except Exception:  # noqa: BLE001
+            pass
+    return str(obj)
 
 
 class JsonlWriter:
@@ -29,7 +52,19 @@ class JsonlWriter:
         self._tlock = threading.Lock()
 
     def write_event(self, event_type: str, payload: dict[str, Any]) -> None:
-        """Append one event. Adds ts (UTC ISO 8601) and run_id automatically."""
+        """Append one event. Adds ts (UTC ISO 8601) and run_id automatically.
+
+        Durability: each line is flushed + fsync'd before the file handle
+        closes. This widens the SIGKILL window slightly but guarantees the
+        line is on disk before the next event runs — important for crash
+        debugging (otherwise the page cache loses the tail and the run
+        appears to have completed earlier than it did).
+
+        Serialization: non-JSON-native payload values (Path, datetime,
+        numpy scalars) are coerced to strings via `_json_default` so a
+        rogue value doesn't crash the writer and leave the run with no
+        `run_end` marker.
+        """
 
         record = {
             "ts": datetime.now(UTC).isoformat(),
@@ -37,10 +72,17 @@ class JsonlWriter:
             "event_type": event_type,
             "payload": payload,
         }
-        line = json.dumps(record, ensure_ascii=False) + "\n"
+        line = (
+            json.dumps(record, ensure_ascii=False, default=_json_default) + "\n"
+        )
         with self._tlock, self._lock:
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(line)
+                f.flush()
+                # fsync can be expensive on some filesystems; bench-clear
+                # writes O(10) events per run so the cost is negligible
+                # relative to LLM calls.
+                os.fsync(f.fileno())
 
 
 def read_run(run_id: str, *, base_dir: Path | str | None = None) -> Iterator[dict[str, Any]]:

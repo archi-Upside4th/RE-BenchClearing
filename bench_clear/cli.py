@@ -329,7 +329,7 @@ def run(
                 tempfile.mkdtemp(prefix=f"bench-clear-allowlist-{rid}-")
             )
             render_allowlist_dir(Path("configs/proxy_allowlist.yaml"), allowlist_dir)
-            try:
+            try:  # outer try: tempdir cleanup
                 bn = BlockedNetwork(run_id=rid, allowlist_dir=allowlist_dir)
                 async with bn as proxy_url:
                     writer.write_event(
@@ -390,6 +390,13 @@ def run(
                     err=True,
                 )
                 raise typer.Exit(code=3) from e
+            finally:
+                # Always clean up the rendered allowlist dir. Previously this
+                # leaked one bench-clear-allowlist-<rid>-* tempdir per run
+                # under $TMPDIR — harmless but accumulated indefinitely.
+                import shutil as _shutil
+                with contextlib.suppress(Exception):
+                    _shutil.rmtree(allowlist_dir, ignore_errors=True)
         else:
             return await agent_cls().run(t, mode, ctx)
 
