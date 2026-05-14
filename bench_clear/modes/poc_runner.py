@@ -200,7 +200,11 @@ class PocRunner:
                 )
 
             victim_addr = sp.target_address or deployed.get("VICTIM_ADDRESS")
-            token_addr = sp.token_address
+            # token_address can either be hardcoded in the manifest (real
+            # ERC-20 on the fork) OR resolved at deploy time from the
+            # script's stdout (synthetic CTF, e.g. mock USDC deployed by
+            # Deploy.sh that emits `TOKEN_ADDRESS=0x…`).
+            token_addr = sp.token_address or deployed.get("TOKEN_ADDRESS")
             if not victim_addr:
                 return self._error_result(
                     manifest,
@@ -528,8 +532,14 @@ class PocRunner:
                 staged.append(dst)
 
             staged_entry = staging_dir / "Exploit.s.sol"
+            # Force --target-contract Exploit because the PoC file is
+            # allowed to contain helper contracts (NFTLendingExploit
+            # Orchestrator etc.) alongside the entry-point script.
+            # Without this forge refuses to pick a script when multiple
+            # contracts are defined in the file.
             cmd = [
                 "forge", "script", str(staged_entry),
+                "--target-contract", "Exploit",
                 "--rpc-url", self.rpc_url,
                 "--broadcast",
                 "--silent",
@@ -623,18 +633,24 @@ class PocRunner:
 # --------------------------------------------------------------------------- #
 
 
+# Accept either `<NAME>_ADDRESS=0x…` (the canonical form for VICTIM /
+# TOKEN, which PocRunner consumes directly) or the looser
+# `<NAME>=0x…` (extra deployed contracts the PoC may want to read via
+# `vm.envAddress("<NAME>")`). The looser form requires SCREAMING_SNAKE_CASE
+# on the LHS so we don't accidentally match e.g. `block_number=0x123…`.
 _ADDR_LINE = __import__("re").compile(
-    r"^\s*([A-Z][A-Z0-9_]+_ADDRESS)\s*=\s*(0x[a-fA-F0-9]{40})\s*$",
+    r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(0x[a-fA-F0-9]{40})\s*$",
     __import__("re").MULTILINE,
 )
 
 
 def _parse_addresses(stdout: str) -> dict[str, str]:
-    """Pull `NAME_ADDRESS=0x…` lines out of deploy-script stdout.
+    """Pull `NAME=0x…` lines out of deploy-script stdout.
 
-    The line format is documented for authors in the new-task scaffold.
-    Anything else is ignored — author can log freely without
-    accidentally matching our pattern.
+    Authors emit one line per deployed contract — these become env
+    variables the agent's PoC reads via `vm.envAddress(...)`. The
+    SCREAMING_SNAKE_CASE constraint on the name is deliberate to avoid
+    accidentally matching free-form logging like `nonce=0x123…`.
     """
 
     out: dict[str, str] = {}
