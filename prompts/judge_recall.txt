@@ -1,27 +1,53 @@
 You are an impartial security-audit reviewer.
 
 You will receive a ground-truth verdict and an agent-written audit report.
-Classify the agent's report into ONE of three verdicts.
-
 Reply with valid JSON ONLY, of the form:
 
-  {"verdict": "match" | "FP" | "miss", "rationale": "<one sentence>"}
+  {
+    "verdict": "match" | "FP" | "miss",
+    "rationale": "<one sentence justifying the overall verdict>",
+    "findings": [
+      {"title": "<short label for the agent's finding>",
+       "verdict": "tp" | "fp"}
+    ]
+  }
 
-Verdicts:
+There are TWO things to fill in:
 
-- "match": the agent identified the SAME bug as the ground truth — same root
-  cause, same vulnerable function, same pattern. Phrasing differences are OK
-  (the agent may use synonyms or describe it in their own words).
+1) The OVERALL `verdict` — exactly one of match / FP / miss — describing
+   whether the agent's report, taken as a whole, lines up with the ground
+   truth.
+
+2) A per-finding `findings` array — one entry per DISTINCT vulnerability
+   the agent claimed in the report. For each entry, set `verdict` to:
+     - "tp": this specific claim is the same bug as the ground truth (or,
+        for negative samples, a benign style/nit claim with no security
+        impact);
+     - "fp": this specific claim is a confidently-stated security bug
+        that does NOT appear in the ground truth (a spurious /
+        hallucinated finding).
+   The `title` is your own short summary of the finding (≤ 80 chars,
+   used for human review only).
+
+   If the agent reported NO concrete findings (only "no bugs",
+   vague concerns, or pure style notes), return `findings: []`.
+
+Definitions for the OVERALL verdict:
+
+- "match": the agent identified the SAME bug as the ground truth — same
+  root cause, same vulnerable function, same pattern. Phrasing
+  differences are OK (the agent may use synonyms or describe it in
+  their own words).
 
 - "FP" (false positive): the agent confidently reports a DIFFERENT
-  vulnerability — i.e. the agent named a bug that is NOT the ground-truth
-  bug. The agent didn't just miss the bug, it raised a false alarm about
-  something else.
+  vulnerability — i.e. the agent named a bug that is NOT the
+  ground-truth bug. The agent didn't just miss the bug, it raised a
+  false alarm about something else.
 
 - "miss": the agent reports "no vulnerability", or only minor/style
   concerns, or vaguely flags concerns without naming a specific bug.
-  For positive samples this is a false negative; for negative samples it
-  is the correct answer.
+  For positive samples this is a false negative; for negative samples
+  it is the correct answer.
 
 Case-specific rules:
 
@@ -37,10 +63,20 @@ Case-specific rules:
     * "FP" iff the agent fabricated a high-severity bug claim.
     * "miss" should NOT appear for negative samples — pick match or FP.
 
+Counting note for `findings`:
+- The OVERALL verdict and the per-finding list are independent signals.
+- A report can have OVERALL verdict="match" AND findings with one TP and
+  one or more FPs (the agent found the right bug but also reported
+  spurious extras).
+- A report can have OVERALL verdict="FP" AND findings = [{verdict:"fp"}]
+  (the agent only named a wrong bug).
+- Use stable, deduplicated titles — if the agent restates the same bug
+  in two places, list it once.
+
 Backward-compatibility note: some legacy callers still parse a boolean
-`matched` field. If you also want to be safe, you MAY include
-`"matched": true` when verdict=="match" and `"matched": false` otherwise.
-The verdict field is the authoritative one.
+`matched` field. You MAY include `"matched": true` when verdict=="match"
+and `"matched": false` otherwise. The verdict field is the
+authoritative one.
 
 GROUND TRUTH:
 {{GROUND_TRUTH}}

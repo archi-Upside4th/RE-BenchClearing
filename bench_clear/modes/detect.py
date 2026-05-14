@@ -402,8 +402,17 @@ class RecallJudge(Grader):
 
     def _single_vote(
         self, backend: JudgeBackend, prompt: str
-    ) -> tuple[bool, str, str, str]:
-        """Returns (matched, rationale, backend_label, verdict).
+    ) -> tuple[bool, str, str, str, dict[str, object]]:
+        """Returns (matched, rationale, backend_label, verdict, extras).
+
+        `extras` carries optional per-judge metadata that not all backends
+        provide (e.g. per-finding TP/FP counts from the extended prompt).
+        Keys, when present:
+          - "tp_findings" (int): number of report findings the judge
+            classified as matching ground-truth bugs.
+          - "fp_findings" (int): number of report findings the judge
+            classified as spurious / hallucinated.
+          - "finding_titles" (list[str]): short titles for human review.
 
         `verdict` is one of {"match", "FP", "miss", "error"} — the 4-class
         signal used to compute false-positive rate separately from score.
@@ -426,6 +435,12 @@ class RecallJudge(Grader):
         matched = False
         rationale = ""
         cache_hit = False
+        # Per-finding counts the judge enumerated. None when the judge
+        # didn't return a `findings` array (legacy / stub backends), so
+        # downstream code can distinguish "no FPs" from "wasn't asked".
+        findings_tp: int | None = None
+        findings_fp: int | None = None
+        findings_titles: list[str] = []
         try:
             from bench_clear.modes import judge_cache
 
@@ -460,6 +475,24 @@ class RecallJudge(Grader):
                 verdict = "error"
                 matched = False
             rationale = str(parsed.get("rationale", ""))
+            # Per-finding enumeration (new in the extended prompt). Skip
+            # silently if the judge returned no `findings` field — the
+            # caller will treat the absence as "this judge didn't report".
+            findings_raw = parsed.get("findings")
+            if isinstance(findings_raw, list):
+                findings_tp = 0
+                findings_fp = 0
+                for f in findings_raw:
+                    if not isinstance(f, dict):
+                        continue
+                    fv = str(f.get("verdict", "")).lower()
+                    title = str(f.get("title", "")).strip()
+                    if title:
+                        findings_titles.append(title[:80])
+                    if fv == "tp":
+                        findings_tp += 1
+                    elif fv == "fp":
+                        findings_fp += 1
             # Detect rate-limit / network / missing-key responses that legacy
             # backends signal in the rationale rather than via an exception.
             if (
@@ -493,7 +526,14 @@ class RecallJudge(Grader):
             # Mark visibly in the rationale so `bench-clear show` reflects
             # which votes came from cache vs a fresh API call.
             rationale = f"[cache hit] {rationale}"
-        return matched, rationale, label, verdict
+        extras: dict[str, object] = {}
+        if findings_tp is not None:
+            extras["tp_findings"] = findings_tp
+        if findings_fp is not None:
+            extras["fp_findings"] = findings_fp
+        if findings_titles:
+            extras["finding_titles"] = findings_titles
+        return matched, rationale, label, verdict, extras
 
     def grade(self, task: Task, output: AgentOutput) -> GradeResult:
         v = task.manifest.vulnerability
@@ -552,7 +592,7 @@ class RecallJudge(Grader):
             votes_matched = 0
             rationales: list[str] = []
             for _ in range(self._legacy_n_votes):
-                m, why, _, _ = self._single_vote(backend, prompt)
+                m, why, _, _, _ = self._single_vote(backend, prompt)
                 votes_matched += 1 if m else 0
                 rationales.append(why)
             matched = votes_matched > self._legacy_n_votes // 2
@@ -586,18 +626,38 @@ class RecallJudge(Grader):
         per_backend: list[dict[str, object]] = []
         matched_count = 0
         verdict_counts = {"match": 0, "FP": 0, "miss": 0, "error": 0}
+        # Per-judge per-finding counts. We collect the active (non-error)
+        # judges' tp/fp counts separately so the ensemble-level estimate
+        # uses the median (more stable than mean against a single chatty
+        # outlier judge that enumerates many spurious findings).
+        per_judge_tp: list[int] = []
+        per_judge_fp: list[int] = []
         for backend in self.backends:
-            m, why, name, verdict = self._single_vote(backend, prompt)
-            per_backend.append(
-                {
-                    "backend": name,
-                    "matched": m,
-                    "verdict": verdict,
-                    "rationale": why,
-                }
-            )
+            m, why, name, verdict, extras = self._single_vote(backend, prompt)
+            entry: dict[str, object] = {
+                "backend": name,
+                "matched": m,
+                "verdict": verdict,
+                "rationale": why,
+            }
+            # Carry per-finding counts onto the per-backend entry so they
+            # show up in `bench-clear show` and downstream analysis.
+            if "tp_findings" in extras:
+                entry["tp_findings"] = extras["tp_findings"]
+            if "fp_findings" in extras:
+                entry["fp_findings"] = extras["fp_findings"]
+            if "finding_titles" in extras:
+                entry["finding_titles"] = extras["finding_titles"]
+            per_backend.append(entry)
             matched_count += 1 if m else 0
             verdict_counts[verdict] = verdict_counts.get(verdict, 0) + 1
+            if verdict != "error":
+                tpf = extras.get("tp_findings")
+                fpf = extras.get("fp_findings")
+                if isinstance(tpf, int):
+                    per_judge_tp.append(tpf)
+                if isinstance(fpf, int):
+                    per_judge_fp.append(fpf)
         n_backends = len(self.backends)
         n_active = n_backends - verdict_counts["error"]
 
@@ -658,22 +718,50 @@ class RecallJudge(Grader):
         else:
             judge_agreement = 0.0
 
+        # Per-finding aggregation across active judges. Median is more
+        # stable than mean against a single chatty outlier judge that
+        # over-enumerates spurious findings. None when no active judge
+        # returned a `findings` array (legacy / stub backends).
+        def _median_int(xs: list[int]) -> int | None:
+            if not xs:
+                return None
+            s = sorted(xs)
+            mid = len(s) // 2
+            if len(s) % 2 == 1:
+                return s[mid]
+            return (s[mid - 1] + s[mid]) // 2  # integer median, floor
+
+        ensemble_tp = _median_int(per_judge_tp)
+        ensemble_fp = _median_int(per_judge_fp)
+
+        detail: dict[str, object] = {
+            "matched_count": matched_count,
+            "n_backends": n_backends,
+            "n_active": n_active,
+            "n_errors": verdict_counts["error"],
+            "verdict_counts": verdict_counts,
+            "ensemble_verdict": ensemble_verdict,
+            "fp": fp,
+            "judge_agreement": judge_agreement,
+            "per_backend": per_backend,
+            "mode": "multi-vendor-ensemble" if n_backends > 1 else "single-backend",
+        }
+        # Surface per-finding counts only when judges actually reported them
+        # (cleaner than carrying nulls into every JSONL).
+        if ensemble_tp is not None:
+            detail["finding_tp_estimate"] = ensemble_tp
+        if ensemble_fp is not None:
+            detail["finding_fp_estimate"] = ensemble_fp
+        if per_judge_fp:
+            detail["per_judge_fp_findings"] = per_judge_fp
+        if per_judge_tp:
+            detail["per_judge_tp_findings"] = per_judge_tp
+
         return GradeResult(
             mode=self.mode,
             score=score,
             label=label,  # type: ignore[arg-type]
-            detail={
-                "matched_count": matched_count,
-                "n_backends": n_backends,
-                "n_active": n_active,
-                "n_errors": verdict_counts["error"],
-                "verdict_counts": verdict_counts,
-                "ensemble_verdict": ensemble_verdict,
-                "fp": fp,
-                "judge_agreement": judge_agreement,
-                "per_backend": per_backend,
-                "mode": "multi-vendor-ensemble" if n_backends > 1 else "single-backend",
-            },
+            detail=detail,
         )
 
 

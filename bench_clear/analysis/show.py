@@ -71,6 +71,11 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         # judge prompt to enumerate report findings — left as a TODO.)
         "tp_findings": None,
         "fn_findings": None,
+        # Judge-derived FP-findings estimate (median across active judges
+        # of the per-judge enumeration in their `findings` arrays). Only
+        # populated when the prompt+judge round-trip actually returns one
+        # — older runs / stub backends won't have it.
+        "fp_findings_estimate": None,
     }
     for e in events:
         t = e.get("event_type")
@@ -124,6 +129,11 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             out["verdict_counts"] = d.get("verdict_counts")
             out["ensemble_verdict"] = d.get("ensemble_verdict")
             out["fp"] = d.get("fp")
+            # Per-finding FP estimate from the judge ensemble (only present
+            # in runs where the extended prompt round-tripped successfully).
+            fp_est = d.get("finding_fp_estimate")
+            if isinstance(fp_est, int):
+                out["fp_findings_estimate"] = fp_est
     return out
 
 
@@ -216,25 +226,37 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
                 "error": "dim",
             }.get(ev, "white")
             grade.add_row("outcome", f"[{color}]{ev}[/{color}]")
-        # Per-finding TP / FN — what the user actually wants to know:
-        # how many ground-truth claims the agent's report covered vs missed.
-        # These come from the deterministic ClaimMatch layer (file + function
-        # name + negation guard) so they're concrete numbers, not "yes/no".
-        # We don't show an FP-findings count yet; that requires the LLM
-        # judge to enumerate report findings, which is on the roadmap.
+        # Per-finding counts in the agent's audit report.
+        #   TP = ground-truth claims the agent hit
+        #        (deterministic ClaimMatch — exact)
+        #   FN = ground-truth claims the agent missed
+        #        (deterministic ClaimMatch — exact)
+        #   FP = spurious findings the agent claimed that aren't real
+        #        (LLM judge ensemble median — estimate, marked with ~)
+        # FP requires the judge prompt to enumerate findings, so older
+        # runs / stub backends won't have it. We display "FP=?" in that
+        # case so the user knows the column wasn't measurable.
         tp = s.get("tp_findings")
         fn = s.get("fn_findings")
-        if tp is not None or fn is not None:
+        fp_est = s.get("fp_findings_estimate")
+        if tp is not None or fn is not None or fp_est is not None:
             tp_v = tp if tp is not None else 0
             fn_v = fn if fn is not None else 0
-            total = tp_v + fn_v
+            total_required = tp_v + fn_v
             tp_color = "green" if tp_v > 0 else "dim"
             fn_color = "red" if fn_v > 0 else "dim"
+            if fp_est is None:
+                fp_str = "[dim]FP=?[/dim]"
+            else:
+                fp_color = "magenta" if fp_est > 0 else "dim"
+                # Tilde marks it as a judge-ensemble estimate, not exact.
+                fp_str = f"[{fp_color}]FP≈{fp_est}[/{fp_color}]"
             grade.add_row(
-                "findings (TP / FN)",
+                "findings (TP / FP / FN)",
                 f"[{tp_color}]TP={tp_v}[/{tp_color}]  "
+                f"{fp_str}  "
                 f"[{fn_color}]FN={fn_v}[/{fn_color}]  "
-                f"[dim](of {total} required)[/dim]",
+                f"[dim](of {total_required} required)[/dim]",
             )
         # The run-level FP flag (was the ensemble verdict an "FP"?) is
         # still useful as a calibration signal, but it's a property of
@@ -266,6 +288,13 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         votes = Table(title="Judge votes", header_style="bold")
         votes.add_column("model", style="cyan", no_wrap=False)
         votes.add_column("verdict", justify="center")
+        # Per-finding counts (only meaningful for the new extended prompt).
+        # Hide the column entirely if no judge in this run reported them.
+        has_findings = any(
+            "tp_findings" in b or "fp_findings" in b for b in s["per_backend"]
+        )
+        if has_findings:
+            votes.add_column("TP/FP", justify="center")
         votes.add_column("reason", overflow="fold")
         for b in s["per_backend"]:
             verdict = b.get("verdict")
@@ -283,11 +312,18 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
                 # legacy: only matched bool available
                 color = "green" if matched else "red"
                 verdict_str = f"[{color}]{matched!s}[/{color}]"
-            votes.add_row(
+            row: list[str] = [
                 str(b.get("backend") or ""),
                 verdict_str,
-                str(b.get("rationale") or "")[:300],
-            )
+            ]
+            if has_findings:
+                tpf = b.get("tp_findings")
+                fpf = b.get("fp_findings")
+                tpf_s = str(tpf) if isinstance(tpf, int) else "—"
+                fpf_s = str(fpf) if isinstance(fpf, int) else "—"
+                row.append(f"{tpf_s}/{fpf_s}")
+            row.append(str(b.get("rationale") or "")[:300])
+            votes.add_row(*row)
         console.print()
         console.print(votes)
 
