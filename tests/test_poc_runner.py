@@ -211,6 +211,25 @@ def test_run_rejects_poc_with_cheat_codes(tmp_path: Path) -> None:
     assert any("vm.deal" in v for v in result.outcome.cheatcode_violations)
 
 
+def test_run_poc_returns_no_poc_when_exploit_file_missing(tmp_path: Path) -> None:
+    """If the agent never wrote /workspace/poc/Exploit.s.sol, the
+    `_run_poc` step returns the `no_poc` status — distinct from
+    `reverted`, which means a PoC file existed but failed on-chain."""
+
+    poc_dir = tmp_path / "poc"
+    poc_dir.mkdir()
+    # Deliberately no Exploit.s.sol in poc_dir.
+    runner = _make_runner()
+    status, stdout, stderr, gas = runner._run_poc(
+        task_dir=tmp_path,
+        poc_dir=poc_dir,
+        env_extra={},
+    )
+    assert status == "no_poc"
+    assert gas is None
+    assert "missing" in stderr
+
+
 def test_run_missing_exploit_setup_returns_error(tmp_path: Path) -> None:
     """A manifest without exploit_setup can't be PoC-graded — but the
     failure must come back as label=error, not crash the runner."""

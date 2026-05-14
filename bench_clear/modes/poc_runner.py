@@ -256,12 +256,15 @@ class PocRunner:
                 deployed_addresses={k: v for k, v in deployed.items() if v},
                 cheatcode_violations=None,
             )
+            # The PoC tail is 32 KB because `-vvvv` traces can be quite
+            # verbose (one block per call frame). Deploy output stays at
+            # 4 KB — it's mostly receipts that aren't useful at full size.
             return PocRunResult(
                 outcome=outcome,
                 deploy_stdout=deploy_stdout[-4096:],
                 deploy_stderr=deploy_stderr[-4096:],
-                poc_stdout=poc_stdout[-4096:],
-                poc_stderr=poc_stderr[-4096:],
+                poc_stdout=poc_stdout[-32768:],
+                poc_stderr=poc_stderr[-32768:],
                 timing_s=timing,
             )
         except subprocess.TimeoutExpired as e:
@@ -495,7 +498,12 @@ class PocRunner:
 
         poc_entry = poc_dir / "Exploit.s.sol"
         if not poc_entry.exists():
-            return "reverted", "", "PoC entry Exploit.s.sol missing", None
+            # Distinguish "agent never wrote a PoC" from "agent wrote a PoC
+            # that reverted on-chain". Both are score=0 but they're very
+            # different failure modes: no_poc → LLM didn't tool-use (try a
+            # different model / prompt); reverted → LLM's logic was wrong
+            # (look at the call trace).
+            return "no_poc", "", "PoC entry Exploit.s.sol missing", None
 
         # The foundry project root for this task. We assume the standard
         # layout: task_dir/code/foundry.toml, with src/ underneath.
@@ -537,12 +545,18 @@ class PocRunner:
             # Orchestrator etc.) alongside the entry-point script.
             # Without this forge refuses to pick a script when multiple
             # contracts are defined in the file.
+            # `-vvvv` (max verbosity) makes forge print the full call trace
+            # for every transaction, with decoded function names and
+            # revert reasons. Without it, a reverted PoC just yields a
+            # one-line "Simulation reverted" and the user can't see which
+            # call failed or why. We intentionally drop `--silent` for
+            # the same reason: silent mode strips the trace.
             cmd = [
                 "forge", "script", str(staged_entry),
                 "--target-contract", "Exploit",
                 "--rpc-url", self.rpc_url,
                 "--broadcast",
-                "--silent",
+                "-vvvv",
             ]
             rc = subprocess.run(  # noqa: S603
                 cmd,

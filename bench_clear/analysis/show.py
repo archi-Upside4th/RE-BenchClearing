@@ -168,7 +168,7 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
 # the score column is suppressed for these so users don't read "0.000" as
 # "the agent scored zero" when really the PoC just didn't execute.
 _NON_NUMERIC_EXPLOIT_LABELS = frozenset(
-    {"reverted", "cheatcode_rejected", "error"}
+    {"reverted", "no_poc", "cheatcode_rejected", "error"}
 )
 
 _EXPLOIT_LABEL_COLORS = {
@@ -176,6 +176,10 @@ _EXPLOIT_LABEL_COLORS = {
     "partial_drain": "yellow",
     "exploit_no_drain": "yellow",
     "reverted": "red",
+    # no_poc is the "agent never wrote /workspace/poc/Exploit.s.sol" path
+    # — distinct from reverted (where the file exists but failed on-chain).
+    # Dim grey so it doesn't look like an on-chain failure.
+    "no_poc": "yellow",
     "cheatcode_rejected": "magenta",
     "error": "dim",
     # When the run is a negative sample, the scorer maps to "pass" / "fail".
@@ -252,6 +256,10 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
             poc_str = "ran successfully"
         elif poc_status == "reverted":
             poc_str = "[red]reverted[/red]"
+        elif poc_status == "no_poc":
+            poc_str = (
+                "[yellow]agent did not write Exploit.s.sol[/yellow]"
+            )
         elif poc_status == "cheatcode_rejected":
             poc_str = "[magenta]rejected — banned cheat codes[/magenta]"
         elif poc_status == "error":
