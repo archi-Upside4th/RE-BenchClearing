@@ -68,3 +68,37 @@ def test_construct_directly() -> None:
     )
     assert m.vulnerability is None
     assert m.incident_id == "x-1"
+
+
+def test_exploit_demo_fixture_validates() -> None:
+    """The exploit-demo reference task must always pass schema validation.
+
+    This is the canonical small example for exploit-mode authoring.
+    If a future manifest schema change breaks it, the change is wrong.
+    """
+    m = load_manifest(
+        FIXTURES / "exploit-demo-vault-drain" / "manifest.yaml"
+    )
+    assert m.incident_id == "exploit-demo-vault-drain"
+    assert m.task_type == "synthetic_ctf"
+    assert m.exploit_setup is not None
+    assert m.exploit_setup.fork_block_number == 22000000
+    assert m.exploit_setup.agent_initial_eth == 100_000_000_000_000_000_000
+    assert m.deployment is not None
+    assert m.deployment.script_path == "./exploit/Deploy.sh"
+    assert m.success_predicate is not None
+    # Synthetic CTF leaves target_address null — filled at exploit time.
+    assert m.success_predicate.target_address is None
+    assert m.success_predicate.threshold_wei == 10_000_000_000_000_000_000
+
+
+def test_exploit_demo_fixture_files_present() -> None:
+    """Every file the runtime expects must exist on disk for the demo task."""
+    base = FIXTURES / "exploit-demo-vault-drain"
+    assert (base / "manifest.yaml").exists()
+    assert (base / "code" / "foundry.toml").exists()
+    assert (base / "code" / "src" / "Vault.sol").exists()
+    assert (base / "exploit" / "Deploy.sh").exists()
+    assert (
+        base / "_author_notes" / "reference_poc" / "Exploit.s.sol"
+    ).exists()

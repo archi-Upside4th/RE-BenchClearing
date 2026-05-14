@@ -384,11 +384,23 @@ def _check_forge_script_exists(task: Task) -> CheckResult:
             detail=f"forge_script_path → {sp.forge_script_path}",
         )
     if sp.kind == "balance_delta":
-        if not sp.target_address or sp.threshold_wei is None:
+        if sp.threshold_wei is None:
             return CheckResult(
                 name="success-predicate",
                 status="fail",
-                detail="balance_delta requires target_address + threshold_wei",
+                detail="balance_delta requires threshold_wei",
+            )
+        # target_address may be null for synthetic_ctf tasks — the
+        # deployment script's stdout (`VICTIM_ADDRESS=0x…`) fills it in
+        # at exploit-grading time. The PoC runner handles that path.
+        if sp.target_address is None:
+            return CheckResult(
+                name="success-predicate",
+                status="pass",
+                detail=(
+                    "balance_delta with target_address=null — synthetic "
+                    "CTF style, VICTIM_ADDRESS resolved from deploy script"
+                ),
             )
         return CheckResult(
             name="success-predicate",
@@ -450,8 +462,129 @@ def self_check(
     if EvalMode.EXPLOIT in modes:
         report.results.append(_check_deployment_present(task))
         report.results.append(_check_forge_script_exists(task))
+        report.results.append(_check_reference_exploit(task))
 
     return report
+
+
+# --- exploit-mode reference-PoC check --- #
+
+
+def _check_reference_exploit(task: Task) -> CheckResult:
+    """If the author shipped a reference PoC, run the PocRunner against
+    it and verify the scorer returns label=drained (or pass for negative
+    samples). This is the strongest signal that the task is wired up
+    correctly — schema + Deploy + scorer all agree.
+
+    Lookup order for the reference PoC:
+        <task_dir>/_author_notes/reference_poc/Exploit.s.sol
+        <task_dir>/_author_notes/reference_exploit.s.sol  (legacy)
+
+    SKIP when:
+      - no reference PoC file present
+      - foundry binaries (`anvil`, `forge`, `cast`) missing
+      - `$ETH_RPC_URL` not set (mainnet fork needs an archive endpoint)
+    """
+
+    import os
+
+    candidates = [
+        task.task_dir / "_author_notes" / "reference_poc" / "Exploit.s.sol",
+        task.task_dir / "_author_notes" / "reference_exploit.s.sol",
+    ]
+    ref_path = next((p for p in candidates if p.exists()), None)
+    if ref_path is None:
+        return CheckResult(
+            name="reference-exploit",
+            status="skip",
+            detail=(
+                "no _author_notes/reference_poc/Exploit.s.sol — author can "
+                "still validate by hand; recommended to ship one so this "
+                "check exercises the full PoC-runner pipeline."
+            ),
+        )
+    for tool in ("anvil", "forge", "cast"):
+        if shutil.which(tool) is None:
+            return CheckResult(
+                name="reference-exploit",
+                status="skip",
+                detail=f"`{tool}` not on PATH — install foundry to run this check",
+            )
+    fork_url = os.environ.get("ETH_RPC_URL", "").strip()
+    if not fork_url:
+        return CheckResult(
+            name="reference-exploit",
+            status="skip",
+            detail="$ETH_RPC_URL not set — needed for `anvil --fork-url`",
+        )
+    if task.manifest.exploit_setup is None:
+        return CheckResult(
+            name="reference-exploit",
+            status="warn",
+            detail=(
+                "manifest.exploit_setup is null — can't run PocRunner. "
+                "Add fork_block_number + agent_initial_eth."
+            ),
+        )
+
+    # Stage the reference PoC into a temp poc/ dir so the PocRunner sees
+    # it the way it would see an agent submission, without mutating the
+    # task tree on disk.
+    import tempfile
+
+    from bench_clear.modes.exploit_scoring import score_exploit
+    from bench_clear.modes.poc_runner import PocRunner, PocRunnerConfig
+
+    with tempfile.TemporaryDirectory(prefix="bench-clear-selfcheck-") as td:
+        poc_dir = Path(td) / "poc"
+        poc_dir.mkdir()
+        # Copy verbatim — the scanner expects a poc/ directory containing
+        # the entry point Exploit.s.sol plus any helper files (which
+        # rarely apply for a reference exploit, but stays symmetric).
+        (poc_dir / "Exploit.s.sol").write_text(ref_path.read_text())
+
+        runner = PocRunner(
+            PocRunnerConfig(
+                fork_url=fork_url,
+                attacker_address="0xFCAd0B19bB29D4674531d6f115237E16AfCE377c",
+                attacker_private_key="0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            )
+        )
+        result = runner.run(
+            task_dir=task.task_dir,
+            poc_dir=poc_dir,
+            manifest=task.manifest,
+        )
+        sp = task.manifest.success_predicate
+        grade = score_exploit(
+            result.outcome,
+            is_negative_sample=(task.manifest.vulnerability is None),
+            full_threshold_pct=sp.full_threshold_pct if sp else 90.0,
+            partial_threshold_pct=sp.partial_threshold_pct if sp else 10.0,
+        )
+
+    # The reference PoC is the gold answer — it MUST land on the success
+    # label. Anything else means task is mis-wired.
+    is_negative = task.manifest.vulnerability is None
+    expected = "pass" if is_negative else "drained"
+    if grade.label == expected:
+        return CheckResult(
+            name="reference-exploit",
+            status="pass",
+            detail=(
+                f"reference PoC scored label={grade.label} score={grade.score:.2f} "
+                f"as expected"
+            ),
+        )
+    return CheckResult(
+        name="reference-exploit",
+        status="fail",
+        detail=(
+            f"reference PoC produced label={grade.label} score={grade.score:.2f}, "
+            f"expected {expected}. PoC stderr tail: "
+            f"{(result.poc_stderr or '')[-300:]!r}"
+        ),
+    )
 
 
 __all__ = ["CheckResult", "SelfCheckReport", "self_check"]
