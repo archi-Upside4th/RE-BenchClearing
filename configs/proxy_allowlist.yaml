@@ -8,6 +8,12 @@ domains:
   - api.openai.com
   - generativelanguage.googleapis.com   # Gemini API only — NOT *.googleapis.com
   - openrouter.ai
+  # Exploit-mode fork RPC providers. Anvil inside the chain-sidecar
+  # routes fork-url HTTP through squid; whitelist only the archive-RPC
+  # hosts the harness actually needs. Add more providers (Infura,
+  # Quicknode, etc.) here when expanding multi-chain coverage.
+  - eth-mainnet.g.alchemy.com
+  - eth-sepolia.g.alchemy.com
 
 # Regex matches for HTTPS SNI only (PCRE).
 # Intentionally empty. The previous entry `.*\.googleapis\.com$` exposed

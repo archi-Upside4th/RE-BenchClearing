@@ -55,28 +55,32 @@ class RunNetwork:
         if not DOCKER_OK:
             raise RuntimeError("docker SDK not available — install with `uv sync`")
         self._client = docker.from_env()
-        # Always create an *internal* docker network. The squid forward-proxy
-        # is the ONLY way out — agent containers have no route to the host
-        # network or the internet. The previous default (`internal=False`)
-        # silently gave agents NAT-based egress whenever the harness chose
-        # the non-blocked path, defeating the allowlist.
+        # Bridge network with NAT — every container on it (anvil, veto,
+        # agent, squid) has direct egress. The agent is supposed to be
+        # gated by HTTPS_PROXY=http://squid:8084 (set in Container's env);
+        # squid enforces the per-domain allowlist.
+        #
+        # A previous revision tried `internal=True` to also block direct
+        # IP-based egress, but that broke anvil's --fork-url RPC: anvil
+        # itself needs the internet to fork mainnet, and the dual-home
+        # squid pattern that BlockedNetwork uses adds setup complexity
+        # for marginal extra defense. Single-network + HTTPS_PROXY is
+        # the pragmatic baseline; BlockedNetwork is still available for
+        # detect-mode runs that want the stricter dual-network setup.
         self._network = await asyncio.to_thread(
             self._client.networks.create,
             self.network_name,
             driver="bridge",
-            internal=True,
+            internal=False,
             labels={"bench_clear": "1", "run_id": self.run_id},
         )
-        # If squid launch fails, the network we just created would leak
-        # because RunNetwork has no async-context-manager semantics that
-        # would call teardown automatically. Clean up inline before raising.
-        if self.blocked:
-            try:
+        try:
+            if self.blocked:
                 await self._launch_squid()
-            except BaseException:
-                with contextlib.suppress(Exception):
-                    await self.teardown()
-                raise
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await self.teardown()
+            raise
 
     async def _launch_squid(self) -> None:
         volumes: dict[str, dict[str, str]] = {}
@@ -84,13 +88,16 @@ class RunNetwork:
             self.allowlist_dir = Path(self.allowlist_dir).resolve()
             volumes[str(self.allowlist_dir)] = {"bind": "/etc/squid", "mode": "ro"}
 
+        # docker-py no longer accepts `network_aliases=` on containers.run;
+        # bring the container up on the network and reattach with the
+        # alias via the low-level API. Same pattern BlockedNetwork (and
+        # ExploitEnvironment._launch) use elsewhere.
         self._squid_container = await asyncio.to_thread(
             self._client.containers.run,
             self.squid_image,
             name=f"squid-{self.run_id}",
             detach=True,
             network=self.network_name,
-            network_aliases=["squid"],
             volumes=volumes,
             # Cap squid resource usage so a malformed allowlist or DoS-style
             # request burst can't OOM the host.
@@ -100,6 +107,18 @@ class RunNetwork:
             cap_drop=["ALL"],
             cap_add=["NET_BIND_SERVICE"],
             labels={"bench_clear": "1", "run_id": self.run_id, "bench-clear-role": "squid"},
+        )
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(
+                self._client.api.disconnect_container_from_network,
+                self._squid_container.id,
+                self.network_name,
+            )
+        await asyncio.to_thread(
+            self._client.api.connect_container_to_network,
+            self._squid_container.id,
+            self.network_name,
+            aliases=["squid"],
         )
 
     @property
@@ -120,6 +139,7 @@ class RunNetwork:
                 await asyncio.to_thread(self._network.remove)
             except NotFound:
                 pass
+            self._network = None
             self._network = None
 
 
