@@ -142,54 +142,45 @@ def test_summary_handles_missing_grade(tmp_path: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_show_run_default_view_is_compact(tmp_path: Path) -> None:
-    """Default `bench-clear show <id>` is the headline view: only the
-    must-know fields. Auxiliary stuff (per-judge votes table, LLM-votes
-    line, ensemble outcome row, mode/network, token counts) is hidden
-    until --verbose."""
+def test_show_run_renders_fixed_layout(tmp_path: Path) -> None:
+    """`bench-clear show <id>` produces the fixed layout: header
+    (ID, agent (model), task, mode/network, tokens, latency), grade
+    (result, findings), and the per-judge votes table.
+
+    Auxiliary fields (LLM votes line, judge verdicts breakdown,
+    ensemble outcome row, rule-based check, rule/LLM agreement,
+    run-level FP flag) are kept in the JSONL but NOT shown — the
+    headline + per-judge table is the canonical view.
+    """
     p = tmp_path / "single.jsonl"
     _write_run_jsonl(p, label="partial", matched_count=2, agreement=False)
     console = Console(record=True, width=120)
     show_run(p, console=console)
     out = console.export_text()
-    # Headline rows present.
-    assert "single" in out                # run id
-    assert "test-agent" in out
+    # Header rows.
+    assert "single" in out                  # ID
+    assert "test-agent" in out              # agent
+    assert "fake-model" in out              # model (inline with agent)
+    assert "detect" in out                  # mode/network
+    assert "tokens in / out" in out
+    assert "1000 / 200" in out
+    assert "latency" in out
+    # task name intentionally suppressed in the rendered table —
+    # readers identify the run via ID + mode + agent, not the
+    # incident_id (which is in the JSONL for downstream tools).
+    assert "test-task" not in out
+    # Grade rows.
     assert "partial" in out
-    # Verbose-only fields are NOT in the compact view.
-    assert "fake:m1" not in out           # per-judge votes table is verbose-only
-    assert "LLM votes" not in out
-    assert "judge verdicts" not in out
-    assert "outcome" not in out
-
-
-def test_show_run_verbose_includes_judge_table(tmp_path: Path) -> None:
-    """`bench-clear show --verbose` brings back everything the compact
-    view hides — per-judge rationales, votes breakdown, etc."""
-    p = tmp_path / "single.jsonl"
-    _write_run_jsonl(p, label="partial", matched_count=2, agreement=False)
-    console = Console(record=True, width=120)
-    show_run(p, console=console, verbose=True)
-    out = console.export_text()
-    assert "single" in out
-    assert "test-agent" in out
-    assert "partial" in out
-    assert "fake:m1" in out                # per-judge table appears
+    # Per-judge table — always shown.
+    assert "fake:m1" in out
     assert "synthetic vote 1" in out
-    assert "LLM votes" in out
-
-
-def test_show_run_surfaces_rule_llm_disagreement_in_compact_view(tmp_path: Path) -> None:
-    """Compact view doesn't show the auxiliary rows, but if rule check
-    and LLM judge disagree, that's worth flagging inline so the user
-    knows to re-run with --verbose. Tested via the synthetic fixture
-    which sets agreement=False."""
-    p = tmp_path / "disagree.jsonl"
-    _write_run_jsonl(p, label="partial", matched_count=2, agreement=False)
-    console = Console(record=True, width=120)
-    show_run(p, console=console)
-    out = console.export_text()
-    assert "disagree" in out               # surfaced as a "notes" row
+    # Suppressed fields (data still in the JSONL; just not in the
+    # rendered table).
+    assert "LLM votes (matched)" not in out
+    assert "judge verdicts" not in out
+    assert "rule-based check" not in out
+    assert "rule/LLM agreement" not in out
+    assert "run flagged as FP" not in out
 
 
 def test_show_run_empty_jsonl_does_not_crash(tmp_path: Path) -> None:

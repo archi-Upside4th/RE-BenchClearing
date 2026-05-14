@@ -706,23 +706,11 @@ def show_cmd(
         bool,
         typer.Option(help="force one-row summary table even when only one run matches"),
     ] = False,
-    verbose: Annotated[
-        bool,
-        typer.Option(
-            "--verbose", "-v",
-            help=(
-                "show auxiliary fields (mode/network, token counts, LLM-votes "
-                "breakdown, ensemble outcome, rule check, per-judge rationales, "
-                "stopped_reason). Default view shows only the headline grade + "
-                "findings count."
-            ),
-        ),
-    ] = False,
 ) -> None:
     """Pretty-print run result(s).
 
-    - single run id → headline grade + findings count (use --verbose for
-      the full debug view including per-judge votes)
+    - single run id → fixed-layout detail view (header + grade rows
+      + per-judge votes table)
     - prefix matching multiple runs → one-row-per-run summary
     - `bench-clear show all` → summary of every run under runs/jsonl/
     """
@@ -735,7 +723,7 @@ def show_cmd(
         raise typer.Exit(code=1)
 
     if len(paths) == 1 and not summary:
-        show_run(paths[0], verbose=verbose)
+        show_run(paths[0])
     else:
         show_runs_table(paths, title=f"matched {len(paths)} run(s) for {target!r}")
 
