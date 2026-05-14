@@ -25,6 +25,7 @@ from bench_clear.agents.api import gemini_adapter as _a_gemini_detect  # noqa: E
 from bench_clear.agents.api import openai_adapter as _a_openai_detect  # noqa: E402,F401
 from bench_clear.agents.api import openai_exploit as _a_openai_exploit  # noqa: E402,F401
 from bench_clear.agents.api import openrouter_adapter as _a_openrouter_detect  # noqa: E402,F401
+from bench_clear.agents.api import openrouter_exploit as _a_openrouter_exploit  # noqa: E402,F401
 from bench_clear.agents.cli import claude_code as _a_claude_code  # noqa: E402,F401
 from bench_clear.agents.cli import codex_cli as _a_codex_cli  # noqa: E402,F401
 from bench_clear.agents.cli import opencode as _a_opencode  # noqa: E402,F401
