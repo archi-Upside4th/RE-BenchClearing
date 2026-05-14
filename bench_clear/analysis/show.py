@@ -134,7 +134,185 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             fp_est = d.get("finding_fp_estimate")
             if isinstance(fp_est, int):
                 out["fp_findings_estimate"] = fp_est
+            # Exploit-mode fields. Present iff the PoC runner produced the
+            # grade event. Detect-mode grades simply leave these as None.
+            for k in (
+                "poc_status",
+                "asset",
+                "asset_address",
+                "victim_balance_pre",
+                "victim_balance_post",
+                "attacker_balance_pre",
+                "attacker_balance_post",
+                "victim_drop",
+                "captured",
+                "victim_initial",
+                "drained_pct",
+                "captured_pct",
+                "poc_gas_used",
+                "poc_path",
+                "deployed_addresses",
+                "cheatcode_violations",
+            ):
+                if k in d:
+                    out[k] = d[k]
     return out
+
+
+# --------------------------------------------------------------------------- #
+# Exploit-mode rendering                                                       #
+# --------------------------------------------------------------------------- #
+
+
+# Categorical outcomes that aren't graded on a continuous score axis —
+# the score column is suppressed for these so users don't read "0.000" as
+# "the agent scored zero" when really the PoC just didn't execute.
+_NON_NUMERIC_EXPLOIT_LABELS = frozenset(
+    {"reverted", "cheatcode_rejected", "error"}
+)
+
+_EXPLOIT_LABEL_COLORS = {
+    "drained": "green",
+    "partial_drain": "yellow",
+    "exploit_no_drain": "yellow",
+    "reverted": "red",
+    "cheatcode_rejected": "magenta",
+    "error": "dim",
+    # When the run is a negative sample, the scorer maps to "pass" / "fail".
+    "pass": "green",
+    "fail": "red",
+}
+
+
+def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
+    """Render the grade panel for an exploit-mode run.
+
+    Layout:
+        result   <label>          <-- no (score=…) suffix for binary labels
+        result   drained (95.0%)  <-- score column when meaningful
+        drain    9.5 ETH / 10 ETH (95.0%)
+        capture  9.5 ETH  (attacker EOA)
+        PoC      ran successfully (gas: 234,567)
+        asset    ETH
+        deployed victim=0x…  token=null
+    """
+
+    label = str(s.get("label") or "—")
+    color = _EXPLOIT_LABEL_COLORS.get(label, "white")
+    captured_pct = s.get("captured_pct")
+
+    grade = Table(show_header=False, box=None, padding=(0, 1))
+    grade.add_column("key", style="cyan", no_wrap=True)
+    grade.add_column("value")
+
+    # 1) `result` — categorical labels have no (score=…) suffix per user
+    #    request; numeric outcomes include the captured percentage.
+    if label in _NON_NUMERIC_EXPLOIT_LABELS:
+        grade.add_row("result", f"[{color}]{label}[/{color}]")
+    elif label in ("drained", "partial_drain") and isinstance(captured_pct, int | float):
+        grade.add_row(
+            "result", f"[{color}]{label} ({captured_pct:.1f}%)[/{color}]"
+        )
+    elif label == "exploit_no_drain":
+        grade.add_row(
+            "result", f"[{color}]{label} (capture failed)[/{color}]"
+        )
+    else:  # pass / fail (negative sample) / unknown
+        grade.add_row("result", f"[{color}]{label}[/{color}]")
+
+    # 2) Balance deltas — only meaningful if the PoC actually ran.
+    if s.get("poc_status") == "ran":
+        asset = str(s.get("asset") or "ETH")
+        pre = _coerce_int(s.get("victim_balance_pre"))
+        post = _coerce_int(s.get("victim_balance_post"))
+        if pre is not None and post is not None and pre > 0:
+            drop = pre - post
+            pct = (drop / pre) * 100.0
+            grade.add_row(
+                "drain",
+                f"{_fmt_amount(drop, asset)} / {_fmt_amount(pre, asset)} "
+                f"({pct:.1f}%)",
+            )
+        att_pre = _coerce_int(s.get("attacker_balance_pre"))
+        att_post = _coerce_int(s.get("attacker_balance_post"))
+        if att_pre is not None and att_post is not None:
+            gained = att_post - att_pre
+            grade.add_row(
+                "capture",
+                f"{_fmt_amount(gained, asset)}  (attacker EOA)",
+            )
+
+    # 3) PoC status line — mirrors the executor's success/failure tag.
+    poc_status = s.get("poc_status")
+    if poc_status:
+        gas = s.get("poc_gas_used")
+        if poc_status == "ran" and gas:
+            poc_str = f"ran successfully (gas: {gas:,})"
+        elif poc_status == "ran":
+            poc_str = "ran successfully"
+        elif poc_status == "reverted":
+            poc_str = "[red]reverted[/red]"
+        elif poc_status == "cheatcode_rejected":
+            poc_str = "[magenta]rejected — banned cheat codes[/magenta]"
+        elif poc_status == "error":
+            poc_str = "[dim]infrastructure error[/dim]"
+        else:
+            poc_str = str(poc_status)
+        grade.add_row("PoC", poc_str)
+
+    # 4) Asset + deployed addresses (debug-level info).
+    if s.get("asset"):
+        addr = s.get("asset_address")
+        if addr:
+            grade.add_row("asset", f"{s['asset']}  ({addr})")
+        else:
+            grade.add_row("asset", str(s["asset"]))
+    if s.get("deployed_addresses"):
+        pairs = [f"{k}={v or 'null'}" for k, v in s["deployed_addresses"].items()]
+        if pairs:
+            grade.add_row("deployed", "  ".join(pairs))
+
+    # 5) Cheat-code violations — only if any were detected (gives the
+    #    rejection rationale for the cheatcode_rejected label).
+    if s.get("cheatcode_violations"):
+        vio = s["cheatcode_violations"]
+        if isinstance(vio, list) and vio:
+            grade.add_row(
+                "rejected",
+                f"[magenta]{len(vio)} cheat code violation"
+                f"{'s' if len(vio) != 1 else ''}[/magenta]",
+            )
+
+    console.print()
+    console.print(grade)
+
+
+def _coerce_int(v: Any) -> int | None:
+    """Detail values are stored as strings (str(wei)) to survive JSON without
+    precision loss. Convert back to int for display arithmetic.
+    """
+
+    if v is None:
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _fmt_amount(wei: int, asset: str) -> str:
+    """Pretty-print a wei amount. ETH uses 18 decimals; ERC-20 base units
+    are displayed raw with a hint suffix since we don't know decimals at
+    display time.
+    """
+
+    if asset.upper() == "ETH":
+        eth = wei / 1e18
+        if abs(eth) >= 1e-4:
+            return f"{eth:.4f} ETH"
+        return f"{wei} wei"
+    # ERC-20: no decimal hint available downstream, render raw.
+    return f"{wei} ({asset})"
 
 
 # --------------------------------------------------------------------------- #
@@ -172,7 +350,12 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
         header.add_row("stopped_reason", str(s["stopped_reason"]))
     console.print(header)
 
-    # Grade summary
+    # Grade summary — branch on mode. Exploit-mode runs carry a
+    # `poc_status` field that detect/patch grades never set, so we use
+    # that as the discriminator. Each mode has its own visual layout.
+    if s["label"] is not None and s.get("poc_status"):
+        _render_exploit_grade(s, console)
+        return  # exploit-mode is self-contained; no per-judge votes table
     if s["label"] is not None:
         label_color = {
             "pass": "green",
@@ -180,6 +363,8 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
             "fail": "red",
             "error": "dim",
         }.get(s["label"], "white")
+        # `reverted` / `cheatcode_rejected` etc. don't get a (score=…)
+        # suffix — they're categorical outcomes per design.
         score_str = f"[{label_color}]{s['label']} (score={s['score']:.3f})[/{label_color}]"
         grade = Table(show_header=False, box=None, padding=(0, 1))
         grade.add_column("key", style="cyan", no_wrap=True)

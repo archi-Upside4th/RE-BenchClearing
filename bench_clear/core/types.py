@@ -42,7 +42,19 @@ class GradeResult:
 
     mode: EvalMode
     score: float  # 0.0 - 1.0
-    label: Literal["pass", "partial", "fail", "error"]
+    label: Literal[
+        # Detect / patch / generic outcomes
+        "pass",
+        "partial",
+        "fail",
+        "error",
+        # Exploit-mode outcomes (PoC runner)
+        "drained",                 # attacker captured ≥ full_threshold_pct
+        "partial_drain",           # attacker captured between partial..full
+        "exploit_no_drain",        # victim lost funds but attacker didn't capture
+        "reverted",                # PoC reverted / compile failed / no state change
+        "cheatcode_rejected",      # PoC contained banned vm.* cheat codes
+    ]
     detail: dict[str, Any] = field(default_factory=dict)
 
 

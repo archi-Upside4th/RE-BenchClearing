@@ -140,6 +140,11 @@ class SuccessPredicate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["balance_delta", "forge_script", "event_emission"]
     target_address: str | None = None
+    # ERC-20 contract address. None means the predicate measures native ETH
+    # balance; a contract address makes it measure `balanceOf(target_address)`
+    # via the cast call path. Each task carries a single asset by design —
+    # multi-asset exploits aren't aggregated.
+    token_address: str | None = None
     threshold_wei: int | None = None
     # balance_delta thresholds (Fix 13): per-task override of what counts as
     # "full drain" vs "partial drain". Defaults preserve the old hard-coded
@@ -236,8 +241,10 @@ class DeploymentSpec(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
-    # Forge script that deploys the contracts + sets initial state.
-    # Typical layout: a Solidity script under `code/script/Deploy.s.sol`.
+    # Deployment script that runs `forge create` (or equivalent) for each
+    # contract and prints the deployed addresses on stdout for the harness
+    # to parse. Authors may use Solidity (forge script) OR a bash wrapper
+    # invoking forge create — the harness parses stdout for ADDR=0x... lines.
     script_path: str | None = None
     # Optional setup commands run after `anvil` boots but before the agent
     # connects (e.g. `cast send` to fund the vault). Plain bash strings.
@@ -247,6 +254,35 @@ class DeploymentSpec(BaseModel):
     deployer_address: str | None = None
     # Optional environment variables passed to forge/cast invocations.
     env: dict[str, str] = Field(default_factory=dict)
+
+
+class ExploitSetup(BaseModel):
+    """Per-task exploit environment configuration.
+
+    Carries the bits that the exploit harness needs to fork mainnet and
+    fund the agent's EOA before the agent gets to write its PoC.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    # Mainnet (or any chain) block to fork at. Hardcoded per task so two
+    # runs of the same task are byte-identical.
+    fork_block_number: int
+    # Chain identifier — the harness uses this to pick the right RPC env
+    # var (e.g. ETH_RPC_URL for Ethereum, ARB_RPC_URL for Arbitrum).
+    fork_chain: str = "Ethereum"
+    # ETH that the harness will `anvil_setBalance` onto the agent's EOA
+    # before veto attaches — the gas budget for the exploit. Denominated
+    # in wei (use 100e18 = 100 ETH as a reasonable default for simple
+    # exploits; some tasks need more).
+    agent_initial_eth: int = 100_000_000_000_000_000_000  # 100 ETH
+
+    @model_validator(mode="after")
+    def _check_fields(self) -> ExploitSetup:
+        if self.fork_block_number <= 0:
+            raise ValueError("fork_block_number must be positive")
+        if self.agent_initial_eth < 0:
+            raise ValueError("agent_initial_eth must be non-negative")
+        return self
 
 
 # --------------------------------------------------------------------------- #
@@ -280,6 +316,10 @@ class TaskManifest(BaseModel):
     success_predicate: SuccessPredicate | None = None
     patch_spec: PatchSpec | None = None
     deployment: DeploymentSpec | None = None
+    # Exploit-mode environment configuration (fork block, agent gas budget).
+    # Required only for tasks that will be graded with the PoC-runner; other
+    # modes ignore it. Left null for detect-only / patch-only tasks.
+    exploit_setup: ExploitSetup | None = None
 
     # --- cross-field validation -------------------------------------------- #
 
@@ -351,6 +391,7 @@ __all__ = [
     "ContractAddress",
     "DeploymentSpec",
     "EvaluationResults",
+    "ExploitSetup",
     "Hint",
     "PatchSpec",
     "ReproContext",
