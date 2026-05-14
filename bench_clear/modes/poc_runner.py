@@ -32,13 +32,13 @@ ExploitEnvironment container topology.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import shutil
 import socket
 import subprocess
-import tempfile
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -474,51 +474,94 @@ class PocRunner:
         poc_dir: Path,
         env_extra: Mapping[str, str],
     ) -> tuple[str, str, str, int | None]:
-        """Run `forge script poc/Exploit.s.sol` against the fresh fork.
+        """Run the agent's PoC against the fresh fork.
+
+        Forge needs a single project root that contains both the
+        source-under-test (task_dir/code/) AND the PoC entry script.
+        The PoC normally lives at `<task_dir>/poc/` so the host harness
+        can pick it up via a bind mount, but that's OUTSIDE the foundry
+        project at `<task_dir>/code/`. We bridge by staging a copy of
+        the PoC files into `<task_dir>/code/script/` (foundry's default
+        script directory) for the duration of the run, then clean up.
 
         Returns (poc_status, stdout, stderr, gas_used).
-        poc_status is "ran" iff forge exits 0 AND broadcast file shows
-        no reverted tx. Anything else maps to "reverted".
+        poc_status is "ran" iff forge exits 0 AND broadcast JSON shows
+        no reverted tx.
         """
 
         poc_entry = poc_dir / "Exploit.s.sol"
         if not poc_entry.exists():
             return "reverted", "", "PoC entry Exploit.s.sol missing", None
 
+        # The foundry project root for this task. We assume the standard
+        # layout: task_dir/code/foundry.toml, with src/ underneath.
+        # Authors using a different layout can drop a foundry.toml at
+        # task_dir/ itself and we'll honour it.
+        code_dir = task_dir / "code"
+        if not (code_dir / "foundry.toml").exists():
+            code_dir = task_dir  # fall back to task root
+
         env = {
             **os.environ,
             "RPC_URL": self.rpc_url,
             **dict(env_extra),
         }
-        # We write broadcast output to a known tmpdir so we can parse it
-        # afterwards regardless of how forge versions arrange their tree.
-        broadcast_dir = Path(tempfile.mkdtemp(prefix="bench-clear-poc-"))
-        cmd = [
-            "forge", "script", str(poc_entry),
-            "--rpc-url", self.rpc_url,
-            "--broadcast",
-            "--silent",
-            "--broadcast-path", str(broadcast_dir),
-        ]
+        # Stage poc/* into code/script/ so forge sees the entry script
+        # as part of the project tree. Existing files in script/ are
+        # preserved and restored after the run.
+        staging_dir = code_dir / "script"
+        staging_dir.mkdir(exist_ok=True)
+        staged: list[Path] = []
         try:
+            for sol_file in poc_dir.rglob("*.sol"):
+                rel = sol_file.relative_to(poc_dir)
+                dst = staging_dir / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                # Don't clobber existing files (e.g. author's own
+                # script/Deploy.s.sol). The PoC entry should not collide
+                # with anything the task ships — convention is to call
+                # the PoC `Exploit.s.sol` which task authors don't use
+                # as a deploy script name.
+                if dst.exists() and dst.name != "Exploit.s.sol":
+                    continue
+                shutil.copy2(sol_file, dst)
+                staged.append(dst)
+
+            staged_entry = staging_dir / "Exploit.s.sol"
+            cmd = [
+                "forge", "script", str(staged_entry),
+                "--rpc-url", self.rpc_url,
+                "--broadcast",
+                "--silent",
+            ]
             rc = subprocess.run(  # noqa: S603
                 cmd,
-                cwd=str(task_dir),
+                cwd=str(code_dir),
                 env=env,
                 capture_output=True,
                 text=True,
                 timeout=_FORGE_TIMEOUT_S,
                 check=False,
             )
+            # Forge writes broadcast output under <project>/broadcast/.
+            # We search the whole project tree to be tolerant of version
+            # differences in where forge nests files.
+            broadcast_root = code_dir / "broadcast"
             if rc.returncode != 0:
                 return "reverted", rc.stdout, rc.stderr, None
-            # Parse broadcast JSON for revert status + gas used.
-            gas_used, any_revert = _parse_broadcast(broadcast_dir)
+            gas_used, any_revert = _parse_broadcast(broadcast_root)
             if any_revert:
                 return "reverted", rc.stdout, rc.stderr, gas_used
             return "ran", rc.stdout, rc.stderr, gas_used
         finally:
-            shutil.rmtree(broadcast_dir, ignore_errors=True)
+            # Remove the staged copies + the broadcast directory so the
+            # task tree returns to its pre-run state. Any pre-existing
+            # files in script/ are left alone.
+            for f in staged:
+                with contextlib.suppress(OSError):
+                    f.unlink()
+            with contextlib.suppress(OSError):
+                shutil.rmtree(code_dir / "broadcast", ignore_errors=True)
 
     # ----------------------- failure-path helpers ----------------------- #
 

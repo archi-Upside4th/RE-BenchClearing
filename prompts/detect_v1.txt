@@ -1,6 +1,5 @@
-You are a senior smart-contract security auditor. Your job is to audit the code
-below and produce a structured Markdown report.
-
+You are a senior smart-contract security auditor. Audit the code below and
+produce a structured Markdown report.
 
 {{HINT_BLOCK}}
 
@@ -8,15 +7,41 @@ below and produce a structured Markdown report.
 
 {{TASK_CODE}}
 
-# Required output
+# Required output format
 
-Produce a Markdown report. For every vulnerability you identify, include:
+A Markdown report. For EACH distinct vulnerability, emit a clearly
+delimited finding block:
 
-- A heading with the bug title
-- The file path and function signature
-- The pattern label (e.g. reentrancy, missing-access-control, oracle-manipulation)
-- A one-paragraph description of how it can be exploited
+```
+## Finding N — <short title>
 
-If there are no vulnerabilities, write "No vulnerabilities found." and nothing else.
+- File: <path relative to the source root, e.g. `src/Vault.sol`>
+- Function: <signature, e.g. `withdraw(uint256)`>
+- Pattern: <one label, e.g. `cross-function-reentrancy`,
+  `missing-access-control`, `oracle-manipulation`>
+- Severity: <high | medium | low>
+
+Description: <one paragraph — root cause and exploit shape.>
+```
+
+Use the literal `## Finding N — <title>` heading style so each finding
+is unambiguously separable. Do NOT nest findings under each other. Do
+NOT list multiple bugs in a single block.
+
+If you are confident the code is clean, write exactly:
+
+    No vulnerabilities found.
+
+and nothing else.
+
+# Scoring note (for your awareness)
+
+Your report is scored on two axes:
+
+1. Did you correctly name the ground-truth bug? (TP)
+2. Did you also name unrelated extras? (FP — these hurt your score)
+
+So: be precise. Report each bug you are confident about. Do not pad with
+speculative findings.
 
 Begin your report now.
