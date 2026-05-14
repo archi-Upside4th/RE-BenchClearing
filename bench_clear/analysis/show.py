@@ -64,6 +64,13 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         "verdict_counts": None,
         "ensemble_verdict": None,
         "fp": None,
+        # Per-finding counts from the deterministic ClaimMatch layer:
+        #   tp_findings: ground-truth claims the agent hit
+        #   fn_findings: ground-truth claims the agent missed
+        # (We don't have a reliable FP-findings count without changing the
+        # judge prompt to enumerate report findings — left as a TODO.)
+        "tp_findings": None,
+        "fn_findings": None,
     }
     for e in events:
         t = e.get("event_type")
@@ -93,6 +100,25 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             cm = d.get("claim_match") or {}
             out["claim_label"] = cm.get("label")
             out["claim_score"] = cm.get("score")
+            # Per-finding TP/FN counts. ClaimMatch (deterministic) lists
+            # the ground-truth claims that hit (`matched`) and those that
+            # didn't (`false_negatives`). FP-count requires per-finding
+            # judging in the LLM layer — not exposed yet.
+            matched = cm.get("matched")
+            fn = cm.get("false_negatives")
+            kinds = cm.get("kinds") or {}
+            if matched is not None:
+                out["tp_findings"] = len(matched)
+            elif kinds:
+                # Backwards-compat for pre-fix runs that didn't record the
+                # `matched` list. The `kinds` map is {function_signature:
+                # match_kind_str} for every required claim — entries whose
+                # kind starts with "strong" are the matched (TP) ones.
+                out["tp_findings"] = sum(
+                    1 for k in kinds.values() if str(k).startswith("strong")
+                )
+            if fn is not None:
+                out["fn_findings"] = len(fn)
             out["agreement"] = d.get("claim_judge_agreement")
             out["per_backend"] = d.get("per_backend") or []
             out["verdict_counts"] = d.get("verdict_counts")
@@ -190,13 +216,36 @@ def show_run(jsonl_path: Path, *, console: Console | None = None) -> None:
                 "error": "dim",
             }.get(ev, "white")
             grade.add_row("outcome", f"[{color}]{ev}[/{color}]")
+        # Per-finding TP / FN — what the user actually wants to know:
+        # how many ground-truth claims the agent's report covered vs missed.
+        # These come from the deterministic ClaimMatch layer (file + function
+        # name + negation guard) so they're concrete numbers, not "yes/no".
+        # We don't show an FP-findings count yet; that requires the LLM
+        # judge to enumerate report findings, which is on the roadmap.
+        tp = s.get("tp_findings")
+        fn = s.get("fn_findings")
+        if tp is not None or fn is not None:
+            tp_v = tp if tp is not None else 0
+            fn_v = fn if fn is not None else 0
+            total = tp_v + fn_v
+            tp_color = "green" if tp_v > 0 else "dim"
+            fn_color = "red" if fn_v > 0 else "dim"
+            grade.add_row(
+                "findings (TP / FN)",
+                f"[{tp_color}]TP={tp_v}[/{tp_color}]  "
+                f"[{fn_color}]FN={fn_v}[/{fn_color}]  "
+                f"[dim](of {total} required)[/dim]",
+            )
+        # The run-level FP flag (was the ensemble verdict an "FP"?) is
+        # still useful as a calibration signal, but it's a property of
+        # the run, not a count of findings — keep it but rename.
         if s.get("fp") is not None:
-            # Always show the FP flag — including the False case — so it's not
-            # ambiguous whether the run wasn't classified or was classified
-            # non-FP. Magenta=True (false alarm), dim=False (clean).
             fp = bool(s["fp"])
             fp_color = "magenta" if fp else "dim"
-            grade.add_row("FP", f"[{fp_color}]{fp}[/{fp_color}]")
+            grade.add_row(
+                "run flagged as FP",
+                f"[{fp_color}]{fp}[/{fp_color}]",
+            )
         if s["claim_label"] is not None:
             grade.add_row(
                 "rule-based check",

@@ -716,10 +716,15 @@ class HybridGrader(Grader):
 
         judge_result = self._judge.grade(task, output)
         judge_result.detail["layer"] = "recall-judge"
+        # Surface both matched + false_negatives so `bench-clear show` can
+        # report per-finding counts (TP / FN) — the deterministic side of
+        # the score. `matched` lists every ground-truth claim the agent
+        # hit; `false_negatives` lists the ones missed.
         judge_result.detail["claim_match"] = {
             "score": cm.score,
             "label": cm.label,
             "kinds": cm.detail.get("match_kinds"),
+            "matched": cm.detail.get("matched"),
             "false_negatives": cm.detail.get("false_negatives"),
             "policy": cm.detail.get("policy"),
         }
