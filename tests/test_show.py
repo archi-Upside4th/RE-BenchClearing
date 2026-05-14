@@ -174,9 +174,11 @@ def test_show_run_renders_fixed_layout(tmp_path: Path) -> None:
     # Per-judge table — always shown.
     assert "fake:m1" in out
     assert "synthetic vote 1" in out
+    # Re-added per follow-up request: LLM votes line is part of the
+    # canonical layout (surfaces judge agreement + error count).
+    assert "LLM votes (matched)" in out
     # Suppressed fields (data still in the JSONL; just not in the
     # rendered table).
-    assert "LLM votes (matched)" not in out
     assert "judge verdicts" not in out
     assert "rule-based check" not in out
     assert "rule/LLM agreement" not in out

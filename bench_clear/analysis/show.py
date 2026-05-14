@@ -335,15 +335,16 @@ def show_run(
         latency
         ──
         result  (label + score)
+        LLM votes (matched)
         findings (TP / FP / FN)
         ──
         Judge votes table  (per-backend verdicts + per-finding TP/FP)
 
-    Auxiliary fields the harness records (task name, LLM-votes line,
-    judge-verdicts breakdown, ensemble outcome row, run-level FP flag,
-    rule-based deterministic check, rule↔LLM agreement, stopped_reason)
-    are kept in the JSONL for downstream tooling but intentionally NOT
-    shown here — the rows above are the headline; the per-judge table
+    Auxiliary fields the harness records (task name, judge-verdicts
+    breakdown, ensemble outcome row, run-level FP flag, rule-based
+    deterministic check, rule↔LLM agreement, stopped_reason) are kept
+    in the JSONL for downstream tooling but intentionally NOT shown
+    here — the rows above are the headline; the per-judge table
     covers the why.
     """
 
@@ -394,6 +395,19 @@ def show_run(
         grade.add_column("key", style="cyan", no_wrap=True)
         grade.add_column("value")
         grade.add_row("result", score_str)
+        # LLM votes line — "M/N matched (X errors)" — surfaces how many
+        # judges agreed and how many crashed. The error count is
+        # important to display: a 2/3 with 1 error is NOT the same as
+        # a 2/3 with 3 healthy judges (the former has an undefined
+        # third vote, the latter has a confident split).
+        if s["matched_count"] is not None and s["n_backends"]:
+            n_err = s.get("n_errors") or 0
+            line = f"{s['matched_count']}/{s['n_backends']}"
+            if n_err:
+                line += f" ({n_err} error{'s' if n_err != 1 else ''})"
+            else:
+                line += " matched"
+            grade.add_row("LLM votes (matched)", line)
         # `findings (TP / FP / FN)` is the headline answer to "what did
         # the agent get right / wrong?"
         tp = s.get("tp_findings")
