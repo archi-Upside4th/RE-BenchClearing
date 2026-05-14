@@ -43,9 +43,10 @@ class ImageSpec:
 
     `tag` — what we'll look up + tag with (e.g. `"bench-clear/runner"`,
             no `:latest` suffix here; docker fills that in).
-    `dockerfile_rel` — Dockerfile path, relative to repo root.
-    `build_context_rel` — directory passed to `docker build`, also
-                          relative to repo root.
+    `dockerfile_rel` — Dockerfile path. If absolute, used as-is; if
+            relative, resolved against the ImageManager's `repo_root`.
+    `build_context_rel` — directory passed to `docker build`. Same
+            absolute-or-relative semantics as `dockerfile_rel`.
     `build_args` — optional --build-arg key/values.
     """
 
@@ -53,6 +54,30 @@ class ImageSpec:
     dockerfile_rel: str
     build_context_rel: str = "."
     build_args: dict[str, str] = field(default_factory=dict)
+
+    @staticmethod
+    def for_task(task_dir: Path, incident_id: str) -> ImageSpec | None:
+        """If the task ships its own Dockerfile, build a task-specific image.
+
+        Convention: `<task_dir>/Dockerfile` → `bench-clear/task-<id>`.
+        Returns None when the task doesn't carry one (most synthetic
+        tasks just use the global `bench-clear/runner` image).
+
+        Used for audit-dataset imports where each incident pins a
+        specific solc / OZ / Slither version that's awkward to fold
+        into the shared runner image.
+        """
+
+        dockerfile = (task_dir / "Dockerfile").resolve()
+        if not dockerfile.exists():
+            return None
+        # Normalise the tag: docker rejects upper-case or whitespace.
+        safe_id = "".join(c if c.isalnum() or c in "-._" else "-" for c in incident_id).lower()
+        return ImageSpec(
+            tag=f"bench-clear/task-{safe_id}",
+            dockerfile_rel=str(dockerfile),
+            build_context_rel=str(task_dir.resolve()),
+        )
 
 
 # The three images run_exploit_agent depends on. Ordering puts squid
@@ -144,8 +169,16 @@ class ImageManager:
 
         import docker  # type: ignore[import-untyped]
 
-        dockerfile_abs = (self.repo_root / spec.dockerfile_rel).resolve()
-        context_abs = (self.repo_root / spec.build_context_rel).resolve()
+        # Absolute paths bypass repo_root (used by per-task Dockerfiles
+        # that live under <task_dir>/, not the bench-clear repo tree).
+        dockerfile_path = Path(spec.dockerfile_rel)
+        if not dockerfile_path.is_absolute():
+            dockerfile_path = self.repo_root / dockerfile_path
+        context_path = Path(spec.build_context_rel)
+        if not context_path.is_absolute():
+            context_path = self.repo_root / context_path
+        dockerfile_abs = dockerfile_path.resolve()
+        context_abs = context_path.resolve()
         if not dockerfile_abs.exists():
             raise FileNotFoundError(f"Dockerfile missing: {dockerfile_abs}")
         if not context_abs.exists():

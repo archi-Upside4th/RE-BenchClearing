@@ -126,6 +126,28 @@ def test_cleanup_only_removes_what_we_built(tmp_path: Path) -> None:
     assert mgr._client.removes == ["bench-clear/freshly-built"]
 
 
+def test_for_task_returns_none_when_no_dockerfile(tmp_path: Path) -> None:
+    """Most synthetic tasks don't ship a Dockerfile — the helper short-
+    circuits to None so the harness can stay on the shared runner image."""
+
+    spec = ImageSpec.for_task(tmp_path, "synth-001")
+    assert spec is None
+
+
+def test_for_task_builds_spec_when_dockerfile_present(tmp_path: Path) -> None:
+    """A task that ships <task_dir>/Dockerfile produces a unique image
+    spec keyed off the incident id. Names are normalised so docker
+    won't reject upper-case or whitespace."""
+
+    (tmp_path / "Dockerfile").write_text("FROM scratch")
+    spec = ImageSpec.for_task(tmp_path, "Audit-2024-03_Gitcoin")
+    assert spec is not None
+    assert spec.tag == "bench-clear/task-audit-2024-03_gitcoin"
+    assert Path(spec.dockerfile_rel).is_absolute()
+    assert Path(spec.build_context_rel).is_absolute()
+    assert Path(spec.dockerfile_rel).name == "Dockerfile"
+
+
 def test_cleanup_swallows_remove_failures(tmp_path: Path) -> None:
     """Image-cleanup errors don't propagate — they're hygiene, not run
     failure. The next run is responsible for handling stale images."""
