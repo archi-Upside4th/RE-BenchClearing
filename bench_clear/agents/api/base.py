@@ -60,6 +60,20 @@ class BaseDetectApiAgent(AgentAdapter):
             return "(no source available)"
         chunks: list[str] = []
         for f in sorted(task.code_dir.rglob("*.sol")):
+            # Skip forge build / dependency artefacts that aren't agent-
+            # visible source: `out/` and `cache/` are compiler outputs
+            # (and `cache/` even uses directory-as-file naming that
+            # crashes path.read_text), `lib/` is vendored dependencies
+            # (forge-std, OpenZeppelin, etc.). Filter by path component
+            # rather than name so a contract called Vault.sol that
+            # happens to live elsewhere isn't accidentally hidden.
+            rel_parts = f.relative_to(task.code_dir).parts
+            if rel_parts and rel_parts[0] in {"out", "cache", "lib", "broadcast"}:
+                continue
+            if not f.is_file():
+                # `cache/<X>.sol` can be a *directory* on disk (foundry
+                # stores per-contract caches that way). Skip non-files.
+                continue
             chunks.append(
                 f"--- {f.relative_to(task.code_dir)} ---\n{f.read_text(errors='replace')}"
             )
