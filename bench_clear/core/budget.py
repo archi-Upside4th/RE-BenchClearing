@@ -6,11 +6,14 @@ LLM calls when total spending exceeds daily / total caps.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from threading import Lock
 from typing import Any
+
+_logger = logging.getLogger(__name__)
 
 
 class BudgetDecision(StrEnum):
@@ -38,15 +41,36 @@ class Budget:
     daily_limit_usd: float
     total_limit_usd: float
     model_pricing: dict[str, ModelPricing]
+    # When True (recommended for production), an unknown model id is treated
+    # as a hard error rather than silently billed at $0 — that silent-zero
+    # path lets every Claude/GPT call bypass the cap if the pricing key
+    # doesn't match the adapter's model_id. Tests opt out for legacy fixtures.
+    strict_unknown_model: bool = False
     _spent: float = 0.0
     _by_model: dict[str, float] = field(default_factory=dict)
     _daily: dict[str, float] = field(default_factory=dict)
     _reserved: float = 0.0  # held by check_and_charge until reconcile
+    _warned_unknown: set[str] = field(default_factory=set)
     _lock: Lock = field(default_factory=Lock)
 
     def _estimate(self, model: str, in_tok: int, out_tok: int) -> float:
         p = self.model_pricing.get(model)
         if p is None:
+            # Surface the misconfig once per model id so the silent-zero
+            # bypass doesn't go unnoticed in operational logs.
+            if model not in self._warned_unknown:
+                self._warned_unknown.add(model)
+                _logger.warning(
+                    "Budget: no pricing entry for model %r — call will not "
+                    "be billed against the cap. Add it to configs/budget.yaml "
+                    "or pass strict_unknown_model=True to reject.",
+                    model,
+                )
+            if self.strict_unknown_model:
+                raise ValueError(
+                    f"Budget: refusing to bill model {model!r} with no "
+                    f"pricing entry (strict_unknown_model=True)."
+                )
             return 0.0
         return (in_tok / 1_000_000) * p.input_per_million + (
             out_tok / 1_000_000
@@ -93,6 +117,26 @@ class Budget:
             self._spent += delta
             self._daily[today] = self._daily.get(today, 0.0) + delta
             self._by_model[model] = self._by_model.get(model, 0.0) + delta
+            self._reserved -= prior_estimated_cost
+
+    def refund(self, model: str, prior_estimated_cost: float) -> None:
+        """Cancel a reservation made by `check_and_charge` when the call
+        never actually happened (rate-limit, network error, cancellation).
+
+        Without this, every failed API call leaked the estimated cost into
+        `_spent` and `_reserved` permanently — over a long batch of flaky
+        runs the cap would deny calls that should have been allowed.
+        """
+
+        if prior_estimated_cost <= 0.0:
+            return
+        with self._lock:
+            today = self._today_key()
+            self._spent -= prior_estimated_cost
+            self._daily[today] = self._daily.get(today, 0.0) - prior_estimated_cost
+            self._by_model[model] = (
+                self._by_model.get(model, 0.0) - prior_estimated_cost
+            )
             self._reserved -= prior_estimated_cost
 
     def summary(self) -> CostSummary:

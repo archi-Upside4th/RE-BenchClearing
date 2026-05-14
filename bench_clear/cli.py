@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import sys
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -28,6 +29,7 @@ from bench_clear.agents.cli import claude_code as _a_claude_code  # noqa: E402,F
 from bench_clear.agents.cli import codex_cli as _a_codex_cli  # noqa: E402,F401
 from bench_clear.agents.cli import opencode as _a_opencode  # noqa: E402,F401
 from bench_clear.core.agent import agent_registry
+from bench_clear.core.budget import load_budget_from_yaml
 from bench_clear.core.dotenv import load_dotenv
 from bench_clear.core.grader import grader_registry
 from bench_clear.core.storage import JsonlWriter
@@ -80,6 +82,58 @@ def validate_dataset(
             typer.echo(f"  {p}: {msg}", err=True)
         raise typer.Exit(code=1)
     typer.secho("ok", fg=typer.colors.GREEN)
+
+
+@app.command("cleanup")
+def cleanup_orphans(
+    dry_run: Annotated[
+        bool,
+        typer.Option(help="list what would be removed, don't actually remove"),
+    ] = False,
+) -> None:
+    """Reap orphaned docker resources from previous bench-clear runs.
+
+    `containers.run` invoked via `asyncio.to_thread` does not propagate
+    cancellation — a Ctrl-C while a container is starting up can complete
+    the create in the background, leaving an orphan with no Python ref
+    pointing at it. Every bench-clear-created docker object is labelled
+    with ``bench_clear=1`` and a ``run_id``, so we can scoop them up by
+    label. Run this at the start of a session if you suspect leaks.
+    """
+
+    try:
+        import docker as _docker  # type: ignore[import-untyped]
+    except ImportError:
+        typer.secho("docker SDK not installed", fg="red", err=True)
+        raise typer.Exit(code=1) from None
+
+    try:
+        client = _docker.from_env()
+        client.ping()
+    except Exception as e:  # noqa: BLE001
+        typer.secho(f"docker daemon unreachable: {e}", fg="red", err=True)
+        raise typer.Exit(code=1) from e
+
+    label_filter = {"label": "bench_clear=1"}
+    containers = client.containers.list(all=True, filters=label_filter)
+    networks = client.networks.list(filters=label_filter)
+
+    typer.echo(f"found {len(containers)} container(s), {len(networks)} network(s)")
+    if dry_run:
+        for c in containers:
+            typer.echo(f"  container {c.name} ({c.short_id}) status={c.status}")
+        for n in networks:
+            typer.echo(f"  network   {n.name} ({n.short_id})")
+        return
+
+    for c in containers:
+        with contextlib.suppress(Exception):
+            c.remove(force=True)
+            typer.echo(f"removed container {c.name}")
+    for n in networks:
+        with contextlib.suppress(Exception):
+            n.remove()
+            typer.echo(f"removed network {n.name}")
 
 
 @app.command("list-agents")
@@ -211,11 +265,26 @@ def run(
 
     rid = run_id or uuid.uuid4().hex[:12]
     writer = JsonlWriter(rid)
+    # Wire the budget cap. Previously `RunContext(budget=None)` meant every
+    # API call passed through unchecked — the caps in configs/budget.yaml
+    # were never consulted. Loading at most one Budget per run keeps the
+    # threading lock useful for parallel adapter calls within the same run.
+    budget_obj: Any
+    try:
+        budget_obj = load_budget_from_yaml("configs/budget.yaml")
+    except FileNotFoundError:
+        # Tests / minimal checkouts may not ship configs/. Don't fail the
+        # run, but log so this isn't invisible.
+        logging.getLogger(__name__).warning(
+            "configs/budget.yaml not found — running without budget cap"
+        )
+        budget_obj = None
     ctx = RunContext(
         run_id=rid,
         network_mode=network,  # type: ignore[arg-type]
         storage=writer,
         seed=seed,
+        budget=budget_obj,
     )
 
     try:

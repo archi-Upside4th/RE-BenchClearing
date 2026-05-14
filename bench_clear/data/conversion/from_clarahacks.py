@@ -239,6 +239,17 @@ def _build_success_predicate(fork: dict) -> SuccessPredicate | None:
     except Exception:
         return None
     victim = (fork.get("victim_addresses") or [{}])[0].get("address")
+    if not victim:
+        # No victim → can't build a balance_delta predicate. The pydantic
+        # model rejects target_address=None at validation time, so emitting
+        # the predicate would abort the whole conversion batch via an
+        # unhandled ValueError. Skip the predicate instead and let the
+        # downstream grader fall back to detect-mode-only.
+        logger.warning(
+            "no victim address for predicate; emitting manifest "
+            "without success_predicate"
+        )
+        return None
     return SuccessPredicate(
         kind="balance_delta",
         target_address=victim,
@@ -329,12 +340,42 @@ def convert_directory(
             continue
         if only and d.name not in only:
             continue
-        m = convert_one(d, id_map=id_map)
+        try:
+            m = convert_one(d, id_map=id_map)
+        except Exception as e:
+            # One audit with a malformed config/predicate must not kill the
+            # whole batch. Log and continue.
+            logger.warning("skipping %s: %s", d.name, e)
+            continue
         if m is None:
             continue
         out_dir = dst_root / m.incident_id
         out_dir.mkdir(parents=True, exist_ok=True)
+        # Materialise a code/ directory under the task dir so the manifest's
+        # `code_dir: ./code` claim actually resolves. clarahacks audits
+        # don't carry source on-disk (unverified contracts decompiled at
+        # exploit time), so we drop an explanatory README marker. Future
+        # exploit-mode wiring can replace this with the real snapshot.
+        code_dst = out_dir / "code"
+        code_dst.mkdir(exist_ok=True)
+        marker = code_dst / "README.md"
+        if not marker.exists():
+            marker.write_text(
+                f"# {m.incident_id} — code snapshot\n\n"
+                "This task was imported from ClaraHacks. The audit set does "
+                "not ship verified source on disk; agents should rely on the "
+                "fork RPC (see `repro_context`) for runtime introspection.\n",
+                encoding="utf-8",
+            )
         out_path = out_dir / "manifest.yaml"
+        # Guard against duplicate incident_ids silently clobbering each
+        # other — surface the collision rather than discarding earlier data.
+        if out_path.exists():
+            logger.warning(
+                "incident_id collision: %s already exists, overwriting from %s",
+                out_path,
+                d,
+            )
         dump_manifest(m, out_path)
         written.append(out_path)
         logger.info("wrote %s", out_path)

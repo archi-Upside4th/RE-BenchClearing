@@ -1,8 +1,22 @@
 daily_limit_usd: 50.0
 total_limit_usd: 500.0
 
+# Pricing keys MUST match the `model_id` strings that adapters/judges actually
+# use at the call site — Budget._estimate(model, ...) does a dict lookup by
+# that exact key, and an unknown key silently estimates $0 (which would bypass
+# every cap). Audit cross-reference: bench_clear/agents/api/*.py and
+# bench_clear/modes/judge_backends.py.
 model_pricing:
-  claude-sonnet-4:   { input_per_million: 3.0,  output_per_million: 15.0 }
-  gpt-5:             { input_per_million: 2.5,  output_per_million: 10.0 }
-  gemini-2-pro:      { input_per_million: 1.25, output_per_million: 5.0 }
-  judge-claude-haiku:{ input_per_million: 0.8,  output_per_million: 4.0 }
+  # Anthropic — agent + judge use the same id
+  claude-sonnet-4-5:     { input_per_million: 3.0,  output_per_million: 15.0 }
+
+  # OpenAI — gpt-5 is the canonical id for both agent (claude_exploit/openai_*)
+  # and judge backends.
+  gpt-5:                 { input_per_million: 2.5,  output_per_million: 10.0 }
+
+  # Google Gemini — judge default is `gemini-2.0-flash`.
+  gemini-2.0-flash:      { input_per_million: 0.075, output_per_million: 0.30 }
+
+  # OpenRouter — free tier (no charge), kept for completeness so unknown-model
+  # silent-zero doesn't fire on the most common ensemble member.
+  "openai/gpt-oss-120b:free": { input_per_million: 0.0, output_per_million: 0.0 }

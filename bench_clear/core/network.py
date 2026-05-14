@@ -110,6 +110,20 @@ class BlockedNetwork:
                 "Start Docker Desktop / OrbStack first."
             ) from e
 
+        # Wrap the multi-step setup in try/except so a partial failure
+        # tears the already-created resources down before propagating. Per
+        # Python's async-context-manager semantics, `__aexit__` is NOT
+        # called when `__aenter__` raises — so the only protection against
+        # leaks is to clean up *inside* setup itself. Previously the network
+        # / squid pair leaked whenever any later step failed.
+        try:
+            await self._setup_inner()
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await self.teardown()
+            raise
+
+    async def _setup_inner(self) -> None:
         # 1. networks
         #
         # strict mode: two bridges.
@@ -208,7 +222,8 @@ class BlockedNetwork:
                 break
             await asyncio.sleep(0.25)
         else:
-            await self.teardown()
+            # The outer setup() wraps everything in try/except and calls
+            # teardown on any raise — don't double-teardown here.
             raise DockerDaemonUnavailable(
                 f"squid did not become reachable on {self.host_bind}:{self.host_port}"
             )

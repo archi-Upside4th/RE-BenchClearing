@@ -7,6 +7,7 @@ after the run completes. Higher startup latency (~2s) but full isolation.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -66,8 +67,16 @@ class RunNetwork:
             internal=True,
             labels={"bench_clear": "1", "run_id": self.run_id},
         )
+        # If squid launch fails, the network we just created would leak
+        # because RunNetwork has no async-context-manager semantics that
+        # would call teardown automatically. Clean up inline before raising.
         if self.blocked:
-            await self._launch_squid()
+            try:
+                await self._launch_squid()
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    await self.teardown()
+                raise
 
     async def _launch_squid(self) -> None:
         volumes: dict[str, dict[str, str]] = {}
