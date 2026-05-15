@@ -756,6 +756,14 @@ class RecallJudge(Grader):
             detail["per_judge_fp_findings"] = per_judge_fp
         if per_judge_tp:
             detail["per_judge_tp_findings"] = per_judge_tp
+        # The number of ground-truth claims this task required the agent
+        # to find. Used by `bench-clear show` as the denominator in the
+        # "(of N required)" text. Without it, show.py used to fall back
+        # to ClaimMatch's matched+false_negatives total, which is None
+        # under the LLM-only grader path → "(of 0 required)" even when
+        # the manifest carried real claims.
+        if v is not None:
+            detail["n_required_claims"] = len(v.must_identify)
 
         return GradeResult(
             mode=self.mode,

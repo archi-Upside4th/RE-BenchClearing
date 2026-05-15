@@ -105,10 +105,19 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             cm = d.get("claim_match") or {}
             out["claim_label"] = cm.get("label")
             out["claim_score"] = cm.get("score")
-            # Per-finding TP/FN counts. ClaimMatch (deterministic) lists
-            # the ground-truth claims that hit (`matched`) and those that
-            # didn't (`false_negatives`). FP-count requires per-finding
-            # judging in the LLM layer — not exposed yet.
+            # Per-finding TP/FN counts. Two sources, in priority order:
+            #
+            #   1. ClaimMatch (deterministic) emits explicit `matched` /
+            #      `false_negatives` lists when the hybrid / claim-only
+            #      grader runs. We use them when present.
+            #   2. RecallJudge (LLM-only, the new default) emits
+            #      `finding_tp_estimate` (median across judges of
+            #      report-findings-that-hit-ground-truth) and
+            #      `n_required_claims` (manifest count). FN is the
+            #      complement: required - TP, floored at 0.
+            #
+            # Without (2), the LLM-only path reported "TP=0  FN=0
+            # (of 0 required)" even when the manifest had real claims.
             matched = cm.get("matched")
             fn = cm.get("false_negatives")
             kinds = cm.get("kinds") or {}
@@ -124,6 +133,21 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
                 )
             if fn is not None:
                 out["fn_findings"] = len(fn)
+            # Carry the ground-truth claim count + LLM-judge TP so the
+            # rendering layer can compute (TP, FN, total) when ClaimMatch
+            # didn't run.
+            n_req = d.get("n_required_claims")
+            if isinstance(n_req, int):
+                out["n_required_claims"] = n_req
+            tp_est = d.get("finding_tp_estimate")
+            if isinstance(tp_est, int) and out.get("tp_findings") is None:
+                out["tp_findings"] = tp_est
+            if (
+                out.get("fn_findings") is None
+                and isinstance(n_req, int)
+                and isinstance(out.get("tp_findings"), int)
+            ):
+                out["fn_findings"] = max(0, n_req - out["tp_findings"])
             out["agreement"] = d.get("claim_judge_agreement")
             out["per_backend"] = d.get("per_backend") or []
             out["verdict_counts"] = d.get("verdict_counts")
@@ -424,7 +448,12 @@ def show_run(
         if tp is not None or fn is not None or fp_est is not None:
             tp_v = tp if tp is not None else 0
             fn_v = fn if fn is not None else 0
-            total_required = tp_v + fn_v
+            # Prefer the explicit ground-truth claim count from the
+            # grade event when available — TP+FN can under-report when
+            # one of the two is missing. Falls back to the sum for
+            # legacy grade events that don't carry n_required_claims.
+            n_req = s.get("n_required_claims")
+            total_required = n_req if isinstance(n_req, int) else tp_v + fn_v
             tp_color = "green" if tp_v > 0 else "dim"
             fn_color = "red" if fn_v > 0 else "dim"
             if fp_est is None:
