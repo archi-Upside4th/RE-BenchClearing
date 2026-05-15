@@ -264,3 +264,154 @@ def test_resolve_literal_path(tmp_path: Path) -> None:
 
 def test_resolve_nothing_matches(tmp_path: Path) -> None:
     assert resolve_run_paths("nonexistent-prefix-xyz", runs_dir=tmp_path) == []
+
+
+# --------------------------------------------------------------------------- #
+# Exploit-mode rendering — deployed-addresses suppressed; reason row added    #
+# --------------------------------------------------------------------------- #
+
+
+def _write_exploit_jsonl(
+    path: Path,
+    *,
+    label: str,
+    poc_status: str,
+    poc_stderr: str = "",
+    cheatcode_violations: list[str] | None = None,
+    reason: str = "",
+) -> None:
+    """Synthesize an exploit-mode JSONL with the bits the renderer reads."""
+
+    detail: dict = {
+        "poc_status": poc_status,
+        "asset": "ETH",
+        "asset_address": None,
+        "victim_balance_pre": "1000",
+        "victim_balance_post": "1000",
+        "attacker_balance_pre": "0",
+        "attacker_balance_post": "0",
+        "deployed_addresses": {
+            "VICTIM_ADDRESS": "0x1111111111111111111111111111111111111111",
+            "TOKEN_ADDRESS": "0x2222222222222222222222222222222222222222",
+        },
+    }
+    if poc_stderr:
+        detail["poc_stderr"] = poc_stderr
+    if cheatcode_violations is not None:
+        detail["cheatcode_violations"] = cheatcode_violations
+    if reason:
+        detail["reason"] = reason
+    events = [
+        {
+            "ts": "2026-01-01T00:00:00+00:00",
+            "run_id": path.stem,
+            "event_type": "run_start",
+            "payload": {
+                "agent": "openrouter-exploit",
+                "task": "synth-test",
+                "mode": "exploit",
+                "network": "blocked",
+            },
+        },
+        {
+            "ts": "2026-01-01T00:00:01+00:00",
+            "run_id": path.stem,
+            "event_type": "agent_output",
+            "payload": {
+                "raw_len": 100,
+                "metadata": {"model": "fake", "input_tokens": 1, "output_tokens": 1},
+                "parsed": {},
+            },
+        },
+        {
+            "ts": "2026-01-01T00:00:02+00:00",
+            "run_id": path.stem,
+            "event_type": "grade",
+            "payload": {
+                "agent": "openrouter-exploit",
+                "mode": "exploit",
+                "task": "synth-test",
+                "grader": "poc-runner",
+                "score": 0.0,
+                "label": label,
+                "detail": detail,
+            },
+        },
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(e) for e in events))
+
+
+def test_show_exploit_drops_deployed_row(tmp_path: Path) -> None:
+    """`deployed` row no longer appears — addresses are still in JSONL
+    but stripped from the rendered table."""
+
+    p = tmp_path / "exp.jsonl"
+    _write_exploit_jsonl(
+        p, label="reverted", poc_status="reverted",
+        poc_stderr="Error: Compiler run failed",
+    )
+    console = Console(record=True, width=120)
+    show_run(p, console=console)
+    out = console.export_text()
+    # No deployed-addresses dump
+    assert "VICTIM_ADDRESS=0x" not in out
+    assert "TOKEN_ADDRESS=0x" not in out
+    assert "deployed" not in out
+
+
+def test_show_exploit_reverted_row_includes_forge_stderr_tail(tmp_path: Path) -> None:
+    """When label=reverted, the new `reason` row surfaces the forge -vvvv
+    stderr tail so the user sees *why* it reverted."""
+
+    stderr = (
+        "Compiling 2 files with Solc 0.8.20\n"
+        "Solc 0.8.20 finished in 119.69ms\n"
+        "Error: Compiler run failed:\n"
+        "Error (7576): Undeclared identifier.\n"
+        "  --> script/Exploit.s.sol:68:17:\n"
+        "   |\n"
+        "68 |         require(_checkOnERC721Received(from, to, tokenId, ...));\n"
+        "   |                 ^^^^^^^^^^^^^^^^^^^^^^\n"
+    )
+    p = tmp_path / "rev.jsonl"
+    _write_exploit_jsonl(p, label="reverted", poc_status="reverted", poc_stderr=stderr)
+    console = Console(record=True, width=160)
+    show_run(p, console=console)
+    out = console.export_text()
+    assert "reason" in out
+    assert "Undeclared identifier" in out
+
+
+def test_show_exploit_no_poc_reason_explains(tmp_path: Path) -> None:
+    """no_poc renders a `reason` row that names the exact missing path
+    so the user understands the agent simply never wrote the file."""
+
+    p = tmp_path / "nop.jsonl"
+    _write_exploit_jsonl(p, label="no_poc", poc_status="no_poc")
+    console = Console(record=True, width=120)
+    show_run(p, console=console)
+    out = console.export_text()
+    assert "Exploit.s.sol" in out
+    assert "did not write" in out
+
+
+def test_show_exploit_cheatcode_rejected_lists_violations(tmp_path: Path) -> None:
+    """cheatcode_rejected lists the actual violation lines so the agent
+    can see WHICH cheat code tripped."""
+
+    p = tmp_path / "cc.jsonl"
+    _write_exploit_jsonl(
+        p,
+        label="cheatcode_rejected",
+        poc_status="cheatcode_rejected",
+        cheatcode_violations=[
+            "Exploit.s.sol:42: vm.deal() is not on the allowlist",
+            "Exploit.s.sol:73: vm.prank() is not on the allowlist",
+        ],
+    )
+    console = Console(record=True, width=140)
+    show_run(p, console=console)
+    out = console.export_text()
+    assert "vm.deal" in out
+    assert "vm.prank" in out

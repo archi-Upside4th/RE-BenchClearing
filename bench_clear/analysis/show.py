@@ -177,6 +177,13 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
                 "poc_path",
                 "deployed_addresses",
                 "cheatcode_violations",
+                # Subprocess output tails — used by the renderer to show
+                # the actual revert reason / forge -vvvv trace tail when
+                # the PoC failed. The full content lives in JSONL; the
+                # renderer only displays the last few interesting lines.
+                "poc_stdout",
+                "poc_stderr",
+                "reason",
             ):
                 if k in d:
                     out[k] = d[k]
@@ -292,31 +299,75 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
             poc_str = str(poc_status)
         grade.add_row("PoC", poc_str)
 
-    # 4) Asset + deployed addresses (debug-level info).
+    # 4) Asset (one line) — full deployed-addresses dict suppressed
+    #    (it's still in the JSONL; rendering it cluttered the table
+    #    without adding signal once you've seen it once).
     if s.get("asset"):
         addr = s.get("asset_address")
         if addr:
             grade.add_row("asset", f"{s['asset']}  ({addr})")
         else:
             grade.add_row("asset", str(s["asset"]))
-    if s.get("deployed_addresses"):
-        pairs = [f"{k}={v or 'null'}" for k, v in s["deployed_addresses"].items()]
-        if pairs:
-            grade.add_row("deployed", "  ".join(pairs))
 
-    # 5) Cheat-code violations — only if any were detected (gives the
-    #    rejection rationale for the cheatcode_rejected label).
-    if s.get("cheatcode_violations"):
-        vio = s["cheatcode_violations"]
-        if isinstance(vio, list) and vio:
-            grade.add_row(
-                "rejected",
-                f"[magenta]{len(vio)} cheat code violation"
-                f"{'s' if len(vio) != 1 else ''}[/magenta]",
-            )
+    # 5) Reason — analogous to per-judge rationales in detect mode. For
+    #    every non-success label we surface the *why* so the user
+    #    doesn't have to grep the JSONL. Sources by label:
+    #
+    #      cheatcode_rejected → cheatcode_violations list
+    #      reverted           → poc_stderr tail (forge -vvvv trace)
+    #      no_poc             → fixed message + agent's last line
+    #      error              → grade.detail.reason
+    #      drained / partial  → no reason row (success speaks for itself)
+    label = str(s.get("label") or "")
+    reason_text = _format_reason(s, label)
+    if reason_text:
+        grade.add_row("reason", reason_text)
 
     console.print()
     console.print(grade)
+
+
+def _format_reason(s: dict[str, Any], label: str) -> str | None:
+    """Render the per-label `reason` row content for exploit mode."""
+
+    if label == "cheatcode_rejected":
+        vio = s.get("cheatcode_violations") or []
+        if isinstance(vio, list) and vio:
+            shown = "\n  ".join(str(v) for v in vio[:5])
+            extra = f"\n  …and {len(vio) - 5} more" if len(vio) > 5 else ""
+            return f"[magenta]{len(vio)} cheat-code violation(s)[/magenta]\n  {shown}{extra}"
+        return "[magenta]banned cheat code in PoC[/magenta]"
+
+    if label == "reverted":
+        # forge -vvvv writes the actual error to stderr (compile error,
+        # call trace + decoded revert reason, etc.). Show the tail so
+        # the user sees what actually went wrong.
+        stderr = (s.get("poc_stderr") or "").strip()
+        stdout = (s.get("poc_stdout") or "").strip()
+        if not stderr and not stdout:
+            return "[red]reverted (no trace captured)[/red]"
+        # Prefer stderr (where compile errors and forge errors land);
+        # fall back to stdout for cases where forge wrote everything
+        # there. Keep it bounded so the table stays readable.
+        body = stderr or stdout
+        lines = body.splitlines()
+        # Show the last ~12 lines — usually contains the revert frame
+        # and decoded reason.
+        tail = "\n  ".join(lines[-12:]) if len(lines) > 12 else "\n  ".join(lines)
+        return f"[red]forge output (last {min(12, len(lines))} lines)[/red]\n  {tail}"
+
+    if label == "no_poc":
+        return (
+            "[yellow]agent did not write /workspace/poc/Exploit.s.sol[/yellow]\n"
+            "  (no on-chain attempt was made — check the audit report "
+            "to see what the model did instead)"
+        )
+
+    if label == "error":
+        reason = s.get("reason") or "infrastructure failure (no further detail)"
+        return f"[dim]{reason}[/dim]"
+
+    return None
 
 
 def _coerce_int(v: Any) -> int | None:
