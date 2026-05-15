@@ -92,6 +92,8 @@ lib/
 # ───────────────────────────────────────────────────────────────────
 runs/jsonl/*
 !runs/jsonl/.gitkeep
+runs/reports/*
+!runs/reports/.gitkeep
 reports/*
 !reports/.gitkeep
 data/_etherscan_cache/*

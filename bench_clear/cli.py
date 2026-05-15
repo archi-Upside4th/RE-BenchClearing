@@ -468,6 +468,24 @@ def run(
             return await agent_cls().run(t, mode, ctx)
 
     output = asyncio.run(_go())
+
+    # Persist the agent's raw report as a standalone markdown file so the
+    # user can read it directly without parsing JSONL. Detect-mode reports
+    # are markdown by convention; exploit-mode raw is the chat transcript
+    # (still useful for debugging tool-use). The file is the full raw
+    # text — no 200 KB cap — because there's no JSONL line-length
+    # constraint to worry about here.
+    reports_dir = Path("runs/reports")
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    # Filename pattern: <run-id>__<task>__<agent>__<mode>.md — globbable
+    # by any of the four facets. Slashes in task / agent are sanitized.
+    def _slug(s: str) -> str:
+        return "".join(c if c.isalnum() or c in "-._" else "_" for c in s)
+    report_path = reports_dir / (
+        f"{rid}__{_slug(t.incident_id)}__{_slug(agent)}__{mode.value}.md"
+    )
+    report_path.write_text(output.raw, encoding="utf-8")
+
     writer.write_event(
         "agent_output",
         {
@@ -475,11 +493,11 @@ def run(
             # Persist the actual report text so judges' decisions can be
             # audited after the fact (e.g. "did the agent really claim N
             # spurious bugs?"). Truncated at 200 KB to keep JSONL files
-            # bounded; agents that need to dump more should write a side
-            # file. Without this field there is no way to verify a stored
-            # FP-finding count against the report it was derived from.
+            # bounded; the full untruncated copy lives at `report_path`
+            # (runs/reports/<run-id>__…__.md), surfaced on the next line.
             "raw": output.raw[:200_000],
             "raw_truncated": len(output.raw) > 200_000,
+            "report_path": str(report_path),
             "metadata": output.metadata,
             "parsed": output.parsed,
         },
@@ -530,6 +548,8 @@ def run(
 
     writer.write_event("run_end", {"ok": True})
     typer.secho(f"run {rid} finished", fg="green")
+    typer.secho(f"  report : {report_path}", fg="cyan")
+    typer.secho(f"  jsonl  : runs/jsonl/{rid}.jsonl", fg="cyan")
     sys.stdout.flush()
 
     # Auto-render the detailed result table (single-run view) so the user
@@ -706,6 +726,13 @@ def show_cmd(
         bool,
         typer.Option(help="force one-row summary table even when only one run matches"),
     ] = False,
+    report: Annotated[
+        bool,
+        typer.Option(
+            "--report",
+            help="print the agent's full audit report (the markdown file at runs/reports/…)",
+        ),
+    ] = False,
 ) -> None:
     """Pretty-print run result(s).
 
@@ -713,6 +740,7 @@ def show_cmd(
       + per-judge votes table)
     - prefix matching multiple runs → one-row-per-run summary
     - `bench-clear show all` → summary of every run under runs/jsonl/
+    - `--report` → also dump the agent's audit report to stdout
     """
 
     from bench_clear.analysis.show import resolve_run_paths, show_run, show_runs_table
@@ -724,6 +752,20 @@ def show_cmd(
 
     if len(paths) == 1 and not summary:
         show_run(paths[0])
+        if report:
+            rid = paths[0].stem
+            matches = sorted(Path("runs/reports").glob(f"{rid}__*.md"))
+            if not matches:
+                typer.secho(
+                    f"no report file for run {rid} "
+                    "(report saving was added later — re-run to populate)",
+                    fg="yellow",
+                    err=True,
+                )
+            else:
+                typer.echo("")
+                typer.secho(f"--- audit report ({matches[0].name}) ---", fg="cyan")
+                typer.echo(matches[0].read_text(encoding="utf-8"))
     else:
         show_runs_table(paths, title=f"matched {len(paths)} run(s) for {target!r}")
 
