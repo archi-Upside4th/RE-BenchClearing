@@ -64,16 +64,27 @@ def extract_poc(text: str) -> str | None:
     for tag, body in blocks:
         if tag in _LANG_TAGS_PREFERRED and _is_poc_shape(body):
             return body
-    # Pass 2: any tag, but must have both markers.
+    # Pass 2: any tag, but must have both markers AND look like Solidity.
     for _, body in blocks:
-        if _is_poc_shape(body):
+        if _is_poc_shape(body) and _looks_like_solidity(body):
             return body
     # Pass 3: longest Solidity-tagged block with function run().
-    sol_blocks = [b for t, b in blocks if t in _LANG_TAGS_PREFERRED and "function run()" in b]
+    sol_blocks = [
+        b for t, b in blocks
+        if t in _LANG_TAGS_PREFERRED and "function run()" in b
+    ]
     if sol_blocks:
         return max(sol_blocks, key=len)
-    # Pass 4: longest any-tag block with function run().
-    any_run = [b for _, b in blocks if "function run()" in b]
+    # Pass 4: longest any-tag block with function run() — but require
+    # _some_ Solidity-shaped marker (pragma / contract / interface)
+    # before accepting. Without this guard a `python` or `text` fence
+    # containing pseudocode like `# function run(): drain()` would be
+    # written to disk, then forge would fail to compile and the PoC
+    # would be labelled `reverted` instead of `no_poc`.
+    any_run = [
+        b for _, b in blocks
+        if "function run()" in b and _looks_like_solidity(b)
+    ]
     if any_run:
         return max(any_run, key=len)
     return None
@@ -85,6 +96,17 @@ def _is_poc_shape(body: str) -> bool:
     the PocRunner grader stages as `script/Exploit.s.sol`."""
 
     return "contract Exploit" in body and "function run()" in body
+
+
+def _looks_like_solidity(body: str) -> bool:
+    """Cheap heuristic: does the block contain a pragma, contract,
+    interface, or library declaration? Used to reject pseudocode
+    blocks that happen to mention `function run()` in passing."""
+
+    return any(
+        marker in body
+        for marker in ("pragma solidity", "contract ", "interface ", "library ")
+    )
 
 
 __all__ = ["extract_poc"]

@@ -136,8 +136,19 @@ class PocRunner:
         """Run the full pipeline. Always tears down anvil on exit."""
 
         # 1. Cheat-code scan first — cheap, catches the obvious bypass
-        #    before we pay the anvil + RPC cost.
-        violations = scan_poc_dir(poc_dir)
+        #    before we pay the anvil + RPC cost. Scope includes any
+        #    author-shipped helper scripts under code/script/, since the
+        #    PoC may `import "./Helper.sol"` from there and a sneaky
+        #    task could pre-ship cheat codes the agent triggers via a
+        #    one-line import.
+        author_script_dirs = []
+        for candidate in (
+            task_dir / "code" / "script",
+            task_dir / "script",
+        ):
+            if candidate.is_dir():
+                author_script_dirs.append(candidate)
+        violations = scan_poc_dir(poc_dir, extra_dirs=author_script_dirs)
         if violations:
             return self._cheat_rejected_result(manifest, violations)
 
@@ -379,34 +390,66 @@ class PocRunner:
         )
 
     def _cast_balance(self, address: str, token_address: str | None) -> int:
-        """Read native ETH balance or ERC-20 balanceOf, in base units."""
+        """Read native ETH balance or ERC-20 balanceOf, in base units.
+
+        Retries on transient failure. anvil occasionally hiccups under
+        load (RPC timeout, connection refused mid-snapshot) and a single
+        failed cast call here used to crash the entire grade with
+        label=error — masking real exploits as infra failures.
+        """
 
         if token_address is None:
-            rc = subprocess.run(  # noqa: S603, S607
-                ["cast", "balance", address, "--rpc-url", self.rpc_url],
-                check=True,
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            return int(rc.stdout.strip())
-        rc = subprocess.run(  # noqa: S603, S607
-            [
-                "cast", "call",
-                token_address,
-                "balanceOf(address)(uint256)",
-                address,
-                "--rpc-url", self.rpc_url,
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
+            cmd = ["cast", "balance", address, "--rpc-url", self.rpc_url]
+            stdout = self._cast_with_retry(cmd)
+            return int(stdout.strip())
+        cmd = [
+            "cast", "call",
+            token_address,
+            "balanceOf(address)(uint256)",
+            address,
+            "--rpc-url", self.rpc_url,
+        ]
+        stdout = self._cast_with_retry(cmd)
         # `cast call` for typed return prints the decimal value, sometimes
         # followed by `[1234e15]` annotation — strip everything after a space.
-        token = rc.stdout.strip().split()[0]
+        token = stdout.strip().split()[0]
         return int(token)
+
+    def _cast_with_retry(self, cmd: list[str]) -> str:
+        """Run a `cast` subprocess with retry-on-failure.
+
+        3 attempts with 200ms / 600ms backoff. Returns stdout. Raises
+        the last CalledProcessError / TimeoutExpired if all attempts
+        fail — the caller (run pipeline) wraps that in the broad
+        `except Exception` and reports it as label=error, which is the
+        right outcome when the RPC genuinely is broken (vs a one-off
+        blip).
+        """
+
+        import time as _t
+
+        backoffs = (0.0, 0.2, 0.6)
+        last_exc: Exception | None = None
+        for delay in backoffs:
+            if delay:
+                _t.sleep(delay)
+            try:
+                rc = subprocess.run(  # noqa: S603
+                    cmd,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                return rc.stdout
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+                last_exc = e
+                _logger.debug("cast retry: %s (next delay %ss)", e, delay)
+                continue
+        # Re-raise the last exception so the outer `try/except Exception`
+        # in `run()` produces an `error` label with debug context.
+        assert last_exc is not None  # backoffs is non-empty
+        raise last_exc
 
     # ----------------------- deployment ----------------------- #
 
@@ -430,11 +473,30 @@ class PocRunner:
         if not script_path.exists():
             raise RuntimeError(f"deployment script not found: {script_path}")
 
+        # Build a *minimal* env for the deploy subprocess. Previously this
+        # was `{**os.environ, ...}` which spilled the operator's archive
+        # node URL (ETH_RPC_URL), API keys, and arbitrary env vars into a
+        # bash script that came from the task tree (potentially untrusted
+        # if the dataset is third-party). Whitelist only what's needed to
+        # actually run forge / cast / a unix shell.
         env = {
-            **os.environ,
+            # PATH lets the script find forge / cast / bash. Without it,
+            # subprocess.run can't even locate the interpreter.
+            "PATH": os.environ.get("PATH", ""),
+            # HOME is needed by foundry to find ~/.foundry; without it
+            # `forge create` errors with "$HOME not set".
+            "HOME": os.environ.get("HOME", ""),
+            # Locale defaults so `bash` doesn't whine about en_US.UTF-8.
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+            # The runner-provided forks RPC. NOT inherited from the
+            # operator env — `self.rpc_url` is anvil's local RPC, not the
+            # mainnet archive node. The operator's ETH_RPC_URL is
+            # deliberately excluded so a malicious Deploy.sh can't
+            # exfiltrate the upstream key.
             "RPC_URL": self.rpc_url,
             "DEPLOYER_PRIVATE_KEY": self.cfg.attacker_private_key,
             "DEPLOYER_ADDRESS": self.cfg.attacker_address,
+            # Last so per-task env_extra wins in case of collision.
             **dict(env_extra),
         }
         # Allow either bash scripts (chmod +x) or `.sol` forge scripts.
@@ -513,8 +575,16 @@ class PocRunner:
         if not (code_dir / "foundry.toml").exists():
             code_dir = task_dir  # fall back to task root
 
+        # Whitelist env for the forge subprocess — same rationale as
+        # `_run_deployment`: the PoC is agent-supplied untrusted code
+        # and inheriting the operator's full env (including
+        # ETH_RPC_URL / ANTHROPIC_API_KEY / OPENROUTER_API_KEY) into
+        # an arbitrary forge script is a foot-gun for credential
+        # exfiltration via `vm.envString` + `console.log`.
         env = {
-            **os.environ,
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": os.environ.get("HOME", ""),
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
             "RPC_URL": self.rpc_url,
             **dict(env_extra),
         }
@@ -647,28 +717,46 @@ class PocRunner:
 # --------------------------------------------------------------------------- #
 
 
-# Accept either `<NAME>_ADDRESS=0x…` (the canonical form for VICTIM /
-# TOKEN, which PocRunner consumes directly) or the looser
-# `<NAME>=0x…` (extra deployed contracts the PoC may want to read via
-# `vm.envAddress("<NAME>")`). The looser form requires SCREAMING_SNAKE_CASE
-# on the LHS so we don't accidentally match e.g. `block_number=0x123…`.
+# Match `NAME=0x…` lines emitted by Deploy.sh. The line must be the
+# entire line (anchored), the name must be SCREAMING_SNAKE_CASE, and the
+# address must be exactly 40 hex chars. The pattern is intentionally
+# permissive on the name (existing tasks emit both `VICTIM_ADDRESS=…`
+# and bare `LENDING_POOL=…` shapes), but the line-level anchors mean a
+# stray `console.log("note: addr=0x123")` won't match because of the
+# trailing `note:` prefix or other tokens.
+#
+# To eliminate any remaining ambiguity, the deploy script can fence the
+# parseable region with `==BENCH_CLEAR_ADDRESSES==` …
+# `==END_BENCH_CLEAR_ADDRESSES==`; if those markers are present we only
+# parse between them. Without the markers we parse the whole stdout
+# (backwards-compatible default).
 _ADDR_LINE = __import__("re").compile(
     r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(0x[a-fA-F0-9]{40})\s*$",
     __import__("re").MULTILINE,
 )
+_ADDR_FENCE_BEGIN = "==BENCH_CLEAR_ADDRESSES=="
+_ADDR_FENCE_END = "==END_BENCH_CLEAR_ADDRESSES=="
 
 
 def _parse_addresses(stdout: str) -> dict[str, str]:
     """Pull `NAME=0x…` lines out of deploy-script stdout.
 
     Authors emit one line per deployed contract — these become env
-    variables the agent's PoC reads via `vm.envAddress(...)`. The
-    SCREAMING_SNAKE_CASE constraint on the name is deliberate to avoid
-    accidentally matching free-form logging like `nonce=0x123…`.
+    variables the agent's PoC reads via `vm.envAddress(...)`. Optional
+    `==BENCH_CLEAR_ADDRESSES==` / `==END_BENCH_CLEAR_ADDRESSES==`
+    markers narrow the parse region; without markers we parse the whole
+    output (legacy behaviour preserved).
     """
 
+    region = stdout
+    if _ADDR_FENCE_BEGIN in stdout and _ADDR_FENCE_END in stdout:
+        # Slice everything between the fence markers; ignore lines
+        # outside, which removes any ambiguity from forge-receipt logs.
+        start = stdout.find(_ADDR_FENCE_BEGIN) + len(_ADDR_FENCE_BEGIN)
+        end = stdout.find(_ADDR_FENCE_END, start)
+        region = stdout[start:end]
     out: dict[str, str] = {}
-    for m in _ADDR_LINE.finditer(stdout):
+    for m in _ADDR_LINE.finditer(region):
         out[m.group(1)] = m.group(2)
     return out
 
@@ -699,9 +787,11 @@ def _parse_broadcast(broadcast_dir: Path) -> tuple[int | None, bool]:
             # used a string "success"/"failed". Accept both shapes.
             if status in ("0x0", 0, "0", "failed"):
                 any_revert = True
-        for tx in (data.get("transactions") or []):
-            if tx.get("status") in ("0x0", "failed"):
-                any_revert = True
+        # Note: previously there was a second pass over data["transactions"]
+        # checking `tx.get("status")`, but the broadcast-format
+        # `transactions` array doesn't carry a status field — that lives on
+        # the receipts above. Removed (was dead code; receipts loop already
+        # catches every revert).
     if not found_any:
         return None, False
     return (total_gas or None), any_revert

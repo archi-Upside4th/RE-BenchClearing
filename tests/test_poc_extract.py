@@ -116,3 +116,35 @@ def test_strips_surrounding_whitespace() -> None:
     assert out is not None
     assert not out.startswith("\n")
     assert not out.endswith("\n")
+
+
+def test_python_pseudocode_fence_with_function_run_is_rejected() -> None:
+    """A non-Solidity block that happens to mention `function run()` (in
+    a Python comment, in a Markdown bullet, etc.) must NOT be accepted.
+
+    Without this guard, the agent emitting `# function run(): drain()`
+    inside a ```python fence used to be written verbatim to
+    Exploit.s.sol → forge compile failure → grade=reverted (instead of
+    the more honest grade=no_poc).
+    """
+    text = (
+        "```python\n"
+        "# Algorithm:\n"
+        "# function run(): drain victim then withdraw\n"
+        "for tx in transactions:\n"
+        "    submit(tx)\n"
+        "```\n"
+    )
+    assert extract_poc(text) is None
+
+
+def test_solidity_fence_without_pragma_or_contract_marker_is_rejected() -> None:
+    """Pass-4 fallback (any-tag block with `function run()`) requires
+    a Solidity-shaped marker. Bare prose with `function run()` →
+    reject."""
+    text = (
+        "```\n"
+        "Suggested approach for function run(): just call victim.drain().\n"
+        "```\n"
+    )
+    assert extract_poc(text) is None

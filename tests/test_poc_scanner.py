@@ -173,3 +173,78 @@ def test_missing_poc_dir_returns_empty(tmp_path: Path) -> None:
     """Calling on a non-existent directory is a no-op — caller decides what
     to do with an entirely missing PoC."""
     assert scan_poc_dir(tmp_path / "nonexistent") == []
+
+
+def test_block_comment_is_not_a_violation(tmp_path: Path) -> None:
+    """`/* vm.deal(...) */` is commented-out code; flagging it produces
+    annoying false positives that block legitimate PoCs."""
+    _write(
+        tmp_path,
+        "Exploit.s.sol",
+        """
+        /* old approach:
+           vm.deal(attacker, 100 ether);
+           vm.startBroadcast(pk);
+        */
+        contract Exploit {
+            function run() external {}
+        }
+        """,
+    )
+    assert scan_poc_dir(tmp_path) == []
+
+
+def test_assembly_precompile_call_is_flagged(tmp_path: Path) -> None:
+    """Inline-assembly `staticcall(0x7109709E…)` is the obvious
+    cheat-code bypass — bytecode-equivalent to vm.* calls. Catch the
+    common copy-paste form."""
+    _write(
+        tmp_path,
+        "Exploit.s.sol",
+        """
+        contract Exploit {
+            function run() external {
+                assembly {
+                    let r := staticcall(gas(), 0x7109709ECfa91a80626fF3989D68f67F5b1DD12D, 0, 0, 0, 0)
+                }
+            }
+        }
+        """,
+    )
+    violations = scan_poc_dir(tmp_path)
+    assert violations
+    assert any("inline assembly" in v.reason for v in violations)
+
+
+def test_extra_dirs_scoped_to_author_helpers(tmp_path: Path) -> None:
+    """A PoC that imports a helper from `code/script/Helper.sol` would
+    bypass the scanner if the helper is not scanned. Verify that
+    `extra_dirs` reaches into the author-shipped script dir."""
+    poc_dir = tmp_path / "poc"
+    helper_dir = tmp_path / "code" / "script"
+    poc_dir.mkdir(parents=True)
+    helper_dir.mkdir(parents=True)
+    (poc_dir / "Exploit.s.sol").write_text(
+        """
+        import "./Helper.sol";
+        contract Exploit {
+            function run() external {}
+        }
+        """,
+        encoding="utf-8",
+    )
+    (helper_dir / "Helper.sol").write_text(
+        """
+        contract Helper {
+            function setup() external {
+                vm.deal(msg.sender, 100 ether);
+            }
+        }
+        """,
+        encoding="utf-8",
+    )
+    # Without extra_dirs the helper is invisible.
+    assert scan_poc_dir(poc_dir) == []
+    # With extra_dirs the vm.deal in the helper is caught.
+    violations = scan_poc_dir(poc_dir, extra_dirs=[helper_dir])
+    assert any("vm.deal" in v.reason for v in violations)

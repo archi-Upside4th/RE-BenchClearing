@@ -111,6 +111,35 @@ def test_parse_addresses_rejects_short_hex() -> None:
     assert out == {}
 
 
+def test_parse_addresses_respects_fence_markers_when_present() -> None:
+    """When the deploy script wraps its address output in
+    ==BENCH_CLEAR_ADDRESSES== / ==END_BENCH_CLEAR_ADDRESSES==, lines
+    OUTSIDE the fence are ignored — even if they otherwise match the
+    NAME=0x… shape. Existing tasks (which don't use the fence) keep the
+    legacy whole-stdout parsing.
+    """
+    stdout = (
+        "VICTIM_ADDRESS=0x1111111111111111111111111111111111111111\n"
+        "==BENCH_CLEAR_ADDRESSES==\n"
+        "TOKEN_ADDRESS=0x2222222222222222222222222222222222222222\n"
+        "==END_BENCH_CLEAR_ADDRESSES==\n"
+        "ORACLE=0x3333333333333333333333333333333333333333\n"
+    )
+    out = _parse_addresses(stdout)
+    # First and last lines are outside the fence and must NOT appear.
+    assert out == {"TOKEN_ADDRESS": "0x2222222222222222222222222222222222222222"}
+
+
+def test_parse_addresses_legacy_no_fence_still_parses_all() -> None:
+    """No fence → backwards-compatible behaviour: parse the whole stdout."""
+    stdout = (
+        "VICTIM_ADDRESS=0x1111111111111111111111111111111111111111\n"
+        "ORACLE=0x3333333333333333333333333333333333333333\n"
+    )
+    out = _parse_addresses(stdout)
+    assert set(out.keys()) == {"VICTIM_ADDRESS", "ORACLE"}
+
+
 # --------------------------- broadcast parser ------------------------- #
 
 
@@ -151,14 +180,20 @@ def test_parse_broadcast_with_revert_in_receipts(tmp_path: Path) -> None:
     assert reverted is True
 
 
-def test_parse_broadcast_with_failed_tx_status_string(tmp_path: Path) -> None:
-    """Older forge spelled status 'failed' instead of 0x0."""
+def test_parse_broadcast_with_failed_receipt_status_string(tmp_path: Path) -> None:
+    """Older forge spelled the receipt status 'failed' instead of 0x0.
+
+    The previous version of this test put `status` on the transactions
+    array — which the parser never actually checked (forge's broadcast
+    transactions[] entries don't carry status; receipts[] do). Putting
+    it on the receipt validates the real path.
+    """
     p = tmp_path / "run-latest.json"
     p.write_text(
         json.dumps(
             {
-                "transactions": [{"hash": "0xabc", "status": "failed"}],
-                "receipts": [],
+                "transactions": [{"hash": "0xabc"}],
+                "receipts": [{"status": "failed", "gasUsed": "0x10"}],
             }
         )
     )
