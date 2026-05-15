@@ -165,10 +165,9 @@ def test_show_run_renders_fixed_layout(tmp_path: Path) -> None:
     assert "tokens in / out" in out
     assert "1000 / 200" in out
     assert "latency" in out
-    # task name intentionally suppressed in the rendered table —
-    # readers identify the run via ID + mode + agent, not the
-    # incident_id (which is in the JSONL for downstream tools).
-    assert "test-task" not in out
+    # task ID is shown right under the run ID so the reader can tell
+    # what was graded at a glance.
+    assert "test-task" in out
     # Grade rows.
     assert "partial" in out
     # Per-judge table — always shown.

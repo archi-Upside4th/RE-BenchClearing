@@ -442,6 +442,12 @@ def show_run(
     header.add_column("key", style="cyan", no_wrap=True)
     header.add_column("value")
     header.add_row("ID", jsonl_path.stem)
+    # Task ID right under run ID so the reader can tell what was being
+    # graded at a glance — was previously suppressed per an earlier
+    # request but turns out to be essential when scanning multiple
+    # runs of the same agent against different tasks.
+    if s.get("task"):
+        header.add_row("task", str(s["task"]))
     # Combine agent + model on one line so "who answered" reads once.
     agent_str = str(s["agent"] or "—")
     model_str = str(s["model"] or "")
