@@ -150,7 +150,15 @@ def list_graders() -> None:
 
 
 _DEFAULT_GRADER = {
-    EvalMode.DETECT: "hybrid",
+    # Pure LLM-judge ensemble, no rule-based ClaimMatch step. The previous
+    # default (`hybrid`) ran a deterministic file+function-name match
+    # before the LLM vote and surfaced the agreement as a calibration
+    # signal — useful when you don't trust the judges, but the extra
+    # rule pre-pass routinely under-counted reports that referenced bugs
+    # by description rather than exact identifier. LLM-only is the
+    # canonical scorer; `--grader claim-match` opts back into the
+    # rule-only path (CI / no-LLM-key environments).
+    EvalMode.DETECT: "recall-judge",
     # poc-runner (T5) is the new default: agent submits a PoC, harness
     # re-runs it on a fresh fork, score = (attacker capture / victim
     # initial). `forge-test` is still available for tasks that prefer
@@ -219,6 +227,18 @@ def _build_detect_grader(
                     f"judge ensemble {ensemble!r} resolved to zero backends"
                 )
             return RecallJudge(backends=backends)
+        if judge == "claim-only":
+            # `--judge claim-only` is the "no LLM call" CI escape hatch.
+            # With `recall-judge` (LLM-only) as the default grader, this
+            # combination is contradictory — would silently fall through
+            # to the matched=true stub and produce fake passes. Tell the
+            # user to switch graders instead of letting the misuse pass.
+            raise typer.BadParameter(
+                "--judge claim-only is incompatible with --grader recall-judge "
+                "(LLM-only). Use `--grader claim-match` for rule-only scoring "
+                "or `--grader hybrid --judge claim-only` for the legacy "
+                "rule-only-via-hybrid path."
+            )
         return RecallJudge()
 
     # All other graders take no args.
@@ -238,7 +258,7 @@ def run(
     ] = None,
     grader: Annotated[
         str | None,
-        typer.Option(help="grader name; default: hybrid/forge-test/patch-string by mode"),
+        typer.Option(help="grader name; default: recall-judge/poc-runner/patch-string by mode"),
     ] = None,
     no_grade: Annotated[bool, typer.Option(help="skip grading")] = False,
     judge: Annotated[
@@ -616,7 +636,7 @@ def batch(
     ] = None,
     grader: Annotated[
         str | None,
-        typer.Option(help="grader name; default: hybrid/forge-test/patch-string by mode"),
+        typer.Option(help="grader name; default: recall-judge/poc-runner/patch-string by mode"),
     ] = None,
     no_grade: Annotated[bool, typer.Option(help="skip grading")] = False,
     judge: Annotated[
