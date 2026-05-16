@@ -525,3 +525,89 @@ def test_show_exploit_thresholds_row_for_numeric_labels(tmp_path: Path) -> None:
     assert "anvil_boot=3.2s" in out
     assert "deploy=1.1s" in out
     assert "poc_run=0.4s" in out
+
+
+# --------------------------------------------------------------------------- #
+# Reasoning / cached-token rows                                                #
+# --------------------------------------------------------------------------- #
+
+
+def test_show_renders_reasoning_row_when_present(tmp_path: Path) -> None:
+    """For runs that hit a reasoning model the header gets an extra
+    `reasoning` row showing the thinking-token break-out. The full
+    output_tokens count already includes it (per OpenRouter / OpenAI
+    spec), so the row reads `R (of N output)`."""
+
+    import json as _json
+
+    p = tmp_path / "r.jsonl"
+    events = [
+        {
+            "ts": "2026-01-01T00:00:00+00:00",
+            "run_id": p.stem,
+            "event_type": "run_start",
+            "payload": {
+                "agent": "openrouter-exploit",
+                "task": "synth-test",
+                "mode": "exploit",
+                "network": "blocked",
+            },
+        },
+        {
+            "ts": "2026-01-01T00:00:01+00:00",
+            "run_id": p.stem,
+            "event_type": "agent_output",
+            "payload": {
+                "raw_len": 100,
+                "metadata": {
+                    "model": "nemotron-reasoning",
+                    "input_tokens": 500,
+                    "output_tokens": 1234,
+                    "reasoning_tokens": 980,
+                    "cached_tokens": 120,
+                },
+                "parsed": {},
+            },
+        },
+        {
+            "ts": "2026-01-01T00:00:02+00:00",
+            "run_id": p.stem,
+            "event_type": "grade",
+            "payload": {
+                "agent": "openrouter-exploit",
+                "mode": "exploit",
+                "task": "synth-test",
+                "grader": "poc-runner",
+                "score": 0.0,
+                "label": "no_poc",
+                "detail": {"poc_status": "no_poc"},
+            },
+        },
+    ]
+    p.write_text("\n".join(_json.dumps(e) for e in events))
+    console = Console(record=True, width=140)
+    show_run(p, console=console)
+    out = console.export_text()
+    # Reasoning row shows the break-out form.
+    assert "reasoning" in out
+    assert "980" in out
+    assert "1234" in out  # the parent output total
+    # Cached row too.
+    assert "cached" in out
+    assert "120" in out
+
+
+def test_show_omits_reasoning_row_when_zero(tmp_path: Path) -> None:
+    """A non-reasoning model leaves reasoning_tokens at 0; the row
+    must NOT render (avoids a useless `reasoning 0` line on every run)."""
+
+    p = tmp_path / "plain.jsonl"
+    _write_run_jsonl(p, score=0.5, label="partial", matched_count=1)
+    console = Console(record=True, width=120)
+    show_run(p, console=console)
+    out = console.export_text()
+    # No reasoning / cached rows when the counters are 0 / missing.
+    # Note: `reason` (without -ing) appears as the Judge votes column
+    # header, that's separate.
+    assert "reasoning" not in out
+    assert "cached" not in out

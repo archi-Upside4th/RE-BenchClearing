@@ -90,6 +90,12 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             out["model"] = md.get("model")
             out["input_tokens"] = md.get("input_tokens")
             out["output_tokens"] = md.get("output_tokens")
+            # Reasoning + cached token counts (when the provider
+            # exposes them — most free non-reasoning models don't).
+            # Reasoning tokens are ALREADY INCLUDED in output_tokens;
+            # this is the break-out for "of N output, R were thinking".
+            out["reasoning_tokens"] = md.get("reasoning_tokens")
+            out["cached_tokens"] = md.get("cached_tokens")
             out["latency_s"] = md.get("latency_s")
             out["raw_len"] = p.get("raw_len")
             out["stopped_reason"] = md.get("stopped_reason")
@@ -520,6 +526,19 @@ def show_run(
             "tokens in / out",
             f"{s['input_tokens']} / {s['output_tokens']}",
         )
+    # Reasoning tokens: only show the row when the provider actually
+    # reported any (most free non-reasoning models leave it at 0).
+    # Rendered as `R of N output` so the reader sees the break-out
+    # without having to subtract — N is already in tokens in/out above.
+    rt = s.get("reasoning_tokens")
+    if isinstance(rt, int) and rt > 0:
+        out_n = s.get("output_tokens") or 0
+        header.add_row("reasoning", f"{rt}  (of {out_n} output)")
+    # Cached prompt tokens: same gating.
+    ct = s.get("cached_tokens")
+    if isinstance(ct, int) and ct > 0:
+        in_n = s.get("input_tokens") or 0
+        header.add_row("cached", f"{ct}  (of {in_n} input)")
     if s["latency_s"] is not None:
         header.add_row("latency", f"{s['latency_s']:.2f}s")
     console.print(header)

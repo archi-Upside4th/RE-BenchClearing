@@ -36,6 +36,21 @@ class ApiCallResult:
     # `{"id": ..., "name": ..., "input": ...}` shape for OpenAI as well.
     # Exploit base loop consumes these to actually run the commands.
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    # Reasoning / thinking tokens consumed by the model (e.g. o1, o3,
+    # gpt-5, DeepSeek-R1, Qwen-QwQ, Nemotron-reasoning, Gemini-2.5-
+    # thinking). These are NORMALLY ALREADY INCLUDED in
+    # `output_tokens`; this field separates them so the result table
+    # can report "of the 1234 output tokens, 980 were spent thinking
+    # before producing 254 visible tokens". Source path (OpenRouter
+    # spec, verified on nvidia / arcee / liquid free reasoning models):
+    #     usage.completion_tokens_details.reasoning_tokens
+    # Adapters that don't see this field leave it at 0.
+    reasoning_tokens: int = 0
+    # Prompt tokens that were served from the provider's prompt cache
+    # rather than recomputed. Material for cost / latency analysis on
+    # long-system-prompt agents (Claude prompt caching, OpenAI cached
+    # input). Source path: usage.prompt_tokens_details.cached_tokens.
+    cached_tokens: int = 0
 
 
 class BaseDetectApiAgent(AgentAdapter):
