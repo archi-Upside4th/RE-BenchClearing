@@ -14,6 +14,19 @@ domains:
   # Quicknode, etc.) here when expanding multi-chain coverage.
   - eth-mainnet.g.alchemy.com
   - eth-sepolia.g.alchemy.com
+  # Etherscan family — agent uses these in exploit mode to fetch verified
+  # source / ABI for mainnet contracts not shipped in /workspace/code
+  # (e.g. USDC, Aave, Uniswap routers). All are read-only data endpoints
+  # — no write or fund-transfer side, so safe to expose. `api.etherscan.io`
+  # is the v2 multichain endpoint; the chain-specific hosts below are the
+  # v1 fallbacks foundry's `cast etherscan-source` uses by default.
+  - api.etherscan.io
+  - api-sepolia.etherscan.io
+  - api.basescan.org
+  - api.arbiscan.io
+  - api.polygonscan.com
+  - api.bscscan.com
+  - api.optimistic.etherscan.io
 
 # Regex matches for HTTPS SNI only (PCRE).
 # Intentionally empty. The previous entry `.*\.googleapis\.com$` exposed
