@@ -184,6 +184,15 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
                 "poc_stdout",
                 "poc_stderr",
                 "reason",
+                # Per-phase wall-clock breakdown (anvil_boot_s,
+                # deploy_s, poc_run_s, ...). Renderer surfaces it as a
+                # one-line `timing` row.
+                "timing_s",
+                # Per-task drained/partial cutoffs from the manifest,
+                # surfaced as the `thresholds` row so the user can see
+                # WHY their captured_pct mapped to a given label.
+                "full_threshold_pct",
+                "partial_threshold_pct",
             ):
                 if k in d:
                     out[k] = d[k]
@@ -235,13 +244,14 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
     label = str(s.get("label") or "—")
     color = _EXPLOIT_LABEL_COLORS.get(label, "white")
     captured_pct = s.get("captured_pct")
+    score = s.get("score")
 
     grade = Table(show_header=False, box=None, padding=(0, 1))
     grade.add_column("key", style="cyan", no_wrap=True)
     grade.add_column("value")
 
-    # 1) `result` — categorical labels have no (score=…) suffix per user
-    #    request; numeric outcomes include the captured percentage.
+    # 1) `result` — categorical labels keep just the label; numeric
+    #    outcomes also show the captured percentage inline.
     if label in _NON_NUMERIC_EXPLOIT_LABELS:
         grade.add_row("result", f"[{color}]{label}[/{color}]")
     elif label in ("drained", "partial_drain") and isinstance(captured_pct, int | float):
@@ -254,6 +264,31 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
         )
     else:  # pass / fail (negative sample) / unknown
         grade.add_row("result", f"[{color}]{label}[/{color}]")
+
+    # 1b) `score` — always shown explicitly. Detect-mode encodes the
+    #     score inside the result row already, but exploit mode used to
+    #     hide score=0 for categorical outcomes and that made "did this
+    #     run get partial credit?" hard to read at a glance.
+    if isinstance(score, int | float):
+        score_color = "green" if score >= 0.9 else (
+            "yellow" if score >= 0.1 else "dim"
+        )
+        grade.add_row("score", f"[{score_color}]{score:.3f}[/{score_color}]  (0.000–1.000)")
+
+    # 1c) `thresholds` — surfacing the per-task cutoffs makes the score
+    #     interpretable without grepping the manifest. Only useful for
+    #     positive-sample numeric outcomes.
+    ft = s.get("full_threshold_pct")
+    pt = s.get("partial_threshold_pct")
+    if (
+        label in ("drained", "partial_drain", "exploit_no_drain")
+        and isinstance(ft, int | float)
+        and isinstance(pt, int | float)
+    ):
+        grade.add_row(
+            "thresholds",
+            f"drained ≥ {ft:.0f}% · partial ≥ {pt:.0f}%  (manifest)",
+        )
 
     # 2) Balance deltas — only meaningful if the PoC actually ran.
     if s.get("poc_status") == "ran":
@@ -322,6 +357,31 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
     reason_text = _format_reason(s, label)
     if reason_text:
         grade.add_row("reason", reason_text)
+
+    # 6) Per-phase timing — one-line summary of where the wall-clock
+    #    went (anvil_boot / fund_attacker / deploy / snapshot_pre /
+    #    poc_run / snapshot_post). Useful for spotting why a run took
+    #    much longer than expected — usually the agent loop, but
+    #    occasionally a slow archive node or a runaway forge process.
+    timing = s.get("timing_s")
+    if isinstance(timing, dict) and timing:
+        # Render in a stable phase order; unknown keys go at the end.
+        phase_order = (
+            "anvil_boot_s", "fund_attacker_s", "deploy_s",
+            "snapshot_pre_s", "poc_run_s", "snapshot_post_s",
+        )
+        seen: set[str] = set()
+        parts: list[str] = []
+        for k in phase_order:
+            if k in timing and isinstance(timing[k], int | float):
+                parts.append(f"{k.removesuffix('_s')}={timing[k]:.1f}s")
+                seen.add(k)
+        for k, v in timing.items():
+            if k in seen or not isinstance(v, int | float):
+                continue
+            parts.append(f"{k.removesuffix('_s')}={v:.1f}s")
+        if parts:
+            grade.add_row("timing", "  ".join(parts))
 
     console.print()
     console.print(grade)
@@ -477,13 +537,22 @@ def show_run(
             "fail": "red",
             "error": "dim",
         }.get(s["label"], "white")
-        # `reverted` / `cheatcode_rejected` etc. don't get a (score=…)
-        # suffix — they're categorical outcomes per design.
-        score_str = f"[{label_color}]{s['label']} (score={s['score']:.3f})[/{label_color}]"
         grade = Table(show_header=False, box=None, padding=(0, 1))
         grade.add_column("key", style="cyan", no_wrap=True)
         grade.add_column("value")
-        grade.add_row("result", score_str)
+        # `result` is just the label now — `score` gets its own row
+        # right below for symmetry with exploit mode and so it's easy
+        # to grep / compare across runs.
+        grade.add_row("result", f"[{label_color}]{s['label']}[/{label_color}]")
+        score_val = s.get("score")
+        if isinstance(score_val, int | float):
+            score_color = "green" if score_val >= 0.9 else (
+                "yellow" if score_val >= 0.1 else "dim"
+            )
+            grade.add_row(
+                "score",
+                f"[{score_color}]{score_val:.3f}[/{score_color}]  (0.000–1.000)",
+            )
         # LLM votes line — "M/N matched (X errors)" — surfaces how many
         # judges agreed and how many crashed. The error count is
         # important to display: a 2/3 with 1 error is NOT the same as
