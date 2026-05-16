@@ -816,6 +816,68 @@ def leaderboard_cmd(
         typer.secho(f"wrote {out}", fg="green")
 
 
+@app.command("diff")
+def diff_cmd(
+    run_a: Annotated[str, typer.Argument(help="first run id (or JSONL path)")],
+    run_b: Annotated[str, typer.Argument(help="second run id (or JSONL path)")],
+) -> None:
+    """Side-by-side comparison of two runs.
+
+    Useful for "did this prompt tweak help?" / "did the new model do
+    better?" investigations. Shows per-field deltas with arrows for
+    numeric movement.
+    """
+
+    from bench_clear.analysis.diff import diff_runs
+    from bench_clear.analysis.show import resolve_run_paths
+
+    pa = resolve_run_paths(run_a)
+    pb = resolve_run_paths(run_b)
+    if not pa:
+        typer.secho(f"no run matched {run_a!r}", fg="red", err=True)
+        raise typer.Exit(code=1)
+    if not pb:
+        typer.secho(f"no run matched {run_b!r}", fg="red", err=True)
+        raise typer.Exit(code=1)
+    if len(pa) > 1 or len(pb) > 1:
+        typer.secho(
+            "diff requires an exact-id (or single-prefix) match on both sides",
+            fg="red",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+    diff_runs(pa[0], pb[0])
+
+
+@app.command("export-leaderboard")
+def export_leaderboard_cmd(
+    runs_dir: Annotated[
+        Path, typer.Option(help="dir of run JSONL files to aggregate")
+    ] = Path("runs/jsonl"),
+    out: Annotated[
+        Path,
+        typer.Option(
+            help="output dir for static-site JSON (leaderboard.json + runs/<id>.json)",
+        ),
+    ] = Path("public/data"),
+) -> None:
+    """Export run data as static JSON for a leaderboard frontend.
+
+    Writes `<out>/leaderboard.json` (agent × model × mode summary) and
+    `<out>/runs/<run-id>.json` (per-run detail for drill-downs). The
+    frontend fetches both at view time; no backend round-trip needed.
+    Re-run whenever new runs land.
+    """
+
+    from bench_clear.analysis.export_leaderboard import export_leaderboard
+
+    lb_path, run_paths = export_leaderboard(runs_dir=runs_dir, out_dir=out)
+    typer.secho(
+        f"wrote {lb_path} + {len(run_paths)} per-run files under {out / 'runs'}",
+        fg="green",
+    )
+
+
 @app.command("analyze-fp")
 def analyze_fp_cmd(
     runs_glob: Annotated[

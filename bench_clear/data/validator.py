@@ -75,6 +75,62 @@ def _code_dir_exists(task: Task) -> str | None:
     return None
 
 
+# File-name patterns inside code_dir that almost always mean the author
+# accidentally bundled the ground-truth answer key with the source the
+# agent is supposed to audit. We've seen this happen in the wild
+# (AUDIT_REPORT.md sitting next to src/ would have leaked all 26
+# findings). Warn-level only because there are legit edge cases (e.g.
+# a contract literally named `Answer.sol`).
+_LEAKY_NAME_PATTERNS: tuple[str, ...] = (
+    "audit_report",
+    "audit-report",
+    "auditreport",
+    "ground_truth",
+    "ground-truth",
+    "groundtruth",
+    "answer_key",
+    "answer-key",
+    "answerkey",
+    "solution",
+    "solutions",
+    "findings",
+    "vulnerabilities",
+    "report.md",
+    "report.txt",
+)
+
+
+def _code_dir_leak_scan(task: Task) -> str | None:
+    """Warn if code_dir contains a file whose name looks like an answer
+    key. Catches the "accidentally bundled AUDIT_REPORT.md inside code/"
+    foot-gun before the agent gets a free copy of the answers."""
+
+    snap = task.manifest.code_snapshot
+    if snap is None or not snap.code_dir:
+        return None
+    cd = task.code_dir
+    if not cd.exists():
+        return None
+    hits: list[str] = []
+    for path in cd.rglob("*"):
+        if not path.is_file():
+            continue
+        name_lc = path.name.lower()
+        for pat in _LEAKY_NAME_PATTERNS:
+            if pat in name_lc:
+                hits.append(str(path.relative_to(cd)))
+                break
+        if len(hits) >= 5:
+            break
+    if hits:
+        return (
+            f"code_dir contains potential answer-key file(s) — agent "
+            f"would see them: {', '.join(hits[:5])}"
+            + ("…" if len(hits) >= 5 else "")
+        )
+    return None
+
+
 def _variant_integrity(m: TaskManifest, dataset_ids: set[str]) -> str | None:
     vm = m.variant_metadata
     if vm is None:
@@ -148,6 +204,8 @@ def validate_dataset(
             if strict_code_dir:
                 errors.append((mp, err))
                 continue
+            warnings.append((mp, err))
+        if err := _code_dir_leak_scan(task):
             warnings.append((mp, err))
         if m.vulnerability is not None and not m.vulnerability.must_identify:
             errors.append((mp, "must_identify empty"))

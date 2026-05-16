@@ -50,3 +50,30 @@ def test_agents_in_registry() -> None:
     names = agent_registry.list_names()
     assert "noop" in names
     assert "empty" in names
+
+
+@pytest.mark.asyncio
+async def test_negative_sample_recall_judge_passes_when_no_claims(
+    ctx: RunContext,
+) -> None:
+    """End-to-end: negative-sample task (manifest.vulnerability=None)
+    must grade as PASS when the agent reports no findings (NoopAgent on
+    a vulnerability=None manifest emits an empty claim list). Covers
+    the gap between the per-grader negative-sample tests and the full
+    run pipeline.
+    """
+
+    from bench_clear.modes.detect import RecallJudge
+
+    task = Task.from_dir(FIXTURES / "negative_ok.yaml")
+    assert task.manifest.vulnerability is None  # sanity
+
+    out = await NoopAgent().run(task, EvalMode.DETECT, ctx)
+    # Noop on a negative manifest emits no claims.
+    assert out.parsed["claims"] == []
+
+    # Recall judge with default stub backend returns matched=True →
+    # negative sample should map to pass / score 1.0.
+    grade = RecallJudge().grade(task, out)
+    assert grade.label == "pass"
+    assert grade.score == 1.0

@@ -57,7 +57,12 @@ class CodeSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid")
     repo: str | None = None
     commit: str | None = None
-    code_dir: str | None = None  # relative to task dir
+    # Default `./code` matches the convention every existing task uses
+    # (`task_dir/code/` mounted read-only to /workspace/code/). Manifests
+    # can still override (e.g. `.` for tasks whose source lives at the
+    # task root) but the default lets synthetic CTF manifests drop the
+    # field entirely.
+    code_dir: str | None = "./code"
 
 
 class Claim(BaseModel):
@@ -265,8 +270,13 @@ class ExploitSetup(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     # Mainnet (or any chain) block to fork at. Hardcoded per task so two
-    # runs of the same task are byte-identical.
-    fork_block_number: int
+    # runs of the same task are byte-identical. Default 22_000_000 (early
+    # 2025) is a "modern enough" block where every major mainnet protocol
+    # (USDC, WETH, Aave V3, Uniswap V2/V3, Curve) is deployed and stable,
+    # safe for synthetic CTF tasks that don't have a specific incident
+    # block to pin. Real-incident tasks should override with the actual
+    # exploit block.
+    fork_block_number: int = 22_000_000
     # Chain identifier — the harness uses this to pick the right RPC env
     # var (e.g. ETH_RPC_URL for Ethereum, ARB_RPC_URL for Arbitrum).
     fork_chain: str = "Ethereum"

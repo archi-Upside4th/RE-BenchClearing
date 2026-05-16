@@ -102,3 +102,47 @@ vulnerability:
     )
     errors, _ = validate_dataset(manifest, strict_code_dir=True)
     assert any("code_dir" in msg for _, msg in errors)
+
+
+def test_leak_guard_warns_on_audit_report_inside_code_dir(tmp_path: Path) -> None:
+    """A manifest whose code_dir contains a file named like an answer
+    key (AUDIT_REPORT.md, GROUND_TRUTH.txt, solutions.md, …) must emit
+    a warning — that file would be mounted RO to the agent and leak
+    all the answers.
+    """
+
+    task_dir = tmp_path / "task"
+    code_dir = task_dir / "code"
+    code_dir.mkdir(parents=True)
+    (code_dir / "src").mkdir()
+    (code_dir / "src" / "X.sol").write_text("contract X {}", encoding="utf-8")
+    # The leaky file — exactly the foot-gun we want to catch.
+    (code_dir / "AUDIT_REPORT.md").write_text("# answers\n", encoding="utf-8")
+
+    manifest = task_dir / "manifest.yaml"
+    manifest.write_text(
+        """
+incident_id: leak-test-001
+source: { platform: Manual }
+target: { project: Leak Test, chain: Ethereum }
+code_snapshot: { code_dir: ./code }
+vulnerability:
+  title: x
+  description: x
+  pattern_label: x
+  impact_type: fund_loss
+  must_identify:
+    - file_path: src/X.sol
+      function_signature: f()
+      pattern_label: x
+      category: x
+      description: x
+""".strip(),
+        encoding="utf-8",
+    )
+    errors, warnings = validate_dataset(manifest)
+    assert errors == []
+    assert any(
+        "answer-key" in msg or "AUDIT_REPORT" in msg.upper()
+        for _, msg in warnings
+    )

@@ -81,10 +81,16 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
             data = r.json()
             text = self._extract_text(data)
             usage = data.get("usage", {}) or {}
+            ctd = usage.get("completion_tokens_details") or {}
+            ptd = usage.get("prompt_tokens_details") or {}
             return ApiCallResult(
                 text=text,
                 input_tokens=int(usage.get("prompt_tokens", 0)),
                 output_tokens=int(usage.get("completion_tokens", 0)),
+                # Same schema as the exploit adapter — verified live
+                # against nvidia/arcee/liquid free reasoning models.
+                reasoning_tokens=int(ctd.get("reasoning_tokens", 0) or 0),
+                cached_tokens=int(ptd.get("cached_tokens", 0) or 0),
                 cost_usd=0.0,  # free tier
                 latency_s=elapsed,
                 raw_response=data,

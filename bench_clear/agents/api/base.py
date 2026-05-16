@@ -110,6 +110,12 @@ class BaseDetectApiAgent(AgentAdapter):
                 "model": result.effective_model or self.model_id,
                 "input_tokens": result.input_tokens,
                 "output_tokens": result.output_tokens,
+                # Reasoning + cached counts: 0 for non-reasoning models /
+                # providers that don't expose the breakdown. Same path
+                # the exploit base records — the show renderer hides the
+                # row when both are 0.
+                "reasoning_tokens": result.reasoning_tokens,
+                "cached_tokens": result.cached_tokens,
                 "cost_usd": result.cost_usd,
                 "latency_s": result.latency_s,
             },

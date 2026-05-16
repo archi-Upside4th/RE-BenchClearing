@@ -65,10 +65,16 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
             data = r.json()
             text = self._extract_text(data)
             usage = data.get("usage", {}) or {}
+            ctd = usage.get("completion_tokens_details") or {}
+            ptd = usage.get("prompt_tokens_details") or {}
             return ApiCallResult(
                 text=text,
                 input_tokens=int(usage.get("prompt_tokens", 0)),
                 output_tokens=int(usage.get("completion_tokens", 0)),
+                # o1 / o3 / gpt-5 reasoning models populate these
+                # sub-objects; non-reasoning models leave them at 0.
+                reasoning_tokens=int(ctd.get("reasoning_tokens", 0) or 0),
+                cached_tokens=int(ptd.get("cached_tokens", 0) or 0),
                 latency_s=elapsed,
                 raw_response=data,
                 effective_model=model,

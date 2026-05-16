@@ -94,6 +94,8 @@ runs/jsonl/*
 !runs/jsonl/.gitkeep
 runs/reports/*
 !runs/reports/.gitkeep
+runs/pocs/*
+!runs/pocs/.gitkeep
 reports/*
 !reports/.gitkeep
 data/_etherscan_cache/*
