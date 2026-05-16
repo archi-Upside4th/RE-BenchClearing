@@ -273,7 +273,7 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
         score_color = "green" if score >= 0.9 else (
             "yellow" if score >= 0.1 else "dim"
         )
-        grade.add_row("score", f"[{score_color}]{score:.3f}[/{score_color}]  (0.000–1.000)")
+        grade.add_row("score", f"[{score_color}]{score:.3f}[/{score_color}]")
 
     # 1c) `thresholds` — surfacing the per-task cutoffs makes the score
     #     interpretable without grepping the manifest. Only useful for
@@ -551,7 +551,7 @@ def show_run(
             )
             grade.add_row(
                 "score",
-                f"[{score_color}]{score_val:.3f}[/{score_color}]  (0.000–1.000)",
+                f"[{score_color}]{score_val:.3f}[/{score_color}]",
             )
         # LLM votes line — "M/N matched (X errors)" — surfaces how many
         # judges agreed and how many crashed. The error count is
