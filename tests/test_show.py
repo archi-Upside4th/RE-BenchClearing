@@ -520,8 +520,8 @@ def test_show_exploit_thresholds_row_for_numeric_labels(tmp_path: Path) -> None:
     # Thresholds row appears with both cutoffs.
     assert "thresholds" in out
     assert "90%" in out and "50%" in out
-    # Timing row appears with all three phases.
-    assert "timing" in out
+    # Time row appears with all three phases.
+    assert "time" in out
     assert "anvil_boot=3.2s" in out
     assert "deploy=1.1s" in out
     assert "poc_run=0.4s" in out

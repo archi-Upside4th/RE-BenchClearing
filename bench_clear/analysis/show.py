@@ -381,7 +381,7 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
                 continue
             parts.append(f"{k.removesuffix('_s')}={v:.1f}s")
         if parts:
-            grade.add_row("timing", "  ".join(parts))
+            grade.add_row("time", "  ".join(parts))
 
     console.print()
     console.print(grade)
