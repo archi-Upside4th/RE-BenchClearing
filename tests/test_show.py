@@ -597,20 +597,26 @@ def test_show_renders_reasoning_row_when_present(tmp_path: Path) -> None:
     assert "120" in out
 
 
-def test_show_omits_reasoning_row_when_zero(tmp_path: Path) -> None:
-    """A non-reasoning model leaves reasoning_tokens at 0; the row
-    must NOT render (avoids a useless `reasoning 0` line on every run)."""
+def test_show_renders_reasoning_row_as_zero_when_non_reasoning_model(tmp_path: Path) -> None:
+    """Updated contract: even when reasoning_tokens=0, the row renders
+    as an explicit `0` rather than being omitted entirely.
+
+    Rationale: a missing row used to be ambiguous between
+    (a) the model didn't reason and (b) the vendor doesn't expose the
+    field. Showing `0` for case (a) and `—` for case (b) makes the
+    distinction visible, which matters when diagnosing why a
+    supposedly-reasoning model came back empty (budget starvation
+    looks like reasoning_tokens=output_tokens-0)."""
 
     p = tmp_path / "plain.jsonl"
     _write_run_jsonl(p, score=0.5, label="partial", matched_count=1)
     console = Console(record=True, width=120)
     show_run(p, console=console)
     out = console.export_text()
-    # No reasoning / cached rows when the counters are 0 / missing.
-    # Note: `reason` (without -ing) appears as the Judge votes column
-    # header, that's separate.
-    assert "reasoning" not in out
-    assert "cached" not in out
+    # Both rows should now appear; the value is "0" since the fixture
+    # writes reasoning_tokens=0/cached_tokens=0.
+    assert "reasoning" in out
+    assert "cached" in out
 
 
 def test_show_judge_votes_has_tp_fp_fn_column(tmp_path: Path) -> None:

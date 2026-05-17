@@ -566,19 +566,29 @@ def show_run(
             "tokens in / out",
             f"{s['input_tokens']} / {s['output_tokens']}",
         )
-    # Reasoning tokens: only show the row when the provider actually
-    # reported any (most free non-reasoning models leave it at 0).
-    # Rendered as `R of N output` so the reader sees the break-out
-    # without having to subtract — N is already in tokens in/out above.
-    rt = s.get("reasoning_tokens")
-    if isinstance(rt, int) and rt > 0:
+        # Reasoning + cached rows: when token totals are present, always
+        # surface these two breakdowns even when zero. Showing an explicit
+        # "0" disambiguates "the model didn't reason" from "we forgot to
+        # parse the field" — important for diagnosing why a supposedly-
+        # reasoning model came back empty (e.g. budget starvation).
+        # Anthropic and the Anthropic-via-OpenRouter route don't break
+        # reasoning tokens out of `output_tokens` at all, in which case
+        # we render "—" (n/a) instead of a misleading 0.
+        rt = s.get("reasoning_tokens")
         out_n = s.get("output_tokens") or 0
-        header.add_row("reasoning", f"{rt}  (of {out_n} output)")
-    # Cached prompt tokens: same gating.
-    ct = s.get("cached_tokens")
-    if isinstance(ct, int) and ct > 0:
+        if isinstance(rt, int):
+            rt_disp = f"{rt}  (of {out_n} output)" if rt > 0 else "0"
+        else:
+            rt_disp = "—  [dim](not reported by vendor)[/dim]"
+        header.add_row("reasoning", rt_disp)
+
+        ct = s.get("cached_tokens")
         in_n = s.get("input_tokens") or 0
-        header.add_row("cached", f"{ct}  (of {in_n} input)")
+        if isinstance(ct, int):
+            ct_disp = f"{ct}  (of {in_n} input)" if ct > 0 else "0"
+        else:
+            ct_disp = "—  [dim](not reported by vendor)[/dim]"
+        header.add_row("cached", ct_disp)
     if s["latency_s"] is not None:
         header.add_row("latency", f"{s['latency_s']:.2f}s")
     console.print(header)

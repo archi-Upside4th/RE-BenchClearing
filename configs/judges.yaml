@@ -13,11 +13,13 @@
 
 default:                        # cross-vendor 3-judge average
   - vendor: claude
-    model: claude-sonnet-4-5
+    model: claude-sonnet-4-6      # current Sonnet (2026-02-17)
   - vendor: openai
-    model: gpt-5
+    model: gpt-5.5                # current flagship (2026-04-24)
   - vendor: gemini
-    model: gemini-2.0-flash
+    model: gemini-2.0-flash       # kept on 2.0-flash for judge cost/latency;
+                                  # bump to gemini-3.1-flash-lite if you want
+                                  # newer-model agreement at slightly higher $.
 
 cheap:                          # single free-ish vendor; for prototyping only
   - vendor: gemini
@@ -25,15 +27,15 @@ cheap:                          # single free-ish vendor; for prototyping only
 
 paranoid:                       # all three at top tier — slow + expensive
   - vendor: claude
-    model: claude-opus-4-1
+    model: claude-opus-4-7        # current Opus flagship (2026-04-16)
   - vendor: openai
-    model: gpt-5
+    model: gpt-5.5-pro            # paid premium tier
   - vendor: gemini
-    model: gemini-2.5-pro
+    model: gemini-3.1-pro         # current Gemini flagship
 
 available-keys:                 # for environments with only Gemini + OpenRouter keys
   - vendor: gemini
-    model: gemini-2.5-flash
+    model: gemini-3.1-flash       # current Flash generation
   - vendor: openrouter
     model: openai/gpt-oss-120b:free
   - vendor: openrouter

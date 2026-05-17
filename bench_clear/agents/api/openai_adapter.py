@@ -19,7 +19,10 @@ _API_URL = "https://api.openai.com/v1/chat/completions"
 @agent_registry.register
 class OpenAIDetectAgent(BaseDetectApiAgent):
     name: ClassVar[str] = "openai-detect"
-    model_id: ClassVar[str] = "gpt-5"
+    # gpt-5.5 is the current flagship (released 2026-04-24). 1M context,
+    # 128k max output. Override via BENCH_CLEAR_OPENAI_MODEL if you want
+    # gpt-5.5-pro, gpt-5.4-mini, gpt-5.4-nano, or a dated snapshot.
+    model_id: ClassVar[str] = "gpt-5.5"
 
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("OPENAI_API_KEY")
@@ -31,12 +34,37 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
+        # `max_completion_tokens` is the new spelling required by GPT-5 /
+        # o1 / o3 reasoning models — they 400 on the legacy `max_tokens`.
+        # Older models still accept it (the spec says it shadows max_tokens
+        # going forward), so unconditional use is the safe default.
+        # NB: reasoning tokens count against this cap on reasoning models,
+        # so 8192 is a floor; bump via env if `medium`/`high` effort starves
+        # the visible answer.
         payload: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.0,
-            "max_tokens": 8192,
+            "max_completion_tokens": int(
+                os.getenv("BENCH_CLEAR_OPENAI_MAX_TOKENS", "8192")
+            ),
         }
+        # temperature: GPT-5 / 5.5 / o1 / o3 reasoning models 400 on any
+        # value other than 1.0 ("Unsupported value: 'temperature' does not
+        # support 0 with this model. Only the default (1) value is
+        # supported."). Reasoning models control determinism via
+        # reasoning_effort + seed, not temperature. So: only send
+        # temperature if the user explicitly opts in via env (for use
+        # against non-reasoning models like gpt-4o that still accept it).
+        temp = os.getenv("BENCH_CLEAR_OPENAI_TEMPERATURE")
+        if temp is not None:
+            payload["temperature"] = float(temp)
+        # reasoning_effort: gpt-5.5 supports {none, low, medium, high, xhigh}
+        # with medium as default. gpt-5.1 defaults to `none` (no reasoning).
+        # Only inject when the user explicitly opts in via env so we don't
+        # 400 on non-reasoning models that reject the param.
+        effort = os.getenv("BENCH_CLEAR_OPENAI_REASONING_EFFORT")
+        if effort:
+            payload["reasoning_effort"] = effort
         timeout = httpx.Timeout(120.0, connect=10.0)
 
         max_retries = 4

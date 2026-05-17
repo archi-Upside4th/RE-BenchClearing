@@ -65,7 +65,7 @@ class ClaudeJudgeBackend(JudgeBackend):
     name: ClassVar[str] = "claude"
     api_url: ClassVar[str] = "https://api.anthropic.com/v1/messages"
     api_version: ClassVar[str] = "2023-06-01"
-    default_model: ClassVar[str] = "claude-sonnet-4-5"
+    default_model: ClassVar[str] = "claude-sonnet-4-6"
 
     def __init__(self, *, model_id: str | None = None) -> None:
         self.model_id = (
@@ -109,7 +109,7 @@ class ClaudeJudgeBackend(JudgeBackend):
 class OpenAIJudgeBackend(JudgeBackend):
     name: ClassVar[str] = "openai"
     api_url: ClassVar[str] = "https://api.openai.com/v1/chat/completions"
-    default_model: ClassVar[str] = "gpt-5"
+    default_model: ClassVar[str] = "gpt-5.5"
 
     def __init__(self, *, model_id: str | None = None) -> None:
         self.model_id = (
@@ -124,11 +124,17 @@ class OpenAIJudgeBackend(JudgeBackend):
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
+        # `max_completion_tokens` — required by GPT-5 / 5.5 / o1 / o3
+        # reasoning models (legacy `max_tokens` 400s). Older models still
+        # accept this name as a forward-compatible shadow of max_tokens.
+        # No `temperature` field: reasoning models 400 on anything other
+        # than the default 1.0 ("Only the default (1) value is supported").
+        # response_format=json_object still works because it's enforced
+        # via the schema/decoding layer, not via sampling.
         payload: dict[str, Any] = {
             "model": self.model_id,
             "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.0,
-            "max_tokens": _MAX_TOKENS,
+            "max_completion_tokens": _MAX_TOKENS,
             "response_format": {"type": "json_object"},
         }
         try:
@@ -288,9 +294,9 @@ def load_judge_ensemble(
 
         default:
           - vendor: claude
-            model: claude-sonnet-4-5
+            model: claude-sonnet-4-6
           - vendor: openai
-            model: gpt-5
+            model: gpt-5.5
           - vendor: gemini
             model: gemini-2.0-flash
 

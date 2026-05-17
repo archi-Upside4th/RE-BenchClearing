@@ -24,7 +24,13 @@ _API_VERSION = "2023-06-01"
 @agent_registry.register
 class ClaudeDetectAgent(BaseDetectApiAgent):
     name: ClassVar[str] = "claude-detect"
-    model_id: ClassVar[str] = "claude-sonnet-4-5"
+    # Current Sonnet (released 2026-02-17). 1M context, 64k max output,
+    # supports both extended and adaptive thinking. Override via
+    # BENCH_CLEAR_CLAUDE_MODEL — common choices:
+    #   claude-opus-4-7      (flagship, $5/$25 per Mtok)
+    #   claude-sonnet-4-6    (current default, $3/$15 per Mtok)
+    #   claude-haiku-4-5     (fastest, $1/$5 per Mtok, 200k ctx)
+    model_id: ClassVar[str] = "claude-sonnet-4-6"
 
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("ANTHROPIC_API_KEY")
@@ -39,10 +45,22 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
         }
         payload: dict[str, Any] = {
             "model": model,
-            "max_tokens": 8192,
+            "max_tokens": int(os.getenv("BENCH_CLEAR_CLAUDE_MAX_TOKENS", "8192")),
             "temperature": 0.0,
             "messages": [{"role": "user", "content": prompt}],
         }
+        # Extended thinking: opt-in via BENCH_CLEAR_CLAUDE_THINKING_BUDGET
+        # (integer token budget). When set, Claude streams a thinking block
+        # before the answer and `temperature` must be 1.0 per the spec.
+        # Sonnet 4.6 / Haiku 4.5 support extended thinking; Opus 4.7 uses
+        # adaptive thinking instead (auto-budgeted, no header needed).
+        thinking_budget = os.getenv("BENCH_CLEAR_CLAUDE_THINKING_BUDGET")
+        if thinking_budget:
+            payload["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": int(thinking_budget),
+            }
+            payload["temperature"] = 1.0
         timeout = httpx.Timeout(120.0, connect=10.0)
 
         max_retries = 4
@@ -75,6 +93,10 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
                 text=text,
                 input_tokens=int(usage.get("input_tokens", 0)),
                 output_tokens=int(usage.get("output_tokens", 0)),
+                # Anthropic doesn't break out reasoning tokens separately —
+                # thinking blocks are billed within output_tokens. Cache hits
+                # do surface though, both creation and read.
+                cached_tokens=int(usage.get("cache_read_input_tokens", 0) or 0),
                 latency_s=elapsed,
                 raw_response=data,
                 effective_model=model,
