@@ -61,6 +61,17 @@ class NetworkMode(str, Enum):
     allowed = "allowed"
 
 
+# Judge backend mode — same Enum pattern as NetworkMode so typer
+# attributes invalid values to '--judge' and lists the allowed set.
+# Previously `--judge oops` slipped past, hit a fall-through `return
+# RecallJudge()` in `_build_detect_grader`, and ran with the matched=
+# true stub backend — every run faked a score=1.0 pass.
+class JudgeMode(str, Enum):
+    multi_vendor = "multi-vendor"
+    stub = "stub"
+    claim_only = "claim-only"
+
+
 @app.callback()
 def _main(verbose: Annotated[bool, VERBOSE_OPT] = False) -> None:
     """bench-clear — smart-contract security LLM benchmark."""
@@ -252,7 +263,17 @@ def _build_detect_grader(
                 "or `--grader hybrid --judge claim-only` for the legacy "
                 "rule-only-via-hybrid path."
             )
-        return RecallJudge()
+        if judge == "stub":
+            # Tests-only path. Returns the matched=true stub backend.
+            return RecallJudge()
+        # Any other value would have silently fallen through to the
+        # stub and produced a fake pass — typer's Enum validation
+        # should have caught typos upstream, but be defensive in case
+        # _build_detect_grader is called from somewhere that bypasses
+        # the CLI layer.
+        raise typer.BadParameter(
+            f"unknown judge mode {judge!r} — expected multi-vendor / stub / claim-only"
+        )
 
     # All other graders take no args.
     return grader_cls()
@@ -281,11 +302,12 @@ def run(
     ] = None,
     no_grade: Annotated[bool, typer.Option(help="skip grading")] = False,
     judge: Annotated[
-        str,
+        JudgeMode,
         typer.Option(
-            help="judge backend: 'multi-vendor' (claude+gpt+gemini ensemble), 'stub' (offline), 'claim-only' (no LLM)",
+            case_sensitive=False,
+            help="judge backend: multi-vendor (LLM ensemble), stub (offline), claim-only (no LLM)",
         ),
-    ] = "multi-vendor",
+    ] = JudgeMode.multi_vendor,
     judge_ensemble: Annotated[
         str,
         typer.Option(help="named ensemble in configs/judges.yaml (default/cheap/paranoid)"),
@@ -552,8 +574,12 @@ def run(
             writer.write_event("run_end", {"ok": False, "reason": "unknown grader"})
             raise typer.Exit(code=2) from e
         try:
+            # _build_detect_grader still string-compares against the
+            # canonical values ("multi-vendor" / "stub" / "claim-only");
+            # unwrap the enum here.
+            judge_str = judge.value if isinstance(judge, JudgeMode) else judge
             grader_instance = _build_detect_grader(
-                grader_cls, grader_name, judge=judge, ensemble=judge_ensemble
+                grader_cls, grader_name, judge=judge_str, ensemble=judge_ensemble
             )
             grade_result = grader_instance.grade(t, output)
             writer.write_event(
@@ -665,11 +691,12 @@ def batch(
     ] = None,
     no_grade: Annotated[bool, typer.Option(help="skip grading")] = False,
     judge: Annotated[
-        str,
+        JudgeMode,
         typer.Option(
-            help="judge backend: 'multi-vendor' (Claude+GPT+Gemini ensemble), 'stub' (offline), 'claim-only' (no LLM)",
+            case_sensitive=False,
+            help="judge backend: multi-vendor (LLM ensemble), stub (offline), claim-only (no LLM)",
         ),
-    ] = "multi-vendor",
+    ] = JudgeMode.multi_vendor,
     judge_ensemble: Annotated[
         str,
         typer.Option(help="named ensemble in configs/judges.yaml (default/cheap/paranoid/available-keys)"),
