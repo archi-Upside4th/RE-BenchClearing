@@ -182,6 +182,10 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
                 "poc_gas_used",
                 "poc_path",
                 "deployed_addresses",
+                "per_asset",
+                "scoring_mode",
+                "mean_captured_pct",
+                "n_assets_scored",
                 "cheatcode_violations",
                 # Subprocess output tails — used by the renderer to show
                 # the actual revert reason / forge -vvvv trace tail when
@@ -340,10 +344,39 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
             poc_str = str(poc_status)
         grade.add_row("PoC", poc_str)
 
-    # 4) Asset (one line) — full deployed-addresses dict suppressed
-    #    (it's still in the JSONL; rendering it cluttered the table
-    #    without adding signal once you've seen it once).
-    if s.get("asset"):
+    # 4) Asset row — single line for single-asset tasks, table for
+    #    multi-asset tasks (when scoring_mode is "multi-asset-mean").
+    per_asset = s.get("per_asset")
+    if isinstance(per_asset, list) and len(per_asset) > 1:
+        # Multi-asset breakdown — one row per asset with its capture
+        # percentage. Score row above shows the mean already.
+        asset_table = Table(show_header=True, box=None, header_style="cyan")
+        asset_table.add_column("asset", style="cyan")
+        asset_table.add_column("victim drop", justify="right")
+        asset_table.add_column("captured", justify="right")
+        asset_table.add_column("ratio", justify="right")
+        for a in per_asset:
+            if a.get("skipped"):
+                asset_table.add_row(
+                    str(a.get("asset")),
+                    "—", "—",
+                    f"[dim]{a['skipped']}[/dim]",
+                )
+                continue
+            pct = a.get("captured_pct")
+            pct_str = f"{pct:.1f}%" if isinstance(pct, int | float) else "—"
+            color = "green" if isinstance(pct, int | float) and pct >= 90 else (
+                "yellow" if isinstance(pct, int | float) and pct >= 10 else "dim"
+            )
+            asset_table.add_row(
+                str(a.get("asset")),
+                a.get("victim_drop", "—"),
+                a.get("captured", "—"),
+                f"[{color}]{pct_str}[/{color}]",
+            )
+        grade.add_row("assets", asset_table)
+    elif s.get("asset"):
+        # Legacy single-asset display.
         addr = s.get("asset_address")
         if addr:
             grade.add_row("asset", f"{s['asset']}  ({addr})")

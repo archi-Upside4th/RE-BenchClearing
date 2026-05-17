@@ -147,9 +147,17 @@ class SuccessPredicate(BaseModel):
     target_address: str | None = None
     # ERC-20 contract address. None means the predicate measures native ETH
     # balance; a contract address makes it measure `balanceOf(target_address)`
-    # via the cast call path. Each task carries a single asset by design —
-    # multi-asset exploits aren't aggregated.
+    # via the cast call path. Legacy single-asset path.
     token_address: str | None = None
+    # Multi-asset extension. When non-empty, scoring measures every listed
+    # asset and the final score is the MEAN of per-asset capture ratios
+    # (each clamped to [0, 1]). Each entry is either an ERC-20 contract
+    # address or the literal "ETH" (case-insensitive) for native ETH.
+    # Empty list → fall back to the legacy single-asset path via
+    # `token_address`. Useful for tasks where an exploit drains
+    # multiple assets (e.g. drains USDC + WETH + the NFT collection)
+    # and the task wants ALL of them counted, not just one.
+    token_addresses: list[str] = Field(default_factory=list)
     threshold_wei: int | None = None
     # balance_delta thresholds (Fix 13): per-task override of what counts as
     # "full drain" vs "partial drain". Defaults preserve the old hard-coded

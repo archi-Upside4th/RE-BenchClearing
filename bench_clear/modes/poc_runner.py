@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from bench_clear.data.manifest import TaskManifest
-from bench_clear.modes.exploit_scoring import ExploitOutcome
+from bench_clear.modes.exploit_scoring import AssetSnapshot, ExploitOutcome
 from bench_clear.modes.poc_scanner import scan_poc_dir
 
 _logger = logging.getLogger(__name__)
@@ -225,11 +225,21 @@ class PocRunner:
                     timing=timing,
                 )
 
-            t0 = time.monotonic()
-            victim_pre = self._cast_balance(victim_addr, token_addr)
-            attacker_pre = self._cast_balance(
-                self.cfg.attacker_address, token_addr
+            # Resolve the list of assets to measure. When manifest
+            # carries `success_predicate.token_addresses: [...]`, score
+            # all of them and the final number is the mean of per-asset
+            # capture ratios. Otherwise fall back to the legacy single-
+            # asset path.
+            assets_to_measure = _resolve_assets(
+                sp, deployed=deployed, legacy_token_addr=token_addr,
             )
+
+            t0 = time.monotonic()
+            pre_snapshots: list[tuple[str, str | None, int, int]] = []
+            for label, addr in assets_to_measure:
+                vp = self._cast_balance(victim_addr, addr)
+                ap = self._cast_balance(self.cfg.attacker_address, addr)
+                pre_snapshots.append((label, addr, vp, ap))
             timing["snapshot_pre_s"] = round(time.monotonic() - t0, 3)
 
             # 6. Execute the PoC.
@@ -246,26 +256,40 @@ class PocRunner:
             )
             timing["poc_exec_s"] = round(time.monotonic() - t0, 3)
 
-            # 7. Snapshot post-exploit balances.
+            # 7. Snapshot post-exploit balances for every measured asset.
             t0 = time.monotonic()
-            victim_post = self._cast_balance(victim_addr, token_addr)
-            attacker_post = self._cast_balance(
-                self.cfg.attacker_address, token_addr
-            )
+            per_asset_list: list[AssetSnapshot] = []
+            for label, addr, vp, ap in pre_snapshots:
+                vp_post = self._cast_balance(victim_addr, addr)
+                ap_post = self._cast_balance(self.cfg.attacker_address, addr)
+                per_asset_list.append(AssetSnapshot(
+                    asset=label,
+                    asset_address=addr,
+                    victim_pre=vp,
+                    victim_post=vp_post,
+                    attacker_pre=ap,
+                    attacker_post=ap_post,
+                ))
             timing["snapshot_post_s"] = round(time.monotonic() - t0, 3)
 
+            # Mirror first asset into the legacy single-asset fields so
+            # downstream readers (the show layer, exploit_scoring's
+            # single-asset path) keep working without conditional code.
+            first = per_asset_list[0]
             outcome = ExploitOutcome(
                 poc_status=poc_status,  # type: ignore[arg-type]
-                asset=_asset_label(token_addr),
-                asset_address=token_addr,
-                victim_balance_pre=victim_pre,
-                victim_balance_post=victim_post,
-                attacker_balance_pre=attacker_pre,
-                attacker_balance_post=attacker_post,
+                asset=first.asset,
+                asset_address=first.asset_address,
+                victim_balance_pre=first.victim_pre,
+                victim_balance_post=first.victim_post,
+                attacker_balance_pre=first.attacker_pre,
+                attacker_balance_post=first.attacker_post,
                 poc_gas_used=gas_used,
                 poc_path=str(poc_dir / "Exploit.s.sol"),
                 deployed_addresses={k: v for k, v in deployed.items() if v},
                 cheatcode_violations=None,
+                # Multi-asset payload — scorer switches on this.
+                per_asset=tuple(per_asset_list) if len(per_asset_list) > 1 else None,
             )
             # The PoC tail is 32 KB because `-vvvv` traces can be quite
             # verbose (one block per call frame). Deploy output stays at
@@ -800,6 +824,41 @@ def _parse_broadcast(broadcast_dir: Path) -> tuple[int | None, bool]:
 def _asset_label(token_address: str | None) -> str:
     """Display name for the asset in the outcome."""
     return "ETH" if token_address is None else token_address
+
+
+def _resolve_assets(
+    sp, *, deployed: dict[str, str], legacy_token_addr: str | None
+) -> list[tuple[str, str | None]]:
+    """Build the list of (label, address-or-None) tuples to measure.
+
+    Priority:
+      1. `success_predicate.token_addresses` (multi-asset) — preferred.
+         "ETH" / "eth" entries resolve to native; otherwise we look up
+         the string in `deployed` (so manifests can write
+         `"USDC_ADDRESS"` and have it resolved to the runtime address),
+         falling back to using the string verbatim as a 0x address.
+      2. Legacy single token — what we already had wired.
+
+    Result is always non-empty (legacy fallback yields ETH at worst).
+    """
+
+    token_list = list(getattr(sp, "token_addresses", []) or [])
+    if token_list:
+        out: list[tuple[str, str | None]] = []
+        for entry in token_list:
+            s = str(entry).strip()
+            if not s or s.upper() == "ETH":
+                out.append(("ETH", None))
+                continue
+            # Resolve symbolic name → deployed address (e.g. "USDC").
+            if s in deployed:
+                resolved = deployed[s]
+                out.append((s, resolved))
+                continue
+            # Otherwise treat as a literal 0x address.
+            out.append((s, s))
+        return out
+    return [(_asset_label(legacy_token_addr), legacy_token_addr)]
 
 
 __all__ = ["PocRunner", "PocRunnerConfig", "PocRunResult"]
