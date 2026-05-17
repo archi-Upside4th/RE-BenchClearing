@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import uuid
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -46,6 +47,18 @@ load_dotenv()
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
 VERBOSE_OPT = typer.Option("--verbose", "-v", help="verbose output")
+
+
+# Network mode as an Enum so typer auto-validates `--network` and emits
+# the standard "Invalid value for '--network': 'X' is not one of …"
+# error pointing at the offending option name. Previously this was a
+# plain `str` with a hand-rolled `if network not in (...)` check that
+# fired AFTER the run prelude had already set up writer/JsonlWriter —
+# the error message was correct content-wise but lacked the option-name
+# attribution typer gives for free.
+class NetworkMode(str, Enum):
+    blocked = "blocked"
+    allowed = "allowed"
 
 
 @app.callback()
@@ -250,7 +263,13 @@ def run(
     agent: Annotated[str, typer.Option(help="agent name (see list-agents)")],
     task: Annotated[Path, typer.Option(help="task directory or manifest path")],
     mode: Annotated[EvalMode, typer.Option(case_sensitive=False)] = EvalMode.DETECT,
-    network: Annotated[str, typer.Option(help="blocked|allowed")] = "blocked",
+    network: Annotated[
+        NetworkMode,
+        typer.Option(
+            case_sensitive=False,
+            help="egress policy: blocked (squid proxy) or allowed (no isolation)",
+        ),
+    ] = NetworkMode.blocked,
     seed: Annotated[int, typer.Option(help="random seed")] = 0,
     run_id: Annotated[
         str | None,
@@ -295,9 +314,9 @@ def run(
     if no_judge_cache:
         os.environ["BENCH_CLEAR_NO_JUDGE_CACHE"] = "1"
 
-    if network not in ("blocked", "allowed"):
-        typer.secho(f"network must be blocked|allowed, got {network!r}", fg="red", err=True)
-        raise typer.Exit(code=2)
+    # NetworkMode is a str-Enum so the .value gives the plain string
+    # downstream code (RunContext.network_mode, BlockedNetwork init) expects.
+    network = network.value if isinstance(network, NetworkMode) else network
 
     rid = run_id or uuid.uuid4().hex[:12]
     writer = JsonlWriter(rid)
@@ -624,7 +643,13 @@ def batch(
     agent: Annotated[str, typer.Option(help="agent name (see list-agents)")],
     split: Annotated[Path, typer.Option(help="split YAML (`split: [...]`)")],
     mode: Annotated[EvalMode, typer.Option(case_sensitive=False)] = EvalMode.DETECT,
-    network: Annotated[str, typer.Option(help="blocked|allowed")] = "blocked",
+    network: Annotated[
+        NetworkMode,
+        typer.Option(
+            case_sensitive=False,
+            help="egress policy: blocked (squid proxy) or allowed (no isolation)",
+        ),
+    ] = NetworkMode.blocked,
     trials: Annotated[int, typer.Option(help="trials per task")] = 1,
     dataset_root: Annotated[
         Path, typer.Option(help="root of data/tasks (manifest.yaml location)")
