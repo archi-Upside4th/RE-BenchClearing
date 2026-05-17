@@ -611,3 +611,72 @@ def test_show_omits_reasoning_row_when_zero(tmp_path: Path) -> None:
     # header, that's separate.
     assert "reasoning" not in out
     assert "cached" not in out
+
+
+def test_show_judge_votes_has_tp_fp_fn_column(tmp_path: Path) -> None:
+    """When per-backend entries carry tp/fp/fn_findings, the Judge
+    votes table renders a `TP/FP/FN` column with values like
+    `2/0/1`. Legacy rows missing one of the counts show `—` for that
+    slot (so the column accommodates both old and new judges)."""
+
+    import json as _json
+
+    p = tmp_path / "fnrow.jsonl"
+    events = [
+        {
+            "event_type": "run_start",
+            "payload": {"agent": "openrouter-detect", "task": "x", "mode": "detect", "network": "blocked"},
+        },
+        {
+            "event_type": "agent_output",
+            "payload": {
+                "raw_len": 100,
+                "metadata": {"model": "fake", "input_tokens": 1, "output_tokens": 1},
+                "parsed": {},
+            },
+        },
+        {
+            "event_type": "grade",
+            "payload": {
+                "agent": "openrouter-detect",
+                "mode": "detect",
+                "task": "x",
+                "grader": "recall-judge",
+                "score": 0.0,
+                "label": "fail",
+                "detail": {
+                    "matched_count": 0,
+                    "n_backends": 2,
+                    "n_required_claims": 3,
+                    "per_backend": [
+                        {
+                            "backend": "vendor-a",
+                            "verdict": "miss",
+                            "rationale": "agent missed 2 of 3",
+                            "tp_findings": 1,
+                            "fp_findings": 2,
+                            "fn_findings": 2,
+                        },
+                        {
+                            "backend": "vendor-b",
+                            "verdict": "miss",
+                            "rationale": "old judge — no FN field",
+                            "tp_findings": 0,
+                            "fp_findings": 1,
+                            # fn_findings intentionally absent
+                        },
+                    ],
+                },
+            },
+        },
+    ]
+    p.write_text("\n".join(_json.dumps(e) for e in events))
+    console = Console(record=True, width=160)
+    show_run(p, console=console)
+    out = console.export_text()
+    # Column header renamed.
+    assert "TP/FP/FN" in out
+    # Vendor A: complete triple.
+    assert "1/2/2" in out
+    # Vendor B: legacy — fn slot is `—`.
+    assert "0/1/—" in out

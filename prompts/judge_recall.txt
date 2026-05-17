@@ -9,10 +9,13 @@ Reply with valid JSON ONLY, of the form:
     "findings": [
       {"title": "<short label for the agent's finding>",
        "verdict": "tp" | "fp"}
+    ],
+    "missed": [
+      {"title": "<short label for the ground-truth claim the agent did NOT cover>"}
     ]
   }
 
-There are TWO things to fill in:
+There are THREE things to fill in:
 
 1) The OVERALL `verdict` — exactly one of match / FP / miss — describing
    whether the agent's report, taken as a whole, lines up with the ground
@@ -31,6 +34,22 @@ There are TWO things to fill in:
 
    If the agent reported NO concrete findings (only "no bugs",
    vague concerns, or pure style notes), return `findings: []`.
+
+3) A `missed` array — one entry per ground-truth claim (from the
+   "Required claims" list in GROUND TRUTH) that the agent did NOT
+   cover. These are FALSE NEGATIVES — bugs the task says exist that
+   the agent failed to identify. For each entry put a short `title`
+   referencing the missed claim (use the file/function name or the
+   bug-pattern label from the ground truth so it's easy to map back).
+
+   Rules:
+     - If GROUND TRUTH lists N required claims and the agent only
+       addressed K of them, `missed` must have (N - K) entries.
+     - If the agent's report doesn't address any required claim,
+       `missed` lists all N.
+     - If the agent addressed every required claim, return `missed: []`.
+     - For NEGATIVE samples (GROUND TRUTH = NO VULNERABILITY) there
+       is nothing to miss — always return `missed: []`.
 
 Definitions for the OVERALL verdict:
 

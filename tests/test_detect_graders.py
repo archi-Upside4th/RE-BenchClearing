@@ -350,3 +350,78 @@ def test_hybrid_claim_only_skips_judge() -> None:
     # We get pass instead → judge was skipped.
     assert r.label == "pass"
     assert r.detail["layer"] == "claim-match-only"
+
+
+# --------------------------------------------------------------------------- #
+# Per-finding FN parsing (`missed` array in judge_recall.txt v2)              #
+# --------------------------------------------------------------------------- #
+
+
+class _FnReportingBackend(JudgeBackend):
+    """Stub backend that returns the post-FN-update prompt schema —
+    findings[] + missed[] + verdict. Used to exercise the FN parsing
+    path without touching real LLMs."""
+
+    name = "fn-stub"
+
+    def __init__(self, *, tp: int = 0, fp: int = 0, fn: int = 0, verdict: str = "miss") -> None:
+        self._tp = tp
+        self._fp = fp
+        self._fn = fn
+        self._verdict = verdict
+
+    def complete(self, prompt: str) -> str:  # noqa: ARG002
+        findings = (
+            [{"title": f"tp-{i}", "verdict": "tp"} for i in range(self._tp)]
+            + [{"title": f"fp-{i}", "verdict": "fp"} for i in range(self._fp)]
+        )
+        missed = [{"title": f"missed-{i}"} for i in range(self._fn)]
+        return json.dumps({
+            "verdict": self._verdict,
+            "rationale": "stub",
+            "findings": findings,
+            "missed": missed,
+        })
+
+
+def test_recall_judge_parses_missed_array_into_fn_counts() -> None:
+    """The post-FN-update prompt asks the judge for a `missed` array.
+    RecallJudge must parse it into `fn_findings` per backend AND
+    `finding_fn_estimate` (median across active judges) in grade.detail."""
+
+    task = _task()
+    # Three judges, varying fn counts: 1, 2, 3 → median = 2.
+    g = RecallJudge(backends=[
+        _FnReportingBackend(tp=0, fp=2, fn=1),
+        _FnReportingBackend(tp=0, fp=1, fn=2),
+        _FnReportingBackend(tp=1, fp=0, fn=3),
+    ])
+    r = g.grade(task, AgentOutput(raw="some report"))
+
+    # Per-backend FN surfaces in the table data.
+    per = r.detail["per_backend"]
+    fns = [b.get("fn_findings") for b in per]
+    assert fns == [1, 2, 3]
+
+    # Ensemble FN estimate = median of active.
+    assert r.detail["finding_fn_estimate"] == 2
+
+    # Per-judge raw FN list also exposed.
+    assert r.detail["per_judge_fn_findings"] == [1, 2, 3]
+
+
+def test_recall_judge_no_missed_field_leaves_fn_none() -> None:
+    """Legacy stub backends that don't return `missed` must NOT cause
+    fn_findings to materialize as 0 — the absence of the field signals
+    "judge wasn't asked", and the show layer falls back to deriving FN
+    from n_required - tp."""
+
+    task = _task()
+    g = RecallJudge(backends=[_AlwaysMatch()])
+    r = g.grade(task, AgentOutput(raw="x"))
+    per = r.detail["per_backend"]
+    # AlwaysMatch returns just {matched: True, rationale: ...} — no
+    # missed field → judge entry must NOT carry fn_findings.
+    assert "fn_findings" not in per[0]
+    # And finding_fn_estimate must be absent from detail.
+    assert "finding_fn_estimate" not in r.detail

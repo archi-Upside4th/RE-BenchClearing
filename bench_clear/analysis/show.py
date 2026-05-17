@@ -148,6 +148,13 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             tp_est = d.get("finding_tp_estimate")
             if isinstance(tp_est, int) and out.get("tp_findings") is None:
                 out["tp_findings"] = tp_est
+            # Prefer the judge's own FN count (`finding_fn_estimate` —
+            # median of the `missed` array sizes across active judges)
+            # when present. Derive as `n_required - tp` only as a
+            # fallback for older runs without the FN prompt field.
+            fn_est = d.get("finding_fn_estimate")
+            if isinstance(fn_est, int) and out.get("fn_findings") is None:
+                out["fn_findings"] = fn_est
             if (
                 out.get("fn_findings") is None
                 and isinstance(n_req, int)
@@ -658,11 +665,15 @@ def show_run(
         votes.add_column("verdict", justify="center")
         # Per-finding counts (only meaningful for the new extended prompt).
         # Hide the column entirely if no judge in this run reported them.
+        # FN is added when the judge prompt includes the `missed` array
+        # (post-`judge_recall.txt` FN-row update); legacy judges that
+        # only report tp/fp render as `tp/fp/—`.
         has_findings = any(
-            "tp_findings" in b or "fp_findings" in b for b in s["per_backend"]
+            "tp_findings" in b or "fp_findings" in b or "fn_findings" in b
+            for b in s["per_backend"]
         )
         if has_findings:
-            votes.add_column("TP/FP", justify="center")
+            votes.add_column("TP/FP/FN", justify="center")
         votes.add_column("reason", overflow="fold")
         for b in s["per_backend"]:
             verdict = b.get("verdict")
@@ -687,9 +698,11 @@ def show_run(
             if has_findings:
                 tpf = b.get("tp_findings")
                 fpf = b.get("fp_findings")
+                fnf = b.get("fn_findings")
                 tpf_s = str(tpf) if isinstance(tpf, int) else "—"
                 fpf_s = str(fpf) if isinstance(fpf, int) else "—"
-                row.append(f"{tpf_s}/{fpf_s}")
+                fnf_s = str(fnf) if isinstance(fnf, int) else "—"
+                row.append(f"{tpf_s}/{fpf_s}/{fnf_s}")
             row.append(str(b.get("rationale") or "")[:300])
             votes.add_row(*row)
         console.print()

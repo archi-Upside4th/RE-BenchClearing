@@ -440,7 +440,9 @@ class RecallJudge(Grader):
         # downstream code can distinguish "no FPs" from "wasn't asked".
         findings_tp: int | None = None
         findings_fp: int | None = None
+        findings_fn: int | None = None
         findings_titles: list[str] = []
+        missed_titles: list[str] = []
         try:
             from bench_clear.modes import judge_cache
 
@@ -493,6 +495,20 @@ class RecallJudge(Grader):
                         findings_tp += 1
                     elif fv == "fp":
                         findings_fp += 1
+            # Per-finding ground-truth misses (added with the FN row
+            # work). Each entry of `missed` is a ground-truth claim
+            # the agent didn't address. None when the judge backend
+            # didn't return the field at all (legacy / stub).
+            missed_raw = parsed.get("missed")
+            if isinstance(missed_raw, list):
+                findings_fn = 0
+                for m in missed_raw:
+                    if not isinstance(m, dict):
+                        continue
+                    findings_fn += 1
+                    title = str(m.get("title", "")).strip()
+                    if title:
+                        missed_titles.append(title[:80])
             # Detect rate-limit / network / missing-key responses that legacy
             # backends signal in the rationale rather than via an exception.
             if (
@@ -531,8 +547,12 @@ class RecallJudge(Grader):
             extras["tp_findings"] = findings_tp
         if findings_fp is not None:
             extras["fp_findings"] = findings_fp
+        if findings_fn is not None:
+            extras["fn_findings"] = findings_fn
         if findings_titles:
             extras["finding_titles"] = findings_titles
+        if missed_titles:
+            extras["missed_titles"] = missed_titles
         return matched, rationale, label, verdict, extras
 
     def grade(self, task: Task, output: AgentOutput) -> GradeResult:
@@ -632,6 +652,7 @@ class RecallJudge(Grader):
         # outlier judge that enumerates many spurious findings).
         per_judge_tp: list[int] = []
         per_judge_fp: list[int] = []
+        per_judge_fn: list[int] = []
         for backend in self.backends:
             m, why, name, verdict, extras = self._single_vote(backend, prompt)
             entry: dict[str, object] = {
@@ -646,18 +667,25 @@ class RecallJudge(Grader):
                 entry["tp_findings"] = extras["tp_findings"]
             if "fp_findings" in extras:
                 entry["fp_findings"] = extras["fp_findings"]
+            if "fn_findings" in extras:
+                entry["fn_findings"] = extras["fn_findings"]
             if "finding_titles" in extras:
                 entry["finding_titles"] = extras["finding_titles"]
+            if "missed_titles" in extras:
+                entry["missed_titles"] = extras["missed_titles"]
             per_backend.append(entry)
             matched_count += 1 if m else 0
             verdict_counts[verdict] = verdict_counts.get(verdict, 0) + 1
             if verdict != "error":
                 tpf = extras.get("tp_findings")
                 fpf = extras.get("fp_findings")
+                fnf = extras.get("fn_findings")
                 if isinstance(tpf, int):
                     per_judge_tp.append(tpf)
                 if isinstance(fpf, int):
                     per_judge_fp.append(fpf)
+                if isinstance(fnf, int):
+                    per_judge_fn.append(fnf)
         n_backends = len(self.backends)
         n_active = n_backends - verdict_counts["error"]
 
@@ -733,6 +761,7 @@ class RecallJudge(Grader):
 
         ensemble_tp = _median_int(per_judge_tp)
         ensemble_fp = _median_int(per_judge_fp)
+        ensemble_fn = _median_int(per_judge_fn)
 
         detail: dict[str, object] = {
             "matched_count": matched_count,
@@ -752,10 +781,14 @@ class RecallJudge(Grader):
             detail["finding_tp_estimate"] = ensemble_tp
         if ensemble_fp is not None:
             detail["finding_fp_estimate"] = ensemble_fp
+        if ensemble_fn is not None:
+            detail["finding_fn_estimate"] = ensemble_fn
         if per_judge_fp:
             detail["per_judge_fp_findings"] = per_judge_fp
         if per_judge_tp:
             detail["per_judge_tp_findings"] = per_judge_tp
+        if per_judge_fn:
+            detail["per_judge_fn_findings"] = per_judge_fn
         # The number of ground-truth claims this task required the agent
         # to find. Used by `bench-clear show` as the denominator in the
         # "(of N required)" text. Without it, show.py used to fall back
