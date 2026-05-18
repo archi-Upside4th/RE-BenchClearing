@@ -110,6 +110,51 @@ def validate_dataset(
     typer.secho("ok", fg=typer.colors.GREEN)
 
 
+@app.command("build-cli-images")
+def build_cli_images(
+    agent: Annotated[
+        str | None,
+        typer.Option(help="build only this agent (claude-code | codex-cli | all)"),
+    ] = None,
+) -> None:
+    """Build the docker images for CLI agents (claude-code, codex-cli).
+
+    Each agent runs inside its own image (`bench-clear/agents/<name>`)
+    so the CLI tool + its node_modules + foundry toolchain stay isolated
+    from the host. This command wraps `docker build` for the Dockerfiles
+    in `docker/<name>.Dockerfile`. Run once after cloning the repo, and
+    again whenever a Dockerfile changes (rare).
+    """
+
+    import subprocess  # local import — keeps CLI startup cheap
+
+    images = {
+        "claude-code": ("bench-clear/agents/claude-code", "docker/claude-code.Dockerfile"),
+        "codex-cli":   ("bench-clear/agents/codex",       "docker/codex.Dockerfile"),
+    }
+    targets = list(images.items()) if not agent or agent == "all" else [
+        (agent, images[agent]) for _ in [None] if agent in images
+    ]
+    if not targets:
+        typer.secho(
+            f"unknown agent {agent!r}; pick: {', '.join(images)} or all",
+            fg="red", err=True,
+        )
+        raise typer.Exit(code=2)
+
+    for name, (tag, dockerfile) in targets:
+        typer.secho(f"building {tag} from {dockerfile} …", fg="cyan")
+        rc = subprocess.run(  # noqa: S603, S607
+            ["docker", "build", "-t", tag, "-f", dockerfile, "docker/"],
+            check=False,
+        )
+        if rc.returncode != 0:
+            typer.secho(f"build failed for {name} (exit {rc.returncode})", fg="red", err=True)
+            raise typer.Exit(code=rc.returncode)
+        typer.secho(f"  → {tag} built", fg="green")
+    typer.secho("done.", fg="green")
+
+
 @app.command("cleanup")
 def cleanup_orphans(
     dry_run: Annotated[

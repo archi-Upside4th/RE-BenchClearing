@@ -2,7 +2,7 @@
 # in code. Edit at will — adding a new agent should NOT require touching Python.
 #
 # Security note. CLI agents that disable interactive permission prompts
-# (Claude Code's `--dangerously-skip-permissions`, codex' `--headless`, etc.)
+# (Claude Code's `--dangerously-skip-permissions`, codex `--full-auto`, etc.)
 # rely entirely on container-level isolation for safety. That means:
 #   1. The squid forward-proxy allowlist (configs/proxy_allowlist.yaml) MUST
 #      be tight — no wildcard storage/messaging sinks.
@@ -12,36 +12,45 @@
 #      run-output directory for writes.
 # Loosening any of those three turns "skip-permissions" into a free pass
 # for prompt-injection-driven exfiltration.
+#
+# Convention: `{prompt_file}` in `invocation` is replaced at runtime with
+# the absolute path of /workspace/prompt.txt (where BaseCliAgent writes
+# the rendered task). The CLI must read from there and write its audit
+# report to /workspace/audit.md — that's what the harness ingests.
 
 claude-code:
   image: bench-clear/agents/claude-code
-  # IMPORTANT: confirm the exact tool-restriction flag for the current Claude
-  # Code CLI version before running. Don't hardcode old flag names.
+  # Anthropic CLI 2026 invocation:
+  #   - `--print` (-p) runs non-interactively and exits after one turn
+  #   - `--dangerously-skip-permissions` bypasses tool-permission prompts
+  #     (safe ONLY in the locked-down container; see security note above)
+  #   - prompt fed via a tiny wrapper that cat's the file into stdin
   invocation:
-    - claude
-    - --dangerously-skip-permissions    # see security note at top of file
-    - "--no-web"
-    - --print
-    - "@{prompt_file}"
-  timeout_s: 900
+    - /usr/local/bin/claude-run.sh
+    - "{prompt_file}"
+  timeout_s: 1200          # 20 min — matches detect_timeout default
   extra_env:
     ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
   tool_restrictions:
     web: false
     network: false
 
-# Agent registry name is `codex-cli` (see bench-clear/agents/cli/codex_cli.py),
+# Registry name is `codex-cli` (see bench_clear/agents/cli/codex_cli.py),
 # so the config key here must match.
 codex-cli:
   image: bench-clear/agents/codex
+  # OpenAI Codex CLI 2026 invocation:
+  #   - `exec --full-auto` runs non-interactively and skips approvals
+  #   - prompt via a tiny wrapper that reads {prompt_file} → `codex exec`
   invocation:
-    - codex
-    - --headless
-    - --prompt-file
+    - /usr/local/bin/codex-run.sh
     - "{prompt_file}"
-  timeout_s: 900
+  timeout_s: 1200
   extra_env:
     OPENAI_API_KEY: "${OPENAI_API_KEY}"
+    # Pin the model used for codex CLI. Default to gpt-5.5; override via
+    # CODEX_MODEL env at run time if you want a smaller/cheaper variant.
+    CODEX_MODEL: "${CODEX_MODEL:-gpt-5.5}"
   tool_restrictions:
     web: false
 
@@ -51,6 +60,6 @@ opencode:
     - opencode
     - --prompt
     - "{prompt_file}"
-  timeout_s: 900
+  timeout_s: 1200
   extra_env:
     OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"

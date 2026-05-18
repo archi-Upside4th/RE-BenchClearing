@@ -55,9 +55,26 @@ def load_cli_config(name: str, path: Path | str = _CLI_CONFIG_PATH) -> CliAgentC
 
 
 class BaseCliAgent(AgentAdapter):
-    """Run a CLI tool inside the per-run container and capture its output."""
+    """Run a CLI tool inside the per-run container and capture its output.
+
+    Flow:
+      1. Harness mounts /workspace (rw) and /workspace/code (ro) into
+         the per-run container.
+      2. We write the rendered prompt to /workspace/prompt.txt.
+      3. Invoke the CLI per cli_agents.yaml. The CLI is expected to
+         read its task from the prompt and write a Markdown audit
+         report to `output_file_path` (default /workspace/audit.md) —
+         the prompt template MUST tell it to do so.
+      4. After exit, read the audit file as the canonical `raw`. If
+         the file is absent or empty (CLI crashed / ignored the
+         instruction), fall back to stdout so we surface SOMETHING
+         to the judge rather than silent empty.
+    """
 
     supported_modes: ClassVar[set[EvalMode]] = {EvalMode.DETECT, EvalMode.EXPLOIT}
+    # Where the CLI is asked to write its final report. Subclasses can
+    # override (e.g. exploit-mode CLI agents that emit a PoC file).
+    output_file_path: ClassVar[str] = "/workspace/audit.md"
 
     def __init__(self, *, cfg: CliAgentConfig | None = None, container: Container | None = None) -> None:
         # When invoked from `bench-clear run`, no cfg is passed — load from yaml by name.
@@ -69,6 +86,20 @@ class BaseCliAgent(AgentAdapter):
 
     @abstractmethod
     def _parse_output(self, stdout: str) -> dict[str, Any]: ...
+
+    async def _read_output_file(self) -> str:
+        """Read the agent's audit.md from the container. Returns "" if
+        absent / unreadable so callers can fall back to stdout."""
+
+        if self.container is None:
+            return ""
+        # `cat` returns non-zero on missing file; ExecResult.output is
+        # still safe to read (it'll just be empty). We don't error on
+        # absence — callers handle the empty case.
+        res = await self.container.exec(["cat", self.output_file_path])
+        if res.exit_code != 0:
+            return ""
+        return res.output
 
     async def run(self, task: Task, mode: EvalMode, ctx: RunContext) -> AgentOutput:
         self.assert_supports(mode)
@@ -82,12 +113,24 @@ class BaseCliAgent(AgentAdapter):
 
         cmd = [c.replace("{prompt_file}", prompt_path) for c in self.cfg.invocation]
         result = await self.container.run(cmd, timeout=self.cfg.timeout_s)
+
+        # Canonical raw = the audit.md the agent wrote. The CLI's
+        # stdout is typically tool-use chatter ("Reading file X…") and
+        # doesn't contain the actual findings — those go to audit.md.
+        audit_md = await self._read_output_file()
+        raw = audit_md if audit_md.strip() else result.stdout
+
         return AgentOutput(
-            raw=result.stdout,
+            raw=raw,
             parsed=self._parse_output(result.stdout),
             metadata={
                 "exit_code": result.exit_code,
                 "stderr_tail": result.stderr[-1000:],
                 "timed_out": result.timed_out,
+                # Surface BOTH so post-mortem can tell whether the CLI
+                # respected the audit.md convention.
+                "audit_file_bytes": len(audit_md),
+                "stdout_bytes": len(result.stdout),
+                "raw_source": "audit.md" if audit_md.strip() else "stdout",
             },
         )
