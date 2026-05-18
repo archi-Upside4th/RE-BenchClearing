@@ -15,6 +15,7 @@ device-code flow needed in container.
 
 from __future__ import annotations
 
+import json
 from typing import Any, ClassVar
 
 from bench_clear.agents.cli.base import BaseCliAgent
@@ -71,3 +72,58 @@ class CodexCliAgent(BaseCliAgent):
 
     def _parse_output(self, stdout: str) -> dict[str, Any]:
         return {"stdout_tail": stdout[-500:]}
+
+    def _extract_usage(self, stdout: str, stderr: str) -> dict[str, int]:
+        """Parse `codex exec --json`'s JSONL stream.
+
+        Per https://github.com/openai/codex docs: stdout becomes a JSONL
+        stream of events (thread.started, turn.started, item.*,
+        turn.completed, turn.failed, error). The `turn.completed` event
+        carries the usage object:
+
+          {"type":"turn.completed",
+           "usage":{
+             "input_tokens": 24763,
+             "cached_input_tokens": 24448,
+             "output_tokens": 122,
+             "reasoning_output_tokens": 0
+           }}
+
+        Codex's `output_tokens` is the visible-answer count and
+        `reasoning_output_tokens` is separate (different from OpenAI
+        chat-completions where reasoning is included in output_tokens).
+        For cross-vendor consistency with our show-table phrasing
+        ("reasoning R of N output"), we sum the two so reasoning is a
+        true subset of output.
+        """
+
+        last_usage: dict[str, Any] | None = None
+        for line in stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except (json.JSONDecodeError, ValueError):
+                continue
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "turn.completed":
+                usage_blk = ev.get("usage")
+                if isinstance(usage_blk, dict):
+                    # A single codex exec run can emit multiple
+                    # turn.completed events on multi-step tasks; we
+                    # keep the LAST one (cumulative session totals).
+                    last_usage = usage_blk
+        if not last_usage:
+            return {}
+        visible_out = int(last_usage.get("output_tokens") or 0)
+        reasoning = int(last_usage.get("reasoning_output_tokens") or 0)
+        return {
+            "input_tokens": int(last_usage.get("input_tokens") or 0),
+            # Sum so reasoning ⊆ output, matching OpenAI/Claude/Gemini
+            # convention used by the API adapters and rendered by show.py.
+            "output_tokens": visible_out + reasoning,
+            "reasoning_tokens": reasoning,
+            "cached_tokens": int(last_usage.get("cached_input_tokens") or 0),
+        }

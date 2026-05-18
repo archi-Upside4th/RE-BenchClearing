@@ -43,7 +43,11 @@ model_arg=()
 if [ -n "${CODEX_MODEL:-}" ]; then
   model_arg=(--model "$CODEX_MODEL")
 fi
-codex exec --full-auto "${model_arg[@]}" "$prompt"
+# `--json` makes stdout a JSONL event stream (thread.started,
+# turn.started, item.*, turn.completed, ...). The adapter parses the
+# turn.completed event for token usage. The agent's audit report
+# still goes to /workspace/audit.md via the agent's file-write tool.
+codex exec --full-auto --json "${model_arg[@]}" "$prompt"
 EOF
 
 WORKDIR /workspace

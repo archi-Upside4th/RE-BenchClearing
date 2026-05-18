@@ -87,6 +87,32 @@ class BaseCliAgent(AgentAdapter):
     @abstractmethod
     def _parse_output(self, stdout: str) -> dict[str, Any]: ...
 
+    def _extract_usage(self, stdout: str, stderr: str) -> dict[str, int]:
+        """Override to surface token usage from the CLI's stdout/stderr.
+
+        The CLI tools we wrap emit token-usage telemetry in their
+        machine-readable output modes (Claude Code's `--output-format json`
+        embeds a `usage` object; Codex CLI's `--json` JSONL stream's
+        `turn.completed` event carries it). Each subclass implements its
+        own parser and returns a dict with any subset of these keys —
+        unknown keys are ignored, missing keys default to 0 downstream:
+
+          - input_tokens     : prompt tokens consumed
+          - output_tokens    : completion + reasoning tokens combined
+                               (matches our API-adapter convention so
+                               show.py's "reasoning R (of N output)"
+                               cross-vendor phrasing reads correctly)
+          - reasoning_tokens : subset of output_tokens spent on internal
+                               thinking. 0 for non-reasoning models /
+                               vendors that don't break this out.
+          - cached_tokens    : prompt-cache hits (subset of input_tokens)
+
+        Default implementation returns an empty dict — the show table
+        then hides the rows, matching the pre-token-tracking behaviour.
+        """
+
+        return {}
+
     async def _read_output_file(self) -> str:
         """Read the agent's audit.md from the container. Returns "" if
         absent / unreadable so callers can fall back to stdout."""
@@ -120,6 +146,8 @@ class BaseCliAgent(AgentAdapter):
         audit_md = await self._read_output_file()
         raw = audit_md if audit_md.strip() else result.stdout
 
+        usage = self._extract_usage(result.stdout, result.stderr)
+
         return AgentOutput(
             raw=raw,
             parsed=self._parse_output(result.stdout),
@@ -132,5 +160,13 @@ class BaseCliAgent(AgentAdapter):
                 "audit_file_bytes": len(audit_md),
                 "stdout_bytes": len(result.stdout),
                 "raw_source": "audit.md" if audit_md.strip() else "stdout",
+                # Token usage from the CLI's machine-readable output.
+                # 0 when the CLI didn't emit usage in a form our
+                # subclass could parse — show.py renders the rows
+                # accordingly (explicit "0" vs hidden vs n/a).
+                "input_tokens": int(usage.get("input_tokens", 0)),
+                "output_tokens": int(usage.get("output_tokens", 0)),
+                "reasoning_tokens": int(usage.get("reasoning_tokens", 0)),
+                "cached_tokens": int(usage.get("cached_tokens", 0)),
             },
         )

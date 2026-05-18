@@ -46,9 +46,14 @@ set -euo pipefail
 prompt_file="$1"
 [ -r "$prompt_file" ] || { echo "prompt file missing: $prompt_file" >&2; exit 2; }
 # `--print` exits after one non-interactive turn.
-# `--dangerously-skip-permissions` accepts all tool prompts.
+# `--dangerously-skip-permissions` accepts all tool prompts (safe per
+# container isolation).
+# `--output-format json` makes stdout a single JSON object with
+# `result`, `usage`, `session_id`, `total_cost_usd`. The adapter
+# parses this for token counts; the agent's audit report still goes
+# to /workspace/audit.md via the Write tool as the prompt instructs.
 # Prompt is fed via stdin to avoid argv-length limits on big audits.
-cat "$prompt_file" | claude --print --dangerously-skip-permissions
+cat "$prompt_file" | claude --print --dangerously-skip-permissions --output-format json
 EOF
 
 WORKDIR /workspace

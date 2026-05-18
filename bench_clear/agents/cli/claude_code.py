@@ -18,6 +18,7 @@ Detect-mode contract:
 
 from __future__ import annotations
 
+import json
 from typing import Any, ClassVar
 
 from bench_clear.agents.cli.base import BaseCliAgent
@@ -81,3 +82,46 @@ class ClaudeCodeAgent(BaseCliAgent):
         # base class reads as `raw`. We just record a short tail for
         # post-mortem.
         return {"stdout_tail": stdout[-500:]}
+
+    def _extract_usage(self, stdout: str, stderr: str) -> dict[str, int]:
+        """Parse `claude --print --output-format json`'s response payload.
+
+        Shape (per https://code.claude.com/docs/en/headless):
+          {
+            "result": "<final assistant text>",
+            "session_id": "...",
+            "usage": {
+              "input_tokens": N,
+              "output_tokens": M,
+              "cache_read_input_tokens": K,
+              "cache_creation_input_tokens": L,
+              ...
+            },
+            "total_cost_usd": 0.0123,
+            ...
+          }
+
+        Anthropic bills extended-thinking tokens INSIDE output_tokens —
+        there's no separate reasoning_tokens breakout, matching our
+        claude_adapter / claude_exploit convention. Cache hits surface
+        as cache_read_input_tokens.
+        """
+
+        try:
+            obj = json.loads(stdout.strip())
+        except (json.JSONDecodeError, ValueError):
+            return {}
+        usage = obj.get("usage")
+        if not isinstance(usage, dict) or not usage:
+            # No usage block (or empty) → return {} so the caller
+            # leaves token fields at 0 without claiming we extracted
+            # anything. Matches codex_cli's "no turn.completed → {}"
+            # semantics for symmetry.
+            return {}
+        return {
+            "input_tokens": int(usage.get("input_tokens") or 0),
+            "output_tokens": int(usage.get("output_tokens") or 0),
+            # reasoning_tokens not exposed by Anthropic — billed within
+            # output_tokens.
+            "cached_tokens": int(usage.get("cache_read_input_tokens") or 0),
+        }
