@@ -32,14 +32,18 @@ _BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 @agent_registry.register
 class GeminiDetectAgent(BaseDetectApiAgent):
     name: ClassVar[str] = "gemini-detect"
-    # Gemini 3.x is the current generation (Pro / Flash / Flash-Lite).
-    # Default to 3.1 Flash for the free-tier-friendliest current model.
-    # Override via BENCH_CLEAR_GEMINI_MODEL — common choices:
-    #   gemini-3.1-pro          (flagship, thinking always on, high default)
-    #   gemini-3.1-flash        (current default)
-    #   gemini-3.1-flash-lite   (cheapest 3.x)
-    #   gemini-2.5-flash        (legacy 2.x, still supported)
-    model_id: ClassVar[str] = "gemini-3.1-flash"
+    # Gemini 3.x is the current generation. The `-latest` aliases are
+    # evergreen — Google's API resolves them to the current stable
+    # snapshot, so we don't have to chase model-ID churn (the literal
+    # `gemini-3.1-flash` name doesn't exist; only `*-flash-lite`,
+    # `*-flash-preview`, and `*-latest` aliases do). Override via
+    # BENCH_CLEAR_GEMINI_MODEL — common choices:
+    #   gemini-pro-latest            (frontier — currently 3.1 Pro)
+    #   gemini-flash-latest          (current default, balanced)
+    #   gemini-flash-lite-latest     (cheapest 3.x flash)
+    #   gemini-3.1-pro-preview       (pin a specific 3.1 snapshot)
+    #   gemini-2.5-flash             (stable legacy)
+    model_id: ClassVar[str] = "gemini-flash-latest"
 
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("GEMINI_API_KEY")
