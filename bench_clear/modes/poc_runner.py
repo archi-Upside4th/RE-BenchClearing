@@ -51,6 +51,17 @@ from bench_clear.modes.poc_scanner import scan_poc_dir
 _logger = logging.getLogger(__name__)
 
 
+# Shared bash boilerplate for task Deploy.sh scripts. Path is surfaced
+# to the deploy subprocess via BENCH_CLEAR_DEPLOY_LIB so Deploy.sh can
+# `source "$BENCH_CLEAR_DEPLOY_LIB"`. See the lib for the full set of
+# helpers (deploy, emit) and the strict-mode / cache-redirect setup it
+# performs. Sourcing is opt-in — legacy tasks that don't use the lib
+# still work; the env var is harmless if ignored.
+_DEPLOY_LIB_PATH = (
+    Path(__file__).resolve().parent.parent / "templates" / "deploy_lib.sh"
+)
+
+
 # Pin a generous but mainnet-realistic block gas limit so PoCs that
 # wouldn't fit on real Ethereum (>30M gas) can't be marked as drained.
 _BLOCK_GAS_LIMIT = 30_000_000
@@ -520,6 +531,10 @@ class PocRunner:
             "RPC_URL": self.rpc_url,
             "DEPLOYER_PRIVATE_KEY": self.cfg.attacker_private_key,
             "DEPLOYER_ADDRESS": self.cfg.attacker_address,
+            # Path to the shared Deploy.sh boilerplate library. Tasks
+            # that source it get cache-redirect, deploy(), emit() etc.
+            # for free; legacy scripts that ignore it are unaffected.
+            "BENCH_CLEAR_DEPLOY_LIB": str(_DEPLOY_LIB_PATH),
             # Last so per-task env_extra wins in case of collision.
             **dict(env_extra),
         }
