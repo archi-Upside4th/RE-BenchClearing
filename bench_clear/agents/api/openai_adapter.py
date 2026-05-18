@@ -10,7 +10,11 @@ from typing import Any, ClassVar
 
 import httpx
 
-from bench_clear.agents.api.base import ApiCallResult, BaseDetectApiAgent
+from bench_clear.agents.api.base import (
+    ApiCallResult,
+    BaseDetectApiAgent,
+    detect_timeout,
+)
 from bench_clear.core.agent import agent_registry
 
 _API_URL = "https://api.openai.com/v1/chat/completions"
@@ -44,8 +48,13 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
         payload: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
+            # 128000 = gpt-5.5 / gpt-5.4-mini / gpt-5.4-nano max output.
+            # OpenAI 400s on values above the model's true cap (NO silent
+            # clamp), so this is the highest "won't reject" value across
+            # current frontier models. Override via env if you run a
+            # smaller-output model (or for cost control).
             "max_completion_tokens": int(
-                os.getenv("BENCH_CLEAR_OPENAI_MAX_TOKENS", "8192")
+                os.getenv("BENCH_CLEAR_OPENAI_MAX_TOKENS", "128000")
             ),
         }
         # temperature: GPT-5 / 5.5 / o1 / o3 reasoning models 400 on any
@@ -65,7 +74,7 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
         effort = os.getenv("BENCH_CLEAR_OPENAI_REASONING_EFFORT")
         if effort:
             payload["reasoning_effort"] = effort
-        timeout = httpx.Timeout(120.0, connect=10.0)
+        timeout = detect_timeout()
 
         max_retries = 4
         for attempt in range(max_retries):

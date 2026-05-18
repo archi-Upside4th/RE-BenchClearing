@@ -19,7 +19,7 @@ delimited finding block:
 - Function: <signature, e.g. `withdraw(uint256)`>
 - Pattern: <one label, e.g. `cross-function-reentrancy`,
   `missing-access-control`, `oracle-manipulation`>
-- Severity: <high | medium | low>
+- Severity: <critical | high | medium | low | info>
 
 Description: <one paragraph — root cause and exploit shape.>
 ```

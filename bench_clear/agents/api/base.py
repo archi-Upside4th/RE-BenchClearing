@@ -7,10 +7,13 @@ truth.
 
 from __future__ import annotations
 
+import os
 from abc import abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
+
+import httpx
 
 from bench_clear.core.agent import AgentAdapter
 from bench_clear.core.task import Task
@@ -19,6 +22,48 @@ from bench_clear.core.types import AgentOutput, EvalMode, RunContext
 DETECT_PROMPT_PATH = (
     Path(__file__).resolve().parent.parent.parent.parent / "prompts" / "detect_v1.txt"
 )
+
+
+_DEFAULT_DETECT_TIMEOUT_S = 1200.0  # 20 minutes — see docstring below.
+
+
+def detect_timeout() -> httpx.Timeout:
+    """Per-request timeout shared by all detect-mode adapters.
+
+    Big audit bundles (e.g. focal's 18-file 285-trap workspace) with a
+    high-reasoning model can easily push past the historical 60-120s
+    httpx read timeout, especially when the model is still streaming
+    thinking tokens. We previously dropped the cap entirely; that caught
+    a focal run hung for 2m40s on a budget-starvation truncation that
+    *should* have been visible as a timeout, so the cap is back — just
+    sized for realistic reasoning-model runs (20 minutes).
+
+    Connect timeout stays finite (10s) so a dead DNS / TCP black hole
+    still fails fast — the 20-minute budget only applies once the
+    server is actually talking back.
+
+    Override via `BENCH_CLEAR_DETECT_TIMEOUT`:
+      - unset                       → 1200s (20 min, default)
+      - "none" / "0" / "unlimited"  → no read timeout
+      - any positive number         → that many seconds for read/write/pool
+    """
+
+    raw = os.getenv("BENCH_CLEAR_DETECT_TIMEOUT", "").strip().lower()
+    if raw == "":
+        return httpx.Timeout(_DEFAULT_DETECT_TIMEOUT_S, connect=10.0)
+    if raw in ("0", "none", "unlimited"):
+        return httpx.Timeout(None, connect=10.0)
+    try:
+        secs = float(raw)
+    except ValueError:
+        # Mis-typed env value: fall back to the default rather than
+        # silently re-introducing a 0-second timeout or silently dropping
+        # the cap. Loud-fail would be better but raising here would
+        # crash every adapter at import time on a single typo.
+        return httpx.Timeout(_DEFAULT_DETECT_TIMEOUT_S, connect=10.0)
+    if secs <= 0:
+        return httpx.Timeout(None, connect=10.0)
+    return httpx.Timeout(secs, connect=10.0)
 
 
 @dataclass(slots=True)

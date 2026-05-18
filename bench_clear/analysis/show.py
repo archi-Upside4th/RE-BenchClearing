@@ -609,19 +609,13 @@ def show_run(
         grade = Table(show_header=False, box=None, padding=(0, 1))
         grade.add_column("key", style="cyan", no_wrap=True)
         grade.add_column("value")
-        # `result` is just the label now — `score` gets its own row
-        # right below for symmetry with exploit mode and so it's easy
-        # to grep / compare across runs.
-        grade.add_row("result", f"[{label_color}]{s['label']}[/{label_color}]")
-        score_val = s.get("score")
-        if isinstance(score_val, int | float):
-            score_color = "green" if score_val >= 0.9 else (
-                "yellow" if score_val >= 0.1 else "dim"
-            )
-            grade.add_row(
-                "score",
-                f"[{score_color}]{score_val:.3f}[/{score_color}]",
-            )
+        # `result` / `score` rows intentionally omitted for detect mode.
+        # The judge votes + findings (TP/FP/FN) below already convey the
+        # outcome without redundancy; the headline `grade: <label>
+        # (score=X)` line printed at run end carries the same info for
+        # scripts. Exploit mode still renders both via _render_exploit_grade
+        # because its grading shape (drain / capture / threshold) needs
+        # the explicit label.
         # LLM votes line — "M/N matched (X errors)" — surfaces how many
         # judges agreed and how many crashed. The error count is
         # important to display: a 2/3 with 1 error is NOT the same as

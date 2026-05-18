@@ -19,7 +19,11 @@ from typing import Any, ClassVar
 
 import httpx
 
-from bench_clear.agents.api.base import ApiCallResult, BaseDetectApiAgent
+from bench_clear.agents.api.base import (
+    ApiCallResult,
+    BaseDetectApiAgent,
+    detect_timeout,
+)
 from bench_clear.core.agent import agent_registry
 
 _BASE_URL = "https://openrouter.ai/api/v1"
@@ -39,11 +43,17 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
 
         model = os.getenv("BENCH_CLEAR_OPENROUTER_MODEL", self.model_id)
         url = f"{_BASE_URL}/chat/completions"
+        # 32768 = safe across most free-tier routed models. OpenRouter
+        # passes through to the underlying provider, so the cap is
+        # route-dependent; some free reasoning models reject larger
+        # values. Bump via env when running a specific model that
+        # supports more.
+        max_tok = int(os.getenv("BENCH_CLEAR_OPENROUTER_MAX_TOKENS", "32768"))
         payload: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.0,
-            "max_tokens": 8192,
+            "max_tokens": max_tok,
         }
         headers = {
             "Authorization": f"Bearer {api_key}",
@@ -52,7 +62,7 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
             "HTTP-Referer": "https://github.com/archi-Upside4th/bench-clear",
             "X-Title": "bench_clear",
         }
-        timeout = httpx.Timeout(120.0, connect=10.0)
+        timeout = detect_timeout()
 
         max_retries = 4
         for attempt in range(max_retries):

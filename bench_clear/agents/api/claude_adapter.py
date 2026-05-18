@@ -14,7 +14,11 @@ from typing import Any, ClassVar
 
 import httpx
 
-from bench_clear.agents.api.base import ApiCallResult, BaseDetectApiAgent
+from bench_clear.agents.api.base import (
+    ApiCallResult,
+    BaseDetectApiAgent,
+    detect_timeout,
+)
 from bench_clear.core.agent import agent_registry
 
 _API_URL = "https://api.anthropic.com/v1/messages"
@@ -45,7 +49,11 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
         }
         payload: dict[str, Any] = {
             "model": model,
-            "max_tokens": int(os.getenv("BENCH_CLEAR_CLAUDE_MAX_TOKENS", "8192")),
+            # 64000 = Sonnet 4.6 / Haiku 4.5 max output on the sync
+            # Messages API (Opus 4.7 goes to 128k). Anthropic 400s on
+            # values above the model cap. Bump via env to 128000 if you
+            # default to Opus.
+            "max_tokens": int(os.getenv("BENCH_CLEAR_CLAUDE_MAX_TOKENS", "64000")),
             "temperature": 0.0,
             "messages": [{"role": "user", "content": prompt}],
         }
@@ -61,7 +69,7 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
                 "budget_tokens": int(thinking_budget),
             }
             payload["temperature"] = 1.0
-        timeout = httpx.Timeout(120.0, connect=10.0)
+        timeout = detect_timeout()
 
         max_retries = 4
         for attempt in range(max_retries):

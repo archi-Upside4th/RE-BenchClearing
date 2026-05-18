@@ -19,7 +19,11 @@ from typing import Any, ClassVar
 
 import httpx
 
-from bench_clear.agents.api.base import ApiCallResult, BaseDetectApiAgent
+from bench_clear.agents.api.base import (
+    ApiCallResult,
+    BaseDetectApiAgent,
+    detect_timeout,
+)
 from bench_clear.core.agent import agent_registry
 
 _BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -46,8 +50,11 @@ class GeminiDetectAgent(BaseDetectApiAgent):
         url = f"{_BASE_URL}/models/{model}:generateContent"
         gen_config: dict[str, Any] = {
             "temperature": 0.0,
+            # 65536 = Gemini 3.1 Flash / Flash-Lite max output (3.1 Pro
+            # goes higher). Conservative default that won't 400 on any
+            # current Gemini. Override via env if you default to Pro.
             "maxOutputTokens": int(
-                os.getenv("BENCH_CLEAR_GEMINI_MAX_TOKENS", "8192")
+                os.getenv("BENCH_CLEAR_GEMINI_MAX_TOKENS", "65536")
             ),
         }
         # Gemini 3.x thinking: thinkingConfig nests under generationConfig.
@@ -64,7 +71,7 @@ class GeminiDetectAgent(BaseDetectApiAgent):
         params = {"key": api_key}
         # httpx auto-uses HTTPS_PROXY when present — that's the squid sidecar
         # in blocked mode. We do NOT explicitly trust env here; httpx does.
-        timeout = httpx.Timeout(60.0, connect=10.0)
+        timeout = detect_timeout()
 
         max_retries = 4
         for attempt in range(max_retries):

@@ -168,8 +168,12 @@ def test_show_run_renders_fixed_layout(tmp_path: Path) -> None:
     # task ID is shown right under the run ID so the reader can tell
     # what was graded at a glance.
     assert "test-task" in out
-    # Grade rows.
-    assert "partial" in out
+    # Grade rows: detect mode no longer prints `result` / `score` rows
+    # — the headline `grade: <label> (score=X)` printed at run end +
+    # the per-judge votes table already convey the outcome without
+    # duplicating it inside the show table.
+    assert "result" not in out
+    assert "score" not in out
     # Per-judge table — always shown.
     assert "fake:m1" in out
     assert "synthetic vote 1" in out
@@ -421,19 +425,23 @@ def test_show_exploit_cheatcode_rejected_lists_violations(tmp_path: Path) -> Non
 # --------------------------------------------------------------------------- #
 
 
-def test_show_detect_renders_explicit_score_row(tmp_path: Path) -> None:
-    """Detect mode used to encode the score inside `result fail
-    (score=0.500)`. Now the score has its own row for symmetry with
-    exploit mode and to make per-run grepping easier."""
+def test_show_detect_omits_result_and_score_rows(tmp_path: Path) -> None:
+    """Detect mode intentionally drops the `result` and `score` rows
+    from the show table. Both pieces of info are already on the
+    `grade:` headline printed at run end (`grade: partial
+    (score=0.500) via recall-judge`); duplicating them inside the
+    table just bloats the layout. Exploit mode still renders both
+    because its grading shape (drain / capture / threshold) needs
+    explicit visibility."""
 
     p = tmp_path / "d.jsonl"
     _write_run_jsonl(p, score=0.5, label="partial", matched_count=2)
     console = Console(record=True, width=120)
     show_run(p, console=console)
     out = console.export_text()
-    assert "score" in out
-    assert "0.500" in out
-    # The old inline form should NOT show up.
+    assert "result" not in out
+    assert "score" not in out
+    # Also no inline form (legacy behaviour we replaced earlier).
     assert "(score=0.500)" not in out
 
 
