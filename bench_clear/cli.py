@@ -26,6 +26,7 @@ from bench_clear.agents.api import gemini_adapter as _a_gemini_detect  # noqa: E
 from bench_clear.agents.api import gemini_exploit as _a_gemini_exploit  # noqa: E402,F401
 from bench_clear.agents.api import openai_adapter as _a_openai_detect  # noqa: E402,F401
 from bench_clear.agents.api import openai_exploit as _a_openai_exploit  # noqa: E402,F401
+from bench_clear.agents.api import openai_responses_adapter as _a_openai_codex  # noqa: E402,F401
 from bench_clear.agents.api import openrouter_adapter as _a_openrouter_detect  # noqa: E402,F401
 from bench_clear.agents.api import openrouter_exploit as _a_openrouter_exploit  # noqa: E402,F401
 from bench_clear.agents.cli import claude_code as _a_claude_code  # noqa: E402,F401
@@ -572,7 +573,46 @@ def run(
                 with contextlib.suppress(Exception):
                     _shutil.rmtree(allowlist_dir, ignore_errors=True)
         else:
-            return await agent_cls().run(t, mode, ctx)
+            # --network allowed (or non-blocked agent like noop/empty).
+            # API-based agents (claude-detect, openai-detect, …) don't
+            # need a container — they just hit the vendor API directly.
+            # CLI agents (claude-code, codex-cli, …) DO need a container
+            # because their CLI binary lives inside an image. Without
+            # this branch, BaseCliAgent.run() falls through its
+            # `self.container is None` early-return and dumps the
+            # rendered prompt back as `raw` — never actually invoking
+            # the CLI tool. (Symptom: result table shows the prompt
+            # text verbatim and metadata.dry_run=True.)
+            from bench_clear.agents.cli.base import BaseCliAgent
+            from bench_clear.core.container import Container, RunNetwork
+
+            agent_instance = agent_cls()
+            cli_container = None
+            cli_net = None
+            if isinstance(agent_instance, BaseCliAgent):
+                # CLI agent needs its own docker bridge network so the
+                # container is reachable + has NAT egress. blocked=False
+                # → no squid sidecar, no HTTPS_PROXY env injection;
+                # straight to the internet. We set + tear down the
+                # network ourselves since there's no BlockedNetwork
+                # context to inherit from.
+                cli_net = RunNetwork(run_id=f"{rid}-cli", blocked=False)
+                await cli_net.setup()
+                cli_container = Container(
+                    image=agent_instance.cfg.image,
+                    network=cli_net,
+                    env=dict(agent_instance.cfg.extra_env or {}),
+                )
+                agent_instance.container = cli_container
+            try:
+                return await agent_instance.run(t, mode, ctx)
+            finally:
+                if cli_container is not None:
+                    with contextlib.suppress(Exception):
+                        await cli_container.cleanup()
+                if cli_net is not None:
+                    with contextlib.suppress(Exception):
+                        await cli_net.teardown()
 
     output = asyncio.run(_go())
 
