@@ -86,20 +86,15 @@ def _file_exists_for_locations(task: Task) -> str | None:
 def _code_dir_exists(task: Task) -> str | None:
     """Warn-level check: detect mode is meaningless if code_dir is empty.
 
-    Returns a warning string when the manifest declares code_snapshot.code_dir
-    but the directory doesn't exist or contains no source files. This used to
-    be silently ignored — `bench-clear validate-dataset` would print 'ok' on a
-    dataset that no agent could actually audit.
+    The location is now derived purely from `task_dir / "code"` (see
+    `Task.code_dir` docstring) so we no longer compare against a
+    manifest-declared path — we just verify the convention directory
+    is on disk and contains source.
     """
 
-    snap = task.manifest.code_snapshot
-    if snap is None or not snap.code_dir:
-        return None
     cd = task.code_dir
     if not cd.exists():
-        return f"code_dir declared but missing on disk: {snap.code_dir}"
-    # Empty directories or directories with no .sol/.vy files are also a
-    # smell — detect agents have nothing to read.
+        return f"code_dir convention path missing on disk: {cd}"
     if not any(cd.rglob("*.sol")) and not any(cd.rglob("*.vy")):
         return f"code_dir exists but contains no .sol/.vy source: {cd}"
     return None
@@ -135,9 +130,6 @@ def _code_dir_leak_scan(task: Task) -> str | None:
     key. Catches the "accidentally bundled AUDIT_REPORT.md inside code/"
     foot-gun before the agent gets a free copy of the answers."""
 
-    snap = task.manifest.code_snapshot
-    if snap is None or not snap.code_dir:
-        return None
     cd = task.code_dir
     if not cd.exists():
         return None

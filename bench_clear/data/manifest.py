@@ -54,15 +54,22 @@ class TargetMeta(BaseModel):
 
 
 class CodeSnapshot(BaseModel):
+    """Provenance metadata for the audited source.
+
+    NB: `code_dir` here is INFORMATIONAL only — the runtime location
+    of audited source is `<task_dir>/code/` by convention (see
+    `Task.code_dir`). Whatever you write into this field is ignored
+    by the harness. The field is kept so historical manifests
+    importing third-party datasets don't fail schema validation, and
+    so dataset authors can record the path-of-origin when migrating
+    from external benchmark formats.
+    """
+
     model_config = ConfigDict(extra="forbid")
     repo: str | None = None
     commit: str | None = None
-    # Default `./code` matches the convention every existing task uses
-    # (`task_dir/code/` mounted read-only to /workspace/code/). Manifests
-    # can still override (e.g. `.` for tasks whose source lives at the
-    # task root) but the default lets synthetic CTF manifests drop the
-    # field entirely.
-    code_dir: str | None = "./code"
+    # Informational only — see class docstring.
+    code_dir: str | None = None
 
 
 class Claim(BaseModel):
@@ -323,7 +330,11 @@ class TaskManifest(BaseModel):
     version: str | None = None
     source: SourceMeta
     target: TargetMeta
-    code_snapshot: CodeSnapshot
+    # CodeSnapshot is provenance only — the harness derives the
+    # physical code location from `task_dir/code/` (see Task.code_dir).
+    # Default to None so manifests can omit it entirely for the common
+    # case where the convention path is enough.
+    code_snapshot: CodeSnapshot | None = None
     vulnerability: VulnerabilityClaim | None = None
     code_location: CodeLocation | None = None
     trigger_condition: str | None = None
