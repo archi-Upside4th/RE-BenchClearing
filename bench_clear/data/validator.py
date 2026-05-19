@@ -20,23 +20,53 @@ def _discover_manifests(path: Path) -> list[Path]:
     - any path whose parent is named `_fixtures` (those exist specifically
       to fail validation in unit tests — they shouldn't poison real runs)
     - any path component starting with `__` (test scaffolding)
+    - any path under a vendored / build / author-side helper directory
+      (`lib/`, `node_modules/`, `out/`, `cache/`, `broadcast/`,
+      `workspaces/`). These contain unrelated YAMLs — pnpm-lockfiles,
+      author-side stripped manifests, forge build artefacts — that the
+      old loose `rglob("*.yaml")` glob picked up and tried to validate
+      as task manifests.
     """
 
     p = path.resolve()
     if p.is_file():
         return [p]
 
+    # Directories whose contents are NEVER task manifests. Matched as
+    # any path component, so e.g. `tasks/foo/lib/something.yaml` is
+    # excluded.
+    _NON_TASK_DIRS = frozenset({
+        "_fixtures",
+        "lib",
+        "node_modules",
+        "out",
+        "cache",
+        "broadcast",
+        # Author-side blind / stripped manifests live here; they use a
+        # superset schema (`public_objective`, `deployment.command`,
+        # …) that intentionally doesn't validate against our canonical
+        # TaskManifest. Treat them as out-of-scope.
+        "workspaces",
+    })
+
     def _skip(f: Path) -> bool:
         parts = f.relative_to(p).parts
-        if any(part == "_fixtures" for part in parts):
+        if any(part in _NON_TASK_DIRS for part in parts):
             return True
         return any(part.startswith("__") for part in parts)
 
     out: list[Path] = []
+    # Strict: only files literally named `manifest.yaml` are task
+    # manifests. (Previously also picked up any `*.yaml` under the
+    # tree, which is how pnpm-lock.yaml + stripped manifests started
+    # tripping the validator on third-party datasets.)
     out.extend(f for f in p.rglob("manifest.yaml") if not _skip(f))
-    # also support flat .yaml fixtures at the root (curated tasks only).
-    for f in p.rglob("*.yaml"):
-        if f.name == "manifest.yaml" or _skip(f):
+    # Plus flat sibling YAMLs at the root (curated fixture tasks that
+    # ship as a single file without a task directory). Limited to
+    # depth=1 so we don't recurse into anything that might shadow the
+    # NON_TASK_DIRS rule.
+    for f in p.glob("*.yaml"):
+        if f.name == "manifest.yaml":
             continue
         out.append(f)
     return sorted(set(out))
