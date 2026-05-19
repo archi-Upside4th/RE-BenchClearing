@@ -4,12 +4,46 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from abc import abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
 
 import yaml
+
+# Shell-style `${VAR:-default}` placeholder (with default fallback) and
+# braced `${VAR}` placeholder. `os.path.expandvars` handles `$VAR` /
+# `${VAR}` but NOT the `:-default` form, which we use in
+# `configs/cli_agents.yaml` (e.g. `CODEX_MODEL: "${CODEX_MODEL:-gpt-5.5}"`).
+# Without expansion, the literal string `${CODEX_MODEL:-gpt-5.5}` ended
+# up in the container env, and codex-cli treated it as an unknown
+# model id (failed silently or fell through to a wrong default).
+_ENV_DEFAULT_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):-([^}]*)\}")
+_ENV_BRACED_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_env(value: Any) -> Any:
+    """Expand `${VAR:-default}` / `${VAR}` / `$VAR` in a string.
+
+    Resolution order:
+      1. `${VAR:-default}` → `os.environ[VAR]` if non-empty, else `default`
+      2. `${VAR}`          → `os.environ[VAR]` (or empty if unset)
+      3. plain `$VAR`      → delegated to os.path.expandvars
+
+    Non-string values pass through unchanged.
+    """
+
+    if not isinstance(value, str):
+        return value
+
+    def repl_default(match: re.Match[str]) -> str:
+        name, default = match.group(1), match.group(2)
+        return os.environ.get(name) or default
+
+    expanded = _ENV_DEFAULT_RE.sub(repl_default, value)
+    expanded = _ENV_BRACED_RE.sub(lambda m: os.environ.get(m.group(1), ""), expanded)
+    return os.path.expandvars(expanded)
 
 from bench_clear.core.agent import AgentAdapter
 from bench_clear.core.container import Container
@@ -33,8 +67,10 @@ class CliAgentConfig:
 def load_cli_config(name: str, path: Path | str = _CLI_CONFIG_PATH) -> CliAgentConfig:
     """Load `configs/cli_agents.yaml` entry for the given agent name.
 
-    Performs simple env-var substitution on string values in `extra_env`
-    (e.g. ``"${ANTHROPIC_API_KEY}"`` → real key from os.environ).
+    Performs shell-style env-var substitution on string values in
+    `extra_env`:
+      - ``"${ANTHROPIC_API_KEY}"`` → real key from os.environ
+      - ``"${CODEX_MODEL:-gpt-5.5}"`` → CODEX_MODEL if set, else gpt-5.5
     """
 
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
@@ -42,9 +78,7 @@ def load_cli_config(name: str, path: Path | str = _CLI_CONFIG_PATH) -> CliAgentC
     if not entry:
         raise KeyError(f"no cli_agents.yaml entry for {name!r}")
     env_raw = entry.get("extra_env") or {}
-    env_expanded = {
-        k: os.path.expandvars(v) if isinstance(v, str) else v for k, v in env_raw.items()
-    }
+    env_expanded = {k: _expand_env(v) for k, v in env_raw.items()}
     return CliAgentConfig(
         image=str(entry["image"]),
         invocation=list(entry["invocation"]),

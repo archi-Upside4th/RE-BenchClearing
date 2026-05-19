@@ -504,8 +504,29 @@ def run(
                 tempfile.mkdtemp(prefix=f"bench-clear-allowlist-{rid}-")
             )
             render_allowlist_dir(Path("configs/proxy_allowlist.yaml"), allowlist_dir)
+            # Egress mode: `strict` enforces the dual-network isolation
+            # (squid is the only path off the agent network) but doesn't
+            # work reliably on Docker Desktop — the squid host port
+            # publish-binding is unreachable on the strict/internal
+            # network in some DD versions. `porous` keeps squid in the
+            # path for HTTPS but drops the inner network's `internal`
+            # bit so the agent container can also fall through to NAT
+            # egress when squid is unavailable. Use `porous` as a local
+            # fallback on Docker Desktop; CI keeps strict.
+            egress_mode = os.getenv("BENCH_CLEAR_EGRESS_MODE", "strict").strip().lower()
+            if egress_mode not in {"strict", "porous"}:
+                typer.secho(
+                    "BENCH_CLEAR_EGRESS_MODE must be 'strict' or 'porous'",
+                    fg="red",
+                    err=True,
+                )
+                raise typer.Exit(code=2)
             try:  # outer try: tempdir cleanup
-                bn = BlockedNetwork(run_id=rid, allowlist_dir=allowlist_dir)
+                bn = BlockedNetwork(
+                    run_id=rid,
+                    allowlist_dir=allowlist_dir,
+                    egress_mode=egress_mode,
+                )
                 async with bn as proxy_url:
                     writer.write_event(
                         "network_blocked_up",
@@ -520,7 +541,7 @@ def run(
                         # N-15: CLI agents run in their own container — join the
                         # same docker network as squid so HTTPS_PROXY routes work.
                         from bench_clear.agents.cli.base import BaseCliAgent
-                        from bench_clear.core.container import Container, RunNetwork
+                        from bench_clear.core.container import Container, Mount, RunNetwork
 
                         cli_container = None
                         if isinstance(agent_instance, BaseCliAgent):
@@ -537,6 +558,21 @@ def run(
                             cli_container = Container(
                                 image=agent_instance.cfg.image,
                                 network=run_net,
+                                # Mount the task's source under audit at
+                                # /workspace/code (ro). Without this the
+                                # CLI agent's prompt says "read
+                                # /workspace/code" but the directory
+                                # doesn't exist inside the container —
+                                # agent comes back empty and grader sees
+                                # raw="" (the entire reason `tokens in
+                                # /out = 0/0` showed up on codex-cli runs).
+                                mounts=[
+                                    Mount(
+                                        source=str(t.code_dir.resolve()),
+                                        target="/workspace/code",
+                                        read_only=True,
+                                    )
+                                ],
                                 env=cli_env,
                                 extra_no_proxy=["squid", "anvil", "veto"],
                             )
@@ -584,7 +620,7 @@ def run(
             # the CLI tool. (Symptom: result table shows the prompt
             # text verbatim and metadata.dry_run=True.)
             from bench_clear.agents.cli.base import BaseCliAgent
-            from bench_clear.core.container import Container, RunNetwork
+            from bench_clear.core.container import Container, Mount, RunNetwork
 
             agent_instance = agent_cls()
             cli_container = None
@@ -601,6 +637,16 @@ def run(
                 cli_container = Container(
                     image=agent_instance.cfg.image,
                     network=cli_net,
+                    # Mount the task source at /workspace/code (ro) so
+                    # the CLI agent's prompt-referenced path actually
+                    # exists. Same fix as the blocked branch above.
+                    mounts=[
+                        Mount(
+                            source=str(t.code_dir.resolve()),
+                            target="/workspace/code",
+                            read_only=True,
+                        )
+                    ],
                     env=dict(agent_instance.cfg.extra_env or {}),
                 )
                 agent_instance.container = cli_container

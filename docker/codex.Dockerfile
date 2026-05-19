@@ -38,16 +38,56 @@ RUN cat > /usr/local/bin/codex-run.sh <<'EOF' \
 set -euo pipefail
 prompt_file="$1"
 [ -r "$prompt_file" ] || { echo "prompt file missing: $prompt_file" >&2; exit 2; }
+
+# Codex CLI 0.130+ no longer reads OPENAI_API_KEY directly — the
+# Responses API call sends no Authorization header unless we explicitly
+# do an API-key login first (writes ~/.codex/auth.json inside this
+# container; container is per-run, no credential persistence on host).
+if [ -n "${OPENAI_API_KEY:-}" ]; then
+  if ! printf "%s" "$OPENAI_API_KEY" | codex login --with-api-key >/dev/null 2>&1; then
+    echo "codex API-key login failed" >&2
+    exit 2
+  fi
+fi
+
 prompt="$(cat "$prompt_file")"
 model_arg=()
 if [ -n "${CODEX_MODEL:-}" ]; then
   model_arg=(--model "$CODEX_MODEL")
 fi
-# `--json` makes stdout a JSONL event stream (thread.started,
-# turn.started, item.*, turn.completed, ...). The adapter parses the
-# turn.completed event for token usage. The agent's audit report
-# still goes to /workspace/audit.md via the agent's file-write tool.
-codex exec --full-auto --json "${model_arg[@]}" "$prompt"
+
+# Flags rationale:
+#  --dangerously-bypass-approvals-and-sandbox
+#       Codex's internal bwrap sandbox tries to create a nested
+#       unprivileged Linux namespace, which Docker Desktop's VM
+#       blocks ("bwrap: No permissions to create a new namespace").
+#       Without bypass the agent can't read /workspace/code or write
+#       /workspace/audit.md. Our docker container + squid network
+#       policy is the real isolation boundary — we don't need
+#       codex's inner sandbox on top.
+#  --skip-git-repo-check
+#       /workspace is a bind mount, not a git repo from codex's
+#       point of view → it refuses to run without this.
+#  --disable browser_use, browser_use_external, computer_use,
+#  image_generation, tool_search, tool_suggest
+#       Benchmark contamination control: codex must NOT silently
+#       fall through to web search / browser tools to fetch the
+#       answer. Restrict it to shell + file tools against
+#       /workspace/code.
+#  --json
+#       JSONL stdout (turn.completed carries usage tokens we parse).
+codex exec \
+  --dangerously-bypass-approvals-and-sandbox \
+  --skip-git-repo-check \
+  --disable browser_use \
+  --disable browser_use_external \
+  --disable computer_use \
+  --disable image_generation \
+  --disable tool_search \
+  --disable tool_suggest \
+  --json \
+  "${model_arg[@]}" \
+  "$prompt"
 EOF
 
 WORKDIR /workspace
