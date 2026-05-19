@@ -96,6 +96,10 @@ runs/reports/*
 !runs/reports/.gitkeep
 runs/pocs/*
 !runs/pocs/.gitkeep
+# Per-run summary index — append-only, machine-derived. Each user
+# has their own. Canonical data lives in runs/jsonl/.
+runs/summary.csv
+runs/summary.jsonl
 reports/*
 !reports/.gitkeep
 data/_etherscan_cache/*

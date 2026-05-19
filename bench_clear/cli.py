@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import json
 import sys
 import tempfile
 import uuid
@@ -749,6 +750,21 @@ def run(
     typer.secho(f"  jsonl  : runs/jsonl/{rid}.jsonl", fg="cyan")
     sys.stdout.flush()
 
+    # Append a one-line summary row to runs/summary.{csv,jsonl} so
+    # cross-run aggregation (averages by agent / task / model) is a
+    # single-file read instead of re-parsing every run's event stream
+    # with a glob. Failure here MUST NOT fail the run — the canonical
+    # data is the per-run JSONL, this is just a derived index.
+    try:
+        from bench_clear.analysis.summary import append_run
+
+        append_run(Path("runs/jsonl") / f"{rid}.jsonl", run_id=rid)
+    except Exception as e:  # noqa: BLE001
+        typer.secho(
+            f"  warning: failed to append summary row for {rid}: {e!r}",
+            fg="yellow", err=True,
+        )
+
     # Auto-render the detailed result table (single-run view) so the user
     # doesn't have to chase the run id through `bench-clear show`. Disable with
     # `--no-show` for scripted use.
@@ -972,6 +988,117 @@ def show_cmd(
                 typer.echo(matches[0].read_text(encoding="utf-8"))
     else:
         show_runs_table(paths, title=f"matched {len(paths)} run(s) for {target!r}")
+
+
+@app.command("stats")
+def stats_cmd(
+    by: Annotated[
+        str,
+        typer.Option(
+            "--by",
+            help="group runs by which column (comma-separated): agent | model | task | mode | network",
+        ),
+    ] = "agent,model",
+    metric: Annotated[
+        str,
+        typer.Option(
+            "--metric",
+            help="comma-separated columns to average (default covers the most useful)",
+        ),
+    ] = "score,input_tokens,output_tokens,reasoning_tokens,latency_s,tp_findings,fp_findings_estimate,fn_findings",
+    csv_path: Annotated[
+        Path,
+        typer.Option("--csv", help="path to summary CSV produced by `bench-clear run`"),
+    ] = Path("runs/summary.csv"),
+    fmt: Annotated[
+        str,
+        typer.Option("--format", help="output format: table | csv | json"),
+    ] = "table",
+) -> None:
+    """Aggregate runs/summary.csv by one or more columns.
+
+    Every `bench-clear run` appends a row to `runs/summary.csv`
+    (and a structured copy to `runs/summary.jsonl`). This command
+    averages the metrics across runs grouped by, e.g., agent+model.
+    Useful for sanity checks ("does gpt-5.5 average higher score than
+    gpt-5.4-mini on the focal split?") without writing pandas code.
+    """
+
+    import csv as _csv
+
+    if not csv_path.exists():
+        typer.secho(
+            f"no summary CSV at {csv_path} — run at least one task first",
+            fg="red", err=True,
+        )
+        raise typer.Exit(code=2)
+    group_cols = [c.strip() for c in by.split(",") if c.strip()]
+    metric_cols = [c.strip() for c in metric.split(",") if c.strip()]
+
+    rows: list[dict[str, str]] = []
+    with csv_path.open("r", encoding="utf-8") as fh:
+        rows = list(_csv.DictReader(fh))
+    if not rows:
+        typer.secho("summary CSV is empty", fg="yellow")
+        raise typer.Exit(code=0)
+
+    # Group → list of rows
+    groups: dict[tuple[str, ...], list[dict[str, str]]] = {}
+    for r in rows:
+        key = tuple(r.get(c, "") for c in group_cols)
+        groups.setdefault(key, []).append(r)
+
+    # Per-group aggregate. mean + n. Numeric columns only; non-numeric
+    # silently skipped (empty/None becomes NaN-like).
+    def _mean(vals: list[str]) -> float | None:
+        nums: list[float] = []
+        for v in vals:
+            if v == "" or v is None:
+                continue
+            try:
+                nums.append(float(v))
+            except (ValueError, TypeError):
+                continue
+        return sum(nums) / len(nums) if nums else None
+
+    agg_rows: list[dict[str, Any]] = []
+    for key, runs in sorted(groups.items()):
+        out: dict[str, Any] = dict(zip(group_cols, key, strict=True))
+        out["n"] = len(runs)
+        for m in metric_cols:
+            avg = _mean([r.get(m, "") for r in runs])
+            out[f"avg_{m}"] = round(avg, 4) if isinstance(avg, float) else None
+        agg_rows.append(out)
+
+    if fmt == "csv":
+        cols = group_cols + ["n"] + [f"avg_{m}" for m in metric_cols]
+        writer = _csv.DictWriter(sys.stdout, fieldnames=cols)
+        writer.writeheader()
+        for r in agg_rows:
+            writer.writerow(r)
+        return
+    if fmt == "json":
+        typer.echo(json.dumps(agg_rows, indent=2, ensure_ascii=False))
+        return
+
+    # Default: rich table
+    from rich.console import Console
+    from rich.table import Table
+
+    console = Console()
+    table = Table(title=f"runs/summary.csv aggregated by {','.join(group_cols)}")
+    for c in group_cols:
+        table.add_column(c, style="cyan")
+    table.add_column("n", justify="right")
+    for m in metric_cols:
+        table.add_column(f"avg {m}", justify="right")
+    for r in agg_rows:
+        row_vals = [str(r[c]) for c in group_cols] + [str(r["n"])]
+        for m in metric_cols:
+            v = r[f"avg_{m}"]
+            row_vals.append(f"{v:.3f}" if isinstance(v, float) else "—")
+        table.add_row(*row_vals)
+    console.print(table)
 
 
 @app.command("leaderboard")
