@@ -29,6 +29,9 @@ dev = [
 
 [project.scripts]
 bench-clear = "bench_clear.cli:app"
+# Short alias — `bench run …` is identical to `bench-clear run …`. Both
+# console scripts target the same Typer app; pick whichever fits.
+bench = "bench_clear.cli:app"
 
 [build-system]
 requires = ["hatchling"]
