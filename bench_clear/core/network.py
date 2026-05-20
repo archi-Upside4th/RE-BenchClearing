@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import socket
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -255,16 +256,34 @@ class BlockedNetwork:
                     self.egress_network_name,
                 )
 
-        # 3. wait for squid to bind the port (best-effort)
-        for _ in range(40):
+        # 3. wait for squid to bind the published port. The container
+        # has to: (a) image-pull on cold runtime, (b) start, (c) get
+        # disconnected from the default bridge and reconnected on the
+        # internal agent network — the published port momentarily
+        # goes offline during the swap. On warm runtimes this all
+        # completes in <2s; on cold OrbStack / Docker Desktop VMs or
+        # under resource pressure it can easily take 15-25s. Default
+        # 30s wall-clock cap; override via BENCH_CLEAR_SQUID_WAIT_S.
+        wait_s = float(os.environ.get("BENCH_CLEAR_SQUID_WAIT_S", "30"))
+        attempts = max(1, int(wait_s / 0.25))
+        for i in range(attempts):
             if await asyncio.to_thread(self._port_reachable):
+                if i > 8:  # > 2s: surface a one-liner so user knows it's not stuck
+                    logger.info(
+                        "squid came up after %.1fs on %s:%d",
+                        (i + 1) * 0.25, self.host_bind, self.host_port,
+                    )
                 break
             await asyncio.sleep(0.25)
         else:
             # The outer setup() wraps everything in try/except and calls
             # teardown on any raise — don't double-teardown here.
             raise DockerDaemonUnavailable(
-                f"squid did not become reachable on {self.host_bind}:{self.host_port}"
+                f"squid did not become reachable on {self.host_bind}:{self.host_port} "
+                f"within {wait_s:.0f}s. "
+                f"Bump via `BENCH_CLEAR_SQUID_WAIT_S=60` if your docker runtime is "
+                f"slow to pull/start. Check `docker logs $(docker ps --filter "
+                f"label=bench_clear-role=squid -q | head -1)` for squid errors."
             )
 
         self._proxy_url = f"http://{self.host_bind}:{self.host_port}"
