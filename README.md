@@ -6,9 +6,13 @@
 
 ```bash
 uv sync --all-extras
-uv run bench-clear run --agent claude-detect --task data/tasks/<incident> --mode detect
-uv run bench-clear show <run-id>
+uv tool install .                              # 글로벌 `bench` 명령 설치 (한 번만)
+
+bench run --agent claude-detect --task data/tasks/<incident> --mode detect
+bench show <run-id>
 ```
+
+`uv tool install` 안 쓰는 경우엔 `uv run bench …` 또는 `uv run bench-clear …`도 동일하게 동작합니다.
 
 자세한 옵션 / 환경변수 / 워크플로우는 [`How2use.md`](How2use.md).
 

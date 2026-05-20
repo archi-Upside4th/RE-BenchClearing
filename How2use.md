@@ -8,15 +8,20 @@ CLI 사용법만. 개념·설계는 [`README.md`](README.md).
 
 ```bash
 uv sync --all-extras                         # 의존성 (Python 3.12+)
+uv tool install .                            # 글로벌 `bench` / `bench-clear` 설치 (한 번만)
 cp .env.example .env && vi .env              # API 키 + 모델 ID 채우기
-uv run bench-clear list-agents               # 에이전트 / grader 목록 확인
-uv run bench-clear list-graders
+
+bench list-agents                            # 에이전트 / grader 목록 확인
+bench list-graders
 
 # 가장 짧은 명령 — 필수 옵션 2개만
-uv run bench-clear run \
+bench run \
   --agent openrouter-detect \
   --task data/tasks/_fixtures/positive_ok.yaml
 ```
+
+> 글로벌 설치 안 한다면 모든 명령을 `uv run bench …` 또는 `uv run bench-clear …`로 prefix.
+> 코드 수정을 즉시 반영하려면 `uv tool install --editable .` (editable mode), 수정 후 재설치는 `uv tool install --force .`.
 
 ---
 
