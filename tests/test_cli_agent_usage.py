@@ -136,6 +136,38 @@ def test_codex_handles_no_turn_completed_event() -> None:
     assert a._extract_usage("\n".join(lines), stderr="") == {}
 
 
+def test_codex_model_name_from_resolved_env() -> None:
+    """`_model_name()` returns whatever CODEX_MODEL the wrapper
+    received (post `_expand_env` of cli_agents.yaml). Show.py
+    renders it as `codex-cli  (gpt-5-codex)` next to the agent."""
+
+    from bench_clear.agents.cli.base import CliAgentConfig
+
+    a = CodexCliAgent.__new__(CodexCliAgent)
+    a.cfg = CliAgentConfig(
+        image="bench-clear/agents/codex",
+        invocation=["x"],
+        extra_env={"CODEX_MODEL": "gpt-5-codex", "OPENAI_API_KEY": "sk-test"},
+    )
+    assert a._model_name() == "gpt-5-codex"
+
+
+def test_codex_model_name_none_when_unset() -> None:
+    """No CODEX_MODEL in cfg → return None so show.py prints just
+    the agent name without a model parenthetical (instead of
+    fabricating a default)."""
+
+    from bench_clear.agents.cli.base import CliAgentConfig
+
+    a = CodexCliAgent.__new__(CodexCliAgent)
+    a.cfg = CliAgentConfig(
+        image="bench-clear/agents/codex",
+        invocation=["x"],
+        extra_env={"OPENAI_API_KEY": "sk-test"},
+    )
+    assert a._model_name() is None
+
+
 def test_codex_handles_malformed_jsonl_lines() -> None:
     """Garbage interleaved with valid lines must not crash the parser
     — skip the bad lines and still pick up the good turn.completed."""

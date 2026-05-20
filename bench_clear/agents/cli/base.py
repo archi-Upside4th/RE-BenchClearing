@@ -121,6 +121,21 @@ class BaseCliAgent(AgentAdapter):
     @abstractmethod
     def _parse_output(self, stdout: str) -> dict[str, Any]: ...
 
+    def _model_name(self) -> str | None:
+        """Override to expose the model identifier the CLI is using.
+
+        CLI agents wrap external tools that don't reliably emit their
+        underlying model name in stdout/stderr. When the model is known
+        from elsewhere (env, config), subclasses return it here so
+        show.py can render `agent  (model)` next to the agent name —
+        matching the API-adapter convention.
+
+        Default: None → show.py just prints the agent name without a
+        model parenthetical.
+        """
+
+        return None
+
     def _extract_usage(self, stdout: str, stderr: str) -> dict[str, int]:
         """Override to surface token usage from the CLI's stdout/stderr.
 
@@ -146,6 +161,15 @@ class BaseCliAgent(AgentAdapter):
         """
 
         return {}
+
+    @property
+    def _resolved_extra_env(self) -> dict[str, str]:
+        """Convenience accessor: cfg.extra_env coerced to dict (never
+        None). Subclasses' `_model_name()` use this when the model id
+        is carried in an env var that the harness set via
+        configs/cli_agents.yaml (post-`_expand_env`)."""
+
+        return dict(self.cfg.extra_env or {})
 
     async def _read_output_file(self) -> str:
         """Read the agent's audit.md from the container. Returns "" if
@@ -181,6 +205,7 @@ class BaseCliAgent(AgentAdapter):
         raw = audit_md if audit_md.strip() else result.stdout
 
         usage = self._extract_usage(result.stdout, result.stderr)
+        model = self._model_name()
 
         return AgentOutput(
             raw=raw,
@@ -194,6 +219,12 @@ class BaseCliAgent(AgentAdapter):
                 "audit_file_bytes": len(audit_md),
                 "stdout_bytes": len(result.stdout),
                 "raw_source": "audit.md" if audit_md.strip() else "stdout",
+                # Underlying model id (e.g. "gpt-5-codex"). CLI tools
+                # don't always emit this in their JSON output, so the
+                # subclass derives it from env/config via _model_name().
+                # None when the subclass can't determine it — show.py
+                # then renders just the agent name without parenthetical.
+                "model": model,
                 # Token usage from the CLI's machine-readable output.
                 # 0 when the CLI didn't emit usage in a form our
                 # subclass could parse — show.py renders the rows

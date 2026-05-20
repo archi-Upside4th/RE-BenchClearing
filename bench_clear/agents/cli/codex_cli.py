@@ -73,6 +73,20 @@ class CodexCliAgent(BaseCliAgent):
     def _parse_output(self, stdout: str) -> dict[str, Any]:
         return {"stdout_tail": stdout[-500:]}
 
+    def _model_name(self) -> str | None:
+        """Codex CLI's JSONL stream omits the model id (verified live —
+        thread.started / turn.* events carry no `model` field). The
+        wrapper script (`/usr/local/bin/codex-run.sh`) honors the
+        `CODEX_MODEL` env when present, otherwise falls through to
+        codex's own default. That env is set by
+        `configs/cli_agents.yaml` (with default `gpt-5.5` via the
+        `${CODEX_MODEL:-gpt-5.5}` shell-style expansion); we just
+        echo the resolved value back into metadata so the show table
+        renders `codex-cli  (gpt-5-codex)` like the API adapters.
+        """
+
+        return self._resolved_extra_env.get("CODEX_MODEL")
+
     def _extract_usage(self, stdout: str, stderr: str) -> dict[str, int]:
         """Parse `codex exec --json`'s JSONL stream.
 
