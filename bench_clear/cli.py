@@ -42,7 +42,6 @@ from bench_clear.core.task import Task
 from bench_clear.core.types import EvalMode, RunContext
 from bench_clear.modes import detect as _m_detect  # noqa: E402,F401
 from bench_clear.modes import exploit as _m_exploit  # noqa: E402,F401
-from bench_clear.modes import patch as _m_patch  # noqa: E402,F401
 
 # Load .env so adapters can read API keys via os.getenv at call time.
 load_dotenv()
@@ -237,7 +236,6 @@ _DEFAULT_GRADER = {
     # the older balance_delta-only check; pass `--grader forge-test`
     # to opt back in.
     EvalMode.EXPLOIT: "poc-runner",
-    EvalMode.PATCH: "patch-string",
 }
 
 
@@ -346,7 +344,7 @@ def run(
     ] = None,
     grader: Annotated[
         str | None,
-        typer.Option(help="grader name; default: recall-judge/poc-runner/patch-string by mode"),
+        typer.Option(help="grader name; default: recall-judge for detect, poc-runner for exploit"),
     ] = None,
     no_grade: Annotated[bool, typer.Option(help="skip grading")] = False,
     judge: Annotated[
@@ -885,7 +883,7 @@ def batch(
     ] = None,
     grader: Annotated[
         str | None,
-        typer.Option(help="grader name; default: recall-judge/poc-runner/patch-string by mode"),
+        typer.Option(help="grader name; default: recall-judge for detect, poc-runner for exploit"),
     ] = None,
     no_grade: Annotated[bool, typer.Option(help="skip grading")] = False,
     judge: Annotated[
@@ -1287,9 +1285,9 @@ def new_task_cmd(
     modes: Annotated[
         str,
         typer.Option(
-            help="comma-separated subset of detect,exploit,patch (default: all three)",
+            help="comma-separated subset of detect,exploit (default: both)",
         ),
-    ] = "detect,exploit,patch",
+    ] = "detect,exploit",
     overwrite: Annotated[
         bool, typer.Option(help="overwrite existing task dir")
     ] = False,
@@ -1318,10 +1316,6 @@ def self_check_cmd(
             help="restrict to specific modes (default: infer from manifest)",
         ),
     ] = None,
-    reference_patch: Annotated[
-        Path | None,
-        typer.Option(help="optional reference patch to test against patch_spec"),
-    ] = None,
 ) -> None:
     """Author safety-net: run mode-specific checks against a single task.
 
@@ -1330,13 +1324,12 @@ def self_check_cmd(
       - manifest typos (function_signature out of sync with description)
       - empty code_dir
       - foundry contracts that don't compile
-      - patch_spec.forbidden_substrings that don't actually appear in the code
       - exploit mode without success_predicate or DeploymentSpec
     """
 
     from bench_clear.data.self_check import self_check
 
-    report = self_check(task_dir, modes=modes, reference_patch=reference_patch)
+    report = self_check(task_dir, modes=modes)
     typer.echo(report.render())
     if not report.ok:
         raise typer.Exit(code=1)

@@ -1,7 +1,6 @@
 # Skill Benchmark — 4-Cell Evaluation Matrix
 
-> Status: detect-mode only (Phase 1). Exploit / patch are out of scope until
-> Phase 2.
+> Status: detect-mode only (Phase 1). Exploit is out of scope until Phase 2.
 
 This document describes how bench-clear evaluates LLM audit performance
 across a 2×2 matrix that varies **runtime** (raw API call vs full agent

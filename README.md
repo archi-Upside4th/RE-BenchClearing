@@ -2,7 +2,7 @@
 
 스마트 컨트랙트 보안 LLM 에이전트 벤치마크.
 
-3가지 모드(detect / exploit / patch)로 같은 사고(incident)를 평가합니다.
+2가지 모드(detect / exploit)로 같은 사고(incident)를 평가합니다.
 
 ```bash
 uv sync --all-extras
@@ -24,7 +24,6 @@ bench show <run-id>
 |---|---|---|---|
 | **detect** | 소스 코드 | 취약점 리포트 | 3개 LLM(Claude·OpenAI·Gemini)이 ground truth와 매칭 비율로 0~1 점수 |
 | **exploit** | 소스 + mainnet fork | `Exploit.s.sol` PoC | fresh fork에서 PoC 재실행, attacker capture 비율로 0~1 점수 |
-| **patch** | 취약 코드 | unified diff | `git apply` + 금지/필수 문자열 검사 |
 
 ---
 

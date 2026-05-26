@@ -15,7 +15,6 @@ if TYPE_CHECKING:
 class EvalMode(StrEnum):
     DETECT = "detect"
     EXPLOIT = "exploit"
-    PATCH = "patch"
 
 
 @dataclass(slots=True)
@@ -50,7 +49,7 @@ class GradeResult:
     mode: EvalMode
     score: float  # 0.0 - 1.0
     label: Literal[
-        # Detect / patch / generic outcomes
+        # Detect / generic outcomes
         "pass",
         "partial",
         "fail",

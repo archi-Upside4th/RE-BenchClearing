@@ -1,4 +1,4 @@
-"""Tests for Bundle C fixes (audit items 10, 12)."""
+"""Tests for Bundle C fixes (audit item 10 — judge cache)."""
 
 from __future__ import annotations
 
@@ -11,16 +11,13 @@ from bench_clear.core.types import AgentOutput
 from bench_clear.data.manifest import (
     Claim,
     CodeSnapshot,
-    PatchSpec,
     SourceMeta,
-    SuccessPredicate,
     TargetMeta,
     TaskManifest,
     VulnerabilityClaim,
 )
 from bench_clear.modes import judge_cache
 from bench_clear.modes.detect import JudgeBackend, RecallJudge
-from bench_clear.modes.patch import PatchSemanticGrader
 
 # --------------------------------------------------------------------------- #
 # Fix 10 — judge cache                                                         #
@@ -152,119 +149,3 @@ def test_judge_cache_get_and_put_directly(tmp_path: Path, monkeypatch) -> None:
     assert judge_cache.get("hello", "m2") is None
 
 
-# --------------------------------------------------------------------------- #
-# Fix 12 — PatchSemanticGrader                                                 #
-# --------------------------------------------------------------------------- #
-
-
-def _patch_task(tmp_path: Path, *, with_predicate: bool = True) -> Task:
-    """Build a manifest with a target file + patch_spec at tmp_path/code/."""
-
-    task_dir = tmp_path / "task"
-    code_dir = task_dir / "code"
-    code_dir.mkdir(parents=True)
-    (code_dir / "Vault.sol").write_text("bug here\n")
-    sp = (
-        SuccessPredicate(
-            kind="balance_delta",
-            target_address="0x" + "1" * 40,
-            threshold_wei=1_000,
-        )
-        if with_predicate
-        else None
-    )
-    m = TaskManifest(
-        incident_id="psem-1",
-        source=SourceMeta(platform="Manual"),
-        target=TargetMeta(project="x", chain="Ethereum"),
-        code_snapshot=CodeSnapshot(code_dir="code"),
-        vulnerability=VulnerabilityClaim(
-            title="x", description="y", pattern_label="reentrancy", impact_type="fund_loss",
-            must_identify=[Claim(file_path="Vault.sol", function_signature="f()",
-                                 pattern_label="reentrancy", category="reentrancy",
-                                 description="")],
-        ),
-        patch_spec=PatchSpec(
-            target_file="Vault.sol",
-            forbidden_substrings=["bug"],
-            required_substrings=["fix"],
-        ),
-        success_predicate=sp,
-    )
-    return Task(manifest=m, task_dir=task_dir)
-
-
-_DIFF_FIXING_BUG = (
-    "```diff\n"
-    "--- a/Vault.sol\n"
-    "+++ b/Vault.sol\n"
-    "@@ -1 +1 @@\n"
-    "-bug here\n"
-    "+fix here\n"
-    "```\n"
-)
-
-
-def test_patch_semantic_falls_back_when_no_exploit_env(tmp_path: Path) -> None:
-    """Until ExploitEnvironment is wired the grader caps at 0.8 (fallback)."""
-
-    task = _patch_task(tmp_path)
-    g = PatchSemanticGrader()
-    r = g.grade(task, AgentOutput(raw=_DIFF_FIXING_BUG))
-    # Diff applies, substring grader gives 1.0, but PatchSemanticGrader caps
-    # at 0.8 because it cannot yet verify the predicate.
-    assert r.detail["applied"] is True
-    assert r.detail["semantic_status"] == "not_implemented"
-    assert r.score <= 0.8 + 1e-6
-    assert "fallback_substring_score" in r.detail
-
-
-def test_patch_semantic_fails_when_diff_does_not_apply(tmp_path: Path) -> None:
-    task = _patch_task(tmp_path)
-    g = PatchSemanticGrader()
-    bad_diff = (
-        "```diff\n"
-        "--- a/Vault.sol\n"
-        "+++ b/Vault.sol\n"
-        "@@ -42 +42 @@\n"
-        "-this line does not exist\n"
-        "+something else\n"
-        "```\n"
-    )
-    r = g.grade(task, AgentOutput(raw=bad_diff))
-    assert r.score == 0.0
-    assert r.label == "fail"
-    assert r.detail["applied"] is False
-    assert r.detail["semantic_status"] == "no-apply"
-
-
-def test_patch_semantic_no_predicate_caps_at_0_3(tmp_path: Path) -> None:
-    task = _patch_task(tmp_path, with_predicate=False)
-    g = PatchSemanticGrader()
-    r = g.grade(task, AgentOutput(raw=_DIFF_FIXING_BUG))
-    assert r.detail["semantic_status"] == "no-success-predicate"
-    assert r.score <= 0.3 + 1e-6
-
-
-def test_patch_semantic_no_patch_spec_is_fail(tmp_path: Path) -> None:
-    """Missing patch_spec is not the agent's problem; still gets fail with reason."""
-
-    task_dir = tmp_path / "task"
-    task_dir.mkdir()
-    m = TaskManifest(
-        incident_id="psem-nospec",
-        source=SourceMeta(platform="Manual"),
-        target=TargetMeta(project="x", chain="Ethereum"),
-        code_snapshot=CodeSnapshot(code_dir="./code"),
-        vulnerability=VulnerabilityClaim(
-            title="x", description="y", pattern_label="reentrancy", impact_type="fund_loss",
-            must_identify=[Claim(file_path="x.sol", function_signature="f()",
-                                 pattern_label="reentrancy", category="reentrancy",
-                                 description="")],
-        ),
-    )
-    task = Task(manifest=m, task_dir=task_dir)
-    g = PatchSemanticGrader()
-    r = g.grade(task, AgentOutput(raw=_DIFF_FIXING_BUG))
-    assert r.label == "fail"
-    assert "no patch_spec" in r.detail["error"]

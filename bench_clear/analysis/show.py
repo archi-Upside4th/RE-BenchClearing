@@ -691,7 +691,7 @@ def show_run(
     console.print(header)
 
     # Grade summary — branch on mode. Exploit-mode runs carry a
-    # `poc_status` field that detect/patch grades never set, so we use
+    # `poc_status` field that detect grades never set, so we use
     # that as the discriminator. Each mode has its own visual layout.
     if s["label"] is not None and s.get("poc_status"):
         _render_exploit_grade(s, console)

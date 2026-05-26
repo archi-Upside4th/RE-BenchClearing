@@ -59,11 +59,11 @@ bench run --agent openrouter-detect --task data/tasks/_fixtures/positive_ok.yaml
 
 | 옵션 | default | 설명 |
 |---|---|---|
-| `--mode` | `detect` | `detect` / `exploit` / `patch` |
+| `--mode` | `detect` | `detect` / `exploit` |
 | `--network` | `blocked` | `blocked` (squid proxy + allowlist) / `allowed` (격리 해제) |
 | `--judge-ensemble` | `default` | `configs/judges.yaml`의 ensemble 이름. 무료 키만 있으면 `no-gemini` |
 | `--judge` | `multi-vendor` | `multi-vendor` / `stub` / `claim-only` |
-| `--grader` | mode 자동 | detect=`recall-judge` / exploit=`poc-runner` / patch=`patch-string` |
+| `--grader` | mode 자동 | detect=`recall-judge` / exploit=`poc-runner` |
 | `--no-grade` | `False` | 채점 스킵 (run만) |
 | `--keep-docker-images` | `False` | exploit 모드 이미지 보존 (디스크 +3GB, 재실행 빠름) |
 | `--no-show` | (있으면 켜짐) | 끝나면 결과 표 출력 안 함 |

@@ -10,10 +10,9 @@
     ├── exploit/             (gold PoC for exploit-mode grading)
     │   └── Exploit.t.sol    (skeleton forge test)
     └── _author_notes/       (NOT read by validator/grader/agent)
-        └── reference_patch.diff  (optional self-check artifact)
 
-The manifest template is mode-aware: pass --modes detect,patch to generate
-without exploit fields, etc. Field comments are inline so the author can
+The manifest template is mode-aware: pass --modes detect to generate
+without exploit fields. Field comments are inline so the author can
 just edit them in place.
 """
 
@@ -42,7 +41,7 @@ source:
 
 target:
   project: TODO_project_name
-  chain: Ethereum                        # used by exploit fork; ignore for detect/patch
+  chain: Ethereum                        # used by exploit fork; ignore for detect-only
   vm: EVM
   language: Solidity
   protocol_type: null
@@ -82,7 +81,6 @@ trigger_condition: |
   TODO — under what state does the bug trigger?
 
 {exploit_block}
-{patch_block}
 hints: null                              # optional list of {{level, content}}
 variant_metadata: null
 evaluation_results: null
@@ -113,18 +111,6 @@ success_predicate: null
 deployment: null
 repro_context: null
 """
-
-_PATCH_BLOCK = """\
-patch_spec:                              # required for patch-mode grading
-  target_file: src/Target.sol            # which file the agent's diff must touch
-  forbidden_substrings:                  # must DISAPPEAR after the agent's patch
-    - "TODO_buggy_pattern"               # e.g. "msg.sender.call{{value:"
-  required_substrings:                   # must APPEAR after the agent's patch
-    - "TODO_fix_pattern"                 # e.g. "nonReentrant"
-  test_command: null                     # optional; informational only
-"""
-
-_PATCH_BLOCK_NONE = "patch_spec: null\n"
 
 _FOUNDRY_TOML = """\
 [profile.default]
@@ -183,9 +169,6 @@ This directory is **never** read by the validator, grader, or LLM agent.
 Use it for whatever helps YOU build and verify the task.
 
 Conventional contents:
-- `reference_patch.diff` — your own fix for patch-mode tasks. Run
-  `bench-clear self-check {task_path} --reference-patch _author_notes/reference_patch.diff`
-  to confirm it satisfies `patch_spec`.
 - `walkthrough.md` — design notes, exploit description, expected agent behaviour.
 - `attempts/` — scratch space for testing LLMs against this task.
 """
@@ -200,7 +183,7 @@ def scaffold_task(
 ) -> list[Path]:
     """Create a fresh task directory under `dst_dir` for `task_id`.
 
-    `modes` is a subset of {"detect", "exploit", "patch"} controlling which
+    `modes` is a subset of {"detect", "exploit"} controlling which
     optional sections appear in the manifest template.
 
     Returns the list of files actually written. Raises FileExistsError if
@@ -217,13 +200,11 @@ def scaffold_task(
 
     modes_set = {m.lower() for m in modes}
     has_exploit = "exploit" in modes_set
-    has_patch = "patch" in modes_set
 
     manifest = _MANIFEST_TEMPLATE.format(
         task_id=task_id,
         modes_doc=", ".join(sorted(modes_set)) or "detect",
         exploit_block=_EXPLOIT_BLOCK if has_exploit else _EXPLOIT_BLOCK_NONE,
-        patch_block=_PATCH_BLOCK if has_patch else _PATCH_BLOCK_NONE,
     )
 
     written: list[Path] = []
@@ -250,13 +231,6 @@ def scaffold_task(
         _write(
             "exploit/Deploy.s.sol",
             _DEPLOY_SCRIPT_TEMPLATE.format(task_id=task_id),
-        )
-
-    if has_patch:
-        # Keep a hidden hint for the author. Not a manifest field.
-        _write(
-            "_author_notes/reference_patch.diff",
-            "# put your reference patch here. self-check --reference-patch reads it.\n",
         )
 
     return written

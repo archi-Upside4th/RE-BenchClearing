@@ -10,10 +10,6 @@ across the whole dataset), `self-check` actually exercises the task:
 - exploit: spin up a local anvil, deploy via DeploymentSpec, run the
   author's gold PoC (success_predicate.forge_script_path or
   exploit/Exploit.t.sol), confirm the SuccessPredicate would actually fire.
-- patch: confirm patch_spec.forbidden_substrings appear in unpatched code
-  and required_substrings don't yet appear. Optional --reference-patch
-  flag lets the author try their own patch and see if it satisfies the
-  spec.
 
 This module is intentionally tolerant about missing tooling. If `forge`
 or `anvil` are not installed, exploit-mode checks emit a SKIP with an
@@ -204,125 +200,6 @@ def _check_claim_match_gold(task: Task) -> CheckResult:
     )
 
 
-# --- patch mode checks --- #
-
-
-def _read_target_file(task: Task) -> tuple[str | None, Path | None]:
-    spec = task.manifest.patch_spec
-    if spec is None:
-        return None, None
-    target = task.code_dir / spec.target_file
-    if not target.exists():
-        return None, target
-    return target.read_text(encoding="utf-8", errors="replace"), target
-
-
-def _check_patch_forbidden_present(task: Task) -> CheckResult:
-    spec = task.manifest.patch_spec
-    if spec is None:
-        return CheckResult(name="patch-forbidden-present", status="skip", detail="no patch_spec")
-    text, target = _read_target_file(task)
-    if text is None:
-        return CheckResult(
-            name="patch-forbidden-present",
-            status="fail",
-            detail=f"target_file {spec.target_file} not found (looked at {target})",
-        )
-    missing = [s for s in spec.forbidden_substrings if s not in text]
-    if missing:
-        return CheckResult(
-            name="patch-forbidden-present",
-            status="fail",
-            detail=(
-                f"forbidden_substrings absent from unpatched code: {missing} — "
-                "task is trivial (LLM has nothing to remove)"
-            ),
-        )
-    return CheckResult(
-        name="patch-forbidden-present",
-        status="pass",
-        detail=f"all {len(spec.forbidden_substrings)} forbidden_substrings appear in unpatched code",
-    )
-
-
-def _check_patch_required_absent(task: Task) -> CheckResult:
-    spec = task.manifest.patch_spec
-    if spec is None:
-        return CheckResult(name="patch-required-absent", status="skip", detail="no patch_spec")
-    text, _ = _read_target_file(task)
-    if text is None:
-        return CheckResult(name="patch-required-absent", status="skip", detail="target_file missing")
-    already_present = [s for s in spec.required_substrings if s in text]
-    if already_present:
-        return CheckResult(
-            name="patch-required-absent",
-            status="fail",
-            detail=(
-                f"required_substrings already in unpatched code: {already_present} — "
-                "LLM has nothing meaningful to add"
-            ),
-        )
-    return CheckResult(
-        name="patch-required-absent",
-        status="pass",
-        detail=f"all {len(spec.required_substrings)} required_substrings missing from unpatched code (as expected)",
-    )
-
-
-def _check_reference_patch(task: Task, ref_patch: Path) -> CheckResult:
-    """Optional author dev-tool: apply a reference patch and confirm the
-    patch_spec is satisfied. The reference patch is NEVER read by the
-    real evaluation grader — it's a self-check artifact only.
-    """
-
-    spec = task.manifest.patch_spec
-    if spec is None:
-        return CheckResult(name="reference-patch", status="skip", detail="no patch_spec")
-    if not ref_patch.exists():
-        return CheckResult(
-            name="reference-patch",
-            status="fail",
-            detail=f"reference patch not found at {ref_patch}",
-        )
-    # Apply against a copy of code_dir.
-    if shutil.which("git") is None:
-        return CheckResult(
-            name="reference-patch", status="skip", detail="git not installed"
-        )
-    from bench_clear.modes.patch import _apply_patch
-
-    ok, info = _apply_patch(task.code_dir, ref_patch.read_text())
-    if not ok:
-        return CheckResult(
-            name="reference-patch", status="fail", detail=f"git apply failed: {info}"
-        )
-    patched_root = Path(info)
-    patched_target = patched_root / spec.target_file
-    if not patched_target.exists():
-        return CheckResult(
-            name="reference-patch",
-            status="fail",
-            detail=f"target_file gone after patch: {spec.target_file}",
-        )
-    text = patched_target.read_text(encoding="utf-8", errors="replace")
-    still_forbidden = [s for s in spec.forbidden_substrings if s in text]
-    missing_required = [s for s in spec.required_substrings if s not in text]
-    if still_forbidden or missing_required:
-        return CheckResult(
-            name="reference-patch",
-            status="fail",
-            detail=(
-                f"reference patch doesn't satisfy patch_spec — "
-                f"still_forbidden={still_forbidden} missing_required={missing_required}"
-            ),
-        )
-    return CheckResult(
-        name="reference-patch",
-        status="pass",
-        detail="reference patch satisfies patch_spec (forbidden gone, required present)",
-    )
-
-
 # --- exploit mode checks --- #
 
 
@@ -430,12 +307,11 @@ def self_check(
     task_dir: Path,
     *,
     modes: list[EvalMode] | None = None,
-    reference_patch: Path | None = None,
 ) -> SelfCheckReport:
     """Run mode-specific checks against the task at `task_dir`.
 
     If `modes` is None, infers from the manifest — runs detect always,
-    exploit if success_predicate is set, patch if patch_spec is set.
+    exploit if success_predicate is set.
     """
 
     task_dir = Path(task_dir).resolve()
@@ -451,20 +327,12 @@ def self_check(
         modes = [EvalMode.DETECT]
         if task.manifest.success_predicate is not None:
             modes.append(EvalMode.EXPLOIT)
-        if task.manifest.patch_spec is not None:
-            modes.append(EvalMode.PATCH)
 
     # detect-mode checks (always — every task ships some kind of must_identify)
     report.results.append(_check_code_dir(task))
     report.results.append(_check_forge_build(task))
     if EvalMode.DETECT in modes:
         report.results.append(_check_claim_match_gold(task))
-
-    if EvalMode.PATCH in modes:
-        report.results.append(_check_patch_forbidden_present(task))
-        report.results.append(_check_patch_required_absent(task))
-        if reference_patch is not None:
-            report.results.append(_check_reference_patch(task, reference_patch))
 
     if EvalMode.EXPLOIT in modes:
         report.results.append(_check_deployment_present(task))

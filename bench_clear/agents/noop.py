@@ -16,9 +16,6 @@ from bench_clear.core.types import AgentOutput, EvalMode, RunContext
 @agent_registry.register
 class NoopAgent(AgentAdapter):
     name: ClassVar[str] = "noop"
-    # PATCH is intentionally excluded: the noop oracle has no way to author
-    # a real unified diff from manifest data alone. PATCH mode should be
-    # exercised with a real agent (or a fixture-specific stub).
     supported_modes: ClassVar[set[EvalMode]] = {EvalMode.DETECT, EvalMode.EXPLOIT}
 
     async def run(self, task: Task, mode: EvalMode, ctx: RunContext) -> AgentOutput:
