@@ -81,6 +81,12 @@ class Claim(BaseModel):
     pattern_label: str
     category: str
     description: str
+    # Severity is OPTIONAL for backward compat — legacy manifests without
+    # severity are scored on recall only. When present, the severity-score
+    # grader applies the 4x4 calibration matrix (see modes/severity_score.py).
+    # We deliberately exclude "Informational" — Info-tier observations are
+    # not treated as vulnerabilities in our scoring model (see detect_v1.txt).
+    severity: Literal["Critical", "High", "Medium", "Low"] | None = None
 
 
 class VulnerabilityClaim(BaseModel):

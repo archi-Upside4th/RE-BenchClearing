@@ -157,3 +157,10 @@ data/tasks/synth-nft-lending-002/
 # Judge response cache — on-disk LLM judge responses; never commit
 runs/judge_cache/*.json
 !runs/judge_cache/.gitkeep
+
+# ───────────────────────────────────────────────────────────────────
+# Fetched audit-methodology skills with restrictive licenses
+# (OpenZeppelin AGPL-3.0, gate-skills unlicensed). scripts/fetch_skills.sh
+# populates this dir locally; redistribution risk = user's responsibility.
+# ───────────────────────────────────────────────────────────────────
+bench_clear/skills/_fetched/

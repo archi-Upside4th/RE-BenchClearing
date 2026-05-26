@@ -443,6 +443,10 @@ class RecallJudge(Grader):
         findings_fn: int | None = None
         findings_titles: list[str] = []
         missed_titles: list[str] = []
+        # Raw judge `findings[]` entries — needed by the severity-score
+        # grader downstream of this call. Filled inside the try-block when
+        # the judge returns the new prompt's per-finding fields.
+        findings_for_severity: list[dict[str, object]] = []
         try:
             from bench_clear.modes import judge_cache
 
@@ -481,6 +485,11 @@ class RecallJudge(Grader):
             # silently if the judge returned no `findings` field — the
             # caller will treat the absence as "this judge didn't report".
             findings_raw = parsed.get("findings")
+            # Severity-score plumbing: pass the raw findings list through
+            # so the outer grade() can compute the severity calibration
+            # score using the manifest's truth severities. Backward
+            # compatible — empty list when judge omits the new fields.
+            findings_for_severity: list[dict[str, object]] = []
             if isinstance(findings_raw, list):
                 findings_tp = 0
                 findings_fp = 0
@@ -495,6 +504,15 @@ class RecallJudge(Grader):
                         findings_tp += 1
                     elif fv == "fp":
                         findings_fp += 1
+                    # Collect the fields the severity scorer needs. Don't
+                    # validate here — the scorer normalizes + reports skips.
+                    findings_for_severity.append({
+                        "title": title,
+                        "verdict": fv,
+                        "ai_severity": f.get("ai_severity"),
+                        "matched_claim_label": f.get("matched_claim_label"),
+                        "matched_decoy_label": f.get("matched_decoy_label"),
+                    })
             # Per-finding ground-truth misses (added with the FN row
             # work). Each entry of `missed` is a ground-truth claim
             # the agent didn't address. None when the judge backend
@@ -553,6 +571,11 @@ class RecallJudge(Grader):
             extras["finding_titles"] = findings_titles
         if missed_titles:
             extras["missed_titles"] = missed_titles
+        # Raw per-finding records (with ai_severity / matched_claim_label /
+        # matched_decoy_label) for the severity-score grader. Always
+        # forwarded — the scorer no-ops when fields are missing.
+        if findings_for_severity:
+            extras["severity_findings"] = findings_for_severity
         return matched, rationale, label, verdict, extras
 
     def grade(self, task: Task, output: AgentOutput) -> GradeResult:
@@ -599,6 +622,10 @@ class RecallJudge(Grader):
                         extra.append(f"pattern={pl}")
                     if cat and cat.lower() != "unknown":
                         extra.append(f"category={cat}")
+                    # Severity (optional on legacy manifests; required for
+                    # the severity-score grader to apply the 4x4 matrix).
+                    if c.severity:
+                        extra.append(f"severity={c.severity}")
                     suffix = f" ({', '.join(extra)})" if extra else ""
                     lines.append(f"  {i}. {fp_part}::{fn_part}{suffix}")
                     if c.description:
@@ -653,6 +680,14 @@ class RecallJudge(Grader):
         per_judge_tp: list[int] = []
         per_judge_fp: list[int] = []
         per_judge_fn: list[int] = []
+        # Per-backend severity score results. Only computed when the
+        # manifest carries severity on must_identify entries; otherwise
+        # left empty and the ensemble detail omits the severity block.
+        from bench_clear.modes import severity_score as _sev
+        truth_sev_map: dict[str, str] = (
+            _sev.build_truth_severity_map(v.must_identify) if v else {}
+        )
+        per_backend_severity: list[_sev.SeverityScoreResult] = []
         for backend in self.backends:
             m, why, name, verdict, extras = self._single_vote(backend, prompt)
             entry: dict[str, object] = {
@@ -673,6 +708,15 @@ class RecallJudge(Grader):
                 entry["finding_titles"] = extras["finding_titles"]
             if "missed_titles" in extras:
                 entry["missed_titles"] = extras["missed_titles"]
+            # Severity calibration score for this backend. Skip judges that
+            # errored out — we don't want their (empty) findings dragging
+            # the ensemble average toward zero.
+            if truth_sev_map and verdict != "error":
+                sev_findings = extras.get("severity_findings") or []
+                if isinstance(sev_findings, list):
+                    sev_result = _sev.score_findings(sev_findings, truth_sev_map)
+                    per_backend_severity.append(sev_result)
+                    entry["severity_score"] = sev_result.to_dict()
             per_backend.append(entry)
             matched_count += 1 if m else 0
             verdict_counts[verdict] = verdict_counts.get(verdict, 0) + 1
@@ -783,6 +827,40 @@ class RecallJudge(Grader):
             detail["finding_fp_estimate"] = ensemble_fp
         if ensemble_fn is not None:
             detail["finding_fn_estimate"] = ensemble_fn
+        # Severity calibration ensemble. Only populated when the manifest
+        # carries severity on must_identify AND at least one judge produced
+        # scorable findings. Per-judge sums/avgs are surfaced for variance
+        # inspection; ensemble values use median to match the other
+        # judge-level aggregations in this grader (robust to one chatty
+        # backend that ai_severity-floors everything).
+        if per_backend_severity:
+            sev_sums = [r.sum for r in per_backend_severity if r.scored > 0]
+            sev_avgs = [r.avg for r in per_backend_severity if r.scored > 0]
+            sev_counts = [r.scored for r in per_backend_severity if r.scored > 0]
+
+            def _median_float(xs: list[float]) -> float | None:
+                if not xs:
+                    return None
+                s = sorted(xs)
+                mid = len(s) // 2
+                if len(s) % 2 == 1:
+                    return s[mid]
+                return (s[mid - 1] + s[mid]) / 2.0
+
+            sev_block: dict[str, object] = {
+                "per_judge_sum": [round(x, 4) for x in sev_sums],
+                "per_judge_avg": [round(x, 4) for x in sev_avgs],
+                "per_judge_scored_count": sev_counts,
+                "n_judges_scored": len(sev_sums),
+                "n_truth_claims_with_severity": len(truth_sev_map),
+            }
+            ens_sum = _median_float(sev_sums)
+            ens_avg = _median_float(sev_avgs)
+            if ens_sum is not None:
+                sev_block["ensemble_sum"] = round(ens_sum, 4)
+            if ens_avg is not None:
+                sev_block["ensemble_avg"] = round(ens_avg, 4)
+            detail["severity_score"] = sev_block
         if per_judge_fp:
             detail["per_judge_fp_findings"] = per_judge_fp
         if per_judge_tp:

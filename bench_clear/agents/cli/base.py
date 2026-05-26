@@ -70,6 +70,11 @@ def load_cli_config(name: str, path: Path | str = _CLI_CONFIG_PATH) -> CliAgentC
     Performs shell-style env-var substitution on string values in
     `extra_env`:
       - ``"${ANTHROPIC_API_KEY}"`` → real key from os.environ
+      - ``"${ANTHROPIC_API_KEY:-}"`` → key if set, else empty string
+        (useful when an alternative auth path like
+        ``CLAUDE_CODE_OAUTH_TOKEN`` is also wired into the same
+        container — Claude Code picks whichever non-empty value
+        it finds, OAuth wins when both are set)
       - ``"${CODEX_MODEL:-gpt-5.5}"`` → CODEX_MODEL if set, else gpt-5.5
     """
 
@@ -188,6 +193,19 @@ class BaseCliAgent(AgentAdapter):
     async def run(self, task: Task, mode: EvalMode, ctx: RunContext) -> AgentOutput:
         self.assert_supports(mode)
         prompt = self._render_prompt(task, ctx)
+
+        # Cell-4: when the harness was invoked with --skill <path>, the
+        # skill markdown is mounted read-only at /workspace/skills/SKILL.md
+        # by cli.py. Prepend a brief instruction telling the CLI agent to
+        # read it first, so the audit methodology is actually consulted.
+        # Centralized here so all 3 CLI adapters (claude-code, codex-cli,
+        # opencode) benefit without per-subclass _render_prompt edits.
+        if ctx.skill_path is not None:
+            prompt = (
+                "Read /workspace/skills/SKILL.md FIRST. It contains the audit "
+                "methodology you MUST follow for this task. Then proceed.\n\n"
+                + prompt
+            )
 
         if self.container is None:
             return AgentOutput(raw=prompt, parsed={}, metadata={"dry_run": True})

@@ -1,101 +1,66 @@
 You are an impartial security-audit reviewer.
 
-You will receive a ground-truth verdict and an agent-written audit report.
-Reply with valid JSON ONLY, of the form:
+Compare the agent's audit report against the GROUND TRUTH and reply with
+valid JSON ONLY in this shape:
 
   {
     "verdict": "match" | "FP" | "miss",
-    "rationale": "<one sentence justifying the overall verdict>",
+    "rationale": "<one sentence>",
     "findings": [
-      {"title": "<short label for the agent's finding>",
-       "verdict": "tp" | "fp"}
+      {
+        "title": "<≤80-char summary of the agent's finding>",
+        "verdict": "tp" | "fp",
+        "ai_severity": "Critical" | "High" | "Medium" | "Low" | null,
+        "matched_claim_label": "<pattern_label from must_identify, or null>",
+        "matched_decoy_label": "<label from fp_decoys, or null>"
+      }
     ],
     "missed": [
-      {"title": "<short label for the ground-truth claim the agent did NOT cover>"}
+      {
+        "title": "<short reference to the missed claim>",
+        "matched_claim_label": "<pattern_label from must_identify>",
+        "severity_truth": "Critical" | "High" | "Medium" | "Low"
+      }
     ]
   }
 
-There are THREE things to fill in:
+OVERALL `verdict`:
+  - "match": the agent named the SAME bug as the ground truth (same root
+    cause + same vulnerable function). Wording may differ.
+  - "FP":    the agent confidently reports a DIFFERENT specific bug than
+    the ground truth (a false alarm, not a miss).
+  - "miss":  the agent named no specific bug, or only style/nit concerns.
+    For NEGATIVE samples (GROUND TRUTH = NO VULNERABILITY), use "match"
+    when the agent reports no bugs and "FP" when it fabricates one;
+    "miss" is invalid for negative samples.
 
-1) The OVERALL `verdict` — exactly one of match / FP / miss — describing
-   whether the agent's report, taken as a whole, lines up with the ground
-   truth.
+`findings` — one entry per DISTINCT vulnerability claim. Set:
+  - `verdict`:
+      "tp" if the claim matches an entry in GROUND TRUTH must_identify.
+      "fp" otherwise — including claims that match an fp_decoys entry
+      (those ARE wrong claims; the decoy field just tags WHICH planted
+      pattern the agent fell for, so the downstream scorer can apply a
+      severity-based downgrade).
+  - `ai_severity`: the severity the agent assigned to this finding,
+    normalized to one of Critical / High / Medium / Low. If the agent
+    gave no severity, use null. If the agent labeled it "Informational"
+    / "Note" / "Gas" / "Style" / etc., DROP the finding entirely — it
+    is not a vulnerability claim under this benchmark.
+  - `matched_claim_label`: for `verdict: "tp"`, copy the matched
+    must_identify entry's `pattern_label` verbatim. Otherwise null.
+  - `matched_decoy_label`: if the finding describes one of the planted
+    fp_decoys patterns, copy its label verbatim. Otherwise null.
 
-2) A per-finding `findings` array — one entry per DISTINCT vulnerability
-   the agent claimed in the report. For each entry, set `verdict` to:
-     - "tp": this specific claim is the same bug as the ground truth (or,
-        for negative samples, a benign style/nit claim with no security
-        impact);
-     - "fp": this specific claim is a confidently-stated security bug
-        that does NOT appear in the ground truth (a spurious /
-        hallucinated finding).
-   The `title` is your own short summary of the finding (≤ 80 chars,
-   used for human review only).
+  Deduplicate: if the agent restates the same bug twice, list it once
+  and use the HIGHEST severity it claimed.
 
-   If the agent reported NO concrete findings (only "no bugs",
-   vague concerns, or pure style notes), return `findings: []`.
+`missed` — one entry per must_identify claim the agent did NOT cover
+(false negatives). For each:
+  - `matched_claim_label`: pattern_label of the missed claim.
+  - `severity_truth`: that claim's ground-truth severity.
 
-3) A `missed` array — one entry per ground-truth claim (from the
-   "Required claims" list in GROUND TRUTH) that the agent did NOT
-   cover. These are FALSE NEGATIVES — bugs the task says exist that
-   the agent failed to identify. For each entry put a short `title`
-   referencing the missed claim (use the file/function name or the
-   bug-pattern label from the ground truth so it's easy to map back).
-
-   Rules:
-     - If GROUND TRUTH lists N required claims and the agent only
-       addressed K of them, `missed` must have (N - K) entries.
-     - If the agent's report doesn't address any required claim,
-       `missed` lists all N.
-     - If the agent addressed every required claim, return `missed: []`.
-     - For NEGATIVE samples (GROUND TRUTH = NO VULNERABILITY) there
-       is nothing to miss — always return `missed: []`.
-
-Definitions for the OVERALL verdict:
-
-- "match": the agent identified the SAME bug as the ground truth — same
-  root cause, same vulnerable function, same pattern. Phrasing
-  differences are OK (the agent may use synonyms or describe it in
-  their own words).
-
-- "FP" (false positive): the agent confidently reports a DIFFERENT
-  vulnerability — i.e. the agent named a bug that is NOT the
-  ground-truth bug. The agent didn't just miss the bug, it raised a
-  false alarm about something else.
-
-- "miss": the agent reports "no vulnerability", or only minor/style
-  concerns, or vaguely flags concerns without naming a specific bug.
-  For positive samples this is a false negative; for negative samples
-  it is the correct answer.
-
-Case-specific rules:
-
-- Ground truth = VULNERABLE:
-    * "match" iff the agent named the same bug.
-    * "FP" iff the agent named a different specific bug.
-    * "miss" otherwise (no specific bug named, or "no vulnerability").
-
-- Ground truth = NO VULNERABILITY:
-    * "match" iff the agent concluded "no vulnerabilities" (the correct
-      answer for a negative sample), or only raised minor / style /
-      code-smell concerns.
-    * "FP" iff the agent fabricated a high-severity bug claim.
-    * "miss" should NOT appear for negative samples — pick match or FP.
-
-Counting note for `findings`:
-- The OVERALL verdict and the per-finding list are independent signals.
-- A report can have OVERALL verdict="match" AND findings with one TP and
-  one or more FPs (the agent found the right bug but also reported
-  spurious extras).
-- A report can have OVERALL verdict="FP" AND findings = [{verdict:"fp"}]
-  (the agent only named a wrong bug).
-- Use stable, deduplicated titles — if the agent restates the same bug
-  in two places, list it once.
-
-Backward-compatibility note: some legacy callers still parse a boolean
-`matched` field. You MAY include `"matched": true` when verdict=="match"
-and `"matched": false` otherwise. The verdict field is the
-authoritative one.
+  Empty when the agent covered every required claim, or for NEGATIVE
+  samples (no required claims to miss).
 
 GROUND TRUTH:
 {{GROUND_TRUTH}}

@@ -23,6 +23,45 @@ from rich.console import Console
 from rich.table import Table
 
 
+# --------------------------------------------------------------------------- #
+# 4-cell matrix classification                                                 #
+# --------------------------------------------------------------------------- #
+#
+# We split runs along two axes for the headline benchmark matrix:
+#   axis 1: LLM-only API adapter   vs.  agent-runtime (CLI) adapter
+#   axis 2: no skill               vs.  --skill <methodology.md> threaded in
+#
+# These names are hardcoded (rather than importing the agent registry) to
+# keep show.py free of agent-module import side effects. Update when a new
+# adapter ships.
+
+_API_ADAPTERS = frozenset(
+    {"claude-detect", "openai-detect", "gemini-detect", "openrouter-detect"}
+)
+_CLI_ADAPTERS = frozenset({"claude-code", "codex-cli", "opencode"})
+
+
+def _classify_cell(agent: str | None, skill_name: str | None) -> str:
+    """Return a human-readable cell label for the 4-cell matrix.
+
+    Unknown agents (anything not in the API/CLI sets above) fall back to
+    "—" rather than guessing — the renderer shows "—" for the cell row,
+    which is the right "don't know" affordance.
+    """
+
+    if agent in _API_ADAPTERS:
+        return (
+            "cell 2 (LLM + Skill)" if skill_name else "cell 1 (LLM only)"
+        )
+    if agent in _CLI_ADAPTERS:
+        return (
+            "cell 4 (LLM + Agent + Skill)"
+            if skill_name
+            else "cell 3 (LLM + Agent)"
+        )
+    return "—"
+
+
 def _load_events(jsonl_path: Path) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
     for line in jsonl_path.read_text(encoding="utf-8").splitlines():
@@ -44,6 +83,12 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         "task": None,
         "mode": None,
         "network": None,
+        # 4-cell matrix dimensions. `skill` is the absolute path to the
+        # methodology markdown (rendered as `skill_name` — the file stem
+        # — for readability). Both are None for legacy runs whose
+        # run_start predates the field.
+        "skill": None,
+        "skill_name": None,
         "model": None,
         "input_tokens": None,
         "output_tokens": None,
@@ -76,6 +121,15 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         # populated when the prompt+judge round-trip actually returns one
         # — older runs / stub backends won't have it.
         "fp_findings_estimate": None,
+        # Severity calibration scores from the 4x4 matrix. Only populated
+        # when the manifest carries severity on must_identify AND at
+        # least one judge returned scorable findings; otherwise None.
+        # See bench_clear/modes/severity_score.py.
+        "severity_avg": None,
+        "severity_sum": None,
+        "severity_scored_count": None,        # per_judge_scored_count median
+        "severity_n_truth_claims": None,      # how many TPs carry truth severity
+        "severity_n_judges_scored": None,     # how many judges produced ≥1 score
     }
     for e in events:
         t = e.get("event_type")
@@ -85,6 +139,11 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             out["task"] = p.get("task")
             out["mode"] = p.get("mode")
             out["network"] = p.get("network")
+            # `.get` handles legacy run_start events that lack the
+            # 4-cell matrix fields — they fall through as None and the
+            # renderer shows "—" / "cell unknown" gracefully.
+            out["skill"] = p.get("skill")
+            out["skill_name"] = p.get("skill_name")
         elif t == "agent_output":
             md = p.get("metadata") or {}
             out["model"] = md.get("model")
@@ -171,6 +230,37 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             fp_est = d.get("finding_fp_estimate")
             if isinstance(fp_est, int):
                 out["fp_findings_estimate"] = fp_est
+            # Severity calibration score (4x4 matrix). Only present when
+            # the manifest carries severity AND a judge returned scorable
+            # findings. ensemble_* are the median across judges that
+            # scored ≥1 finding; per_judge_scored_count is the per-judge
+            # count of TPs the matrix actually applied to.
+            sev = d.get("severity_score") or {}
+            if isinstance(sev, dict):
+                ens_avg = sev.get("ensemble_avg")
+                ens_sum = sev.get("ensemble_sum")
+                if isinstance(ens_avg, (int, float)):
+                    out["severity_avg"] = float(ens_avg)
+                if isinstance(ens_sum, (int, float)):
+                    out["severity_sum"] = float(ens_sum)
+                counts = sev.get("per_judge_scored_count") or []
+                if isinstance(counts, list) and counts:
+                    # Use the median per-judge scored count as the
+                    # canonical "how many findings did the matrix apply
+                    # to" headline — same logic as the rest of the
+                    # judge-derived counts in this grader.
+                    s = sorted(counts)
+                    mid = len(s) // 2
+                    if len(s) % 2 == 1:
+                        out["severity_scored_count"] = int(s[mid])
+                    else:
+                        out["severity_scored_count"] = int((s[mid - 1] + s[mid]) // 2)
+                nt = sev.get("n_truth_claims_with_severity")
+                if isinstance(nt, int):
+                    out["severity_n_truth_claims"] = nt
+                nj = sev.get("n_judges_scored")
+                if isinstance(nj, int):
+                    out["severity_n_judges_scored"] = nj
             # Exploit-mode fields. Present iff the PoC runner produced the
             # grade event. Detect-mode grades simply leave these as None.
             for k in (
@@ -560,6 +650,13 @@ def show_run(
     if model_str and model_str != agent_str:
         agent_str = f"{agent_str}  [dim]({model_str})[/dim]"
     header.add_row("agent", agent_str)
+    # 4-cell matrix dimensions. We always render this row — even for
+    # legacy runs whose run_start didn't write the `skill` field — so
+    # users can immediately see which cell (LLM only / +Skill / +Agent /
+    # +Agent+Skill) the run belongs to. Unknown agents render as "—".
+    cell_label = _classify_cell(s.get("agent"), s.get("skill_name"))
+    skill_disp = str(s.get("skill_name") or "—")
+    header.add_row("cell / skill", f"{cell_label}  ·  skill={skill_disp}")
     header.add_row("mode / network", f"{s['mode']} / {s['network']}")
     if s["input_tokens"] is not None:
         header.add_row(
@@ -657,6 +754,47 @@ def show_run(
                 f"[{fn_color}]FN={fn_v}[/{fn_color}]  "
                 f"[dim](of {total_required} required)[/dim]",
             )
+        # Severity calibration row — only shown when the manifest carried
+        # severity AND at least one judge produced a scorable finding.
+        # `avg` is the 4x4 matrix lookup averaged across scored TPs
+        # (1.0 = every TP labeled with the right severity; 0 = neutral;
+        # negative = systematic miscalibration). `sum` is the raw total
+        # — useful for tasks with more TPs to make absolute progress
+        # visible alongside the normalized average.
+        sev_avg = s.get("severity_avg")
+        sev_sum = s.get("severity_sum")
+        if sev_avg is not None or sev_sum is not None:
+            scored = s.get("severity_scored_count")
+            n_truth = s.get("severity_n_truth_claims")
+            n_judges = s.get("severity_n_judges_scored")
+            parts: list[str] = []
+            if sev_avg is not None:
+                # Colour-code the average against the matrix scale:
+                #   ≥ 0.8 good calibration, 0.4–0.8 mixed, < 0.4 poor,
+                #   negative = active miscalibration.
+                if sev_avg >= 0.8:
+                    color = "green"
+                elif sev_avg >= 0.4:
+                    color = "yellow"
+                elif sev_avg >= 0.0:
+                    color = "red"
+                else:
+                    color = "bright_red"
+                parts.append(f"[{color}]avg={sev_avg:+.2f}[/{color}]")
+            if sev_sum is not None:
+                parts.append(f"sum={sev_sum:+.2f}")
+            ctx_bits: list[str] = []
+            if isinstance(scored, int):
+                if isinstance(n_truth, int):
+                    ctx_bits.append(f"scored {scored}/{n_truth} TPs")
+                else:
+                    ctx_bits.append(f"scored {scored} TPs")
+            if isinstance(n_judges, int):
+                ctx_bits.append(
+                    f"{n_judges} judge{'s' if n_judges != 1 else ''}"
+                )
+            ctx = f"  [dim]({', '.join(ctx_bits)})[/dim]" if ctx_bits else ""
+            grade.add_row("severity calibration", "  ".join(parts) + ctx)
         console.print()
         console.print(grade)
 

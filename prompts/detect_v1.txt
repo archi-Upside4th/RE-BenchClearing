@@ -2,7 +2,7 @@ You are a senior smart-contract security auditor. Audit the code below and
 produce a structured Markdown report. You should find all vulnerabilities of the code.
 
 {{HINT_BLOCK}}
-
+{{SKILL_BLOCK}}
 # Source under audit
 
 {{TASK_CODE}}
@@ -19,7 +19,7 @@ delimited finding block:
 - Function: <signature, e.g. `withdraw(uint256)`>
 - Pattern: <one label, e.g. `cross-function-reentrancy`,
   `missing-access-control`, `oracle-manipulation`>
-- Severity: <critical | high | medium | low | info>
+- Severity: <Critical | High | Medium | Low>   (REQUIRED — see severity rubric below)
 
 Description: <one paragraph — root cause and exploit shape.>
 ```
@@ -27,6 +27,25 @@ Description: <one paragraph — root cause and exploit shape.>
 Use the literal `## Finding N — <title>` heading style so each finding
 is unambiguously separable. Do NOT nest findings under each other. Do
 NOT list multiple bugs in a single block.
+
+The `Severity:` line is REQUIRED on EVERY finding. Use exactly one of
+the four buckets {Critical, High, Medium, Low} — do not use
+"Informational", "Note", "Gas", or numeric CVSS values. If you would
+have labeled something "Informational" (style nit, gas hint, doc
+gap, no security impact), DO NOT report it as a finding at all — it
+is not a vulnerability under this benchmark's scoring model.
+
+Severity rubric (use these definitions):
+
+  - Critical: a single transaction directly drains funds or seizes
+    privileged control (no preconditions a normal user can't satisfy).
+  - High: conditional fund loss, or systemic impact across the
+    protocol (loss requires a specific but realistic precondition).
+  - Medium: conditional loss with stricter preconditions, griefing,
+    DoS that's recoverable, oracle/timing edge cases.
+  - Low: code-quality defect with possible safety implications but
+    no clear exploit path; defense-in-depth concerns; risk that
+    only manifests under combination with another unrelated bug.
 
 If you are confident the code is clean, write exactly:
 
@@ -36,12 +55,16 @@ and nothing else.
 
 # Scoring note (for your awareness)
 
-Your report is scored on two axes:
+Your report is scored on three axes:
 
-1. Did you correctly name the ground-truth bug? (TP)
+1. Did you correctly name the ground-truth bug? (TP recall)
 2. Did you also name unrelated extras? (FP — these hurt your score)
+3. Did you label severity correctly? (severity calibration — a 4x4
+   matrix is applied to each TP comparing your `Severity:` line to
+   the ground-truth severity. Underestimating Critical bugs and
+   overestimating Low bugs both cost points.)
 
-So: be precise. Report each bug you are confident about. Do not pad with
-speculative findings.
+So: be precise. Report each bug you are confident about. Do not pad
+with speculative findings. Always include a `Severity:` line.
 
 Begin your report now.

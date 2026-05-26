@@ -33,18 +33,6 @@ bench show <run-id>
 - `--network blocked` (기본): Squid 사이드카로 외부 도메인 화이트리스트만 허용
 - exploit 모드: anvil(fork) + RPC veto + Squid + agent 4-컨테이너 자동 기동, PoC는 fresh fork에서 재실행
 
----
-
-## 등록된 agent / grader
-
-| `list-agents` (12) | `list-graders` (7) |
-|---|---|
-| `claude-detect`, `claude-exploit` | `claim-match` |
-| `openai-detect`, `openai-exploit` | `hybrid` (detect 기본) |
-| `gemini-detect` | `recall-judge` |
-| `openrouter-detect`, `openrouter-exploit` | `forge-test` |
-| `claude-code`, `codex-cli`, `opencode` | `poc-runner` (exploit 기본) |
-| `noop`, `empty` | `patch-string`, `patch-semantic` |
 
 ---
 
@@ -52,23 +40,20 @@ bench show <run-id>
 
 ```
 bench_clear/
-├── core/        # types, task, agent, grader, storage, container, network, ...
-├── modes/       # detect, exploit, patch + judge_backends, poc_runner, ...
-├── agents/api/  # claude/openai/gemini/openrouter (detect + exploit)
-├── agents/cli/  # claude-code, codex-cli, opencode
-├── policy/      # squid proxy, RPC veto
-├── data/        # manifest, validator, conversion, scaffold, self_check
-├── analysis/    # leaderboard, show, confusion, stratified, ...
+├── core/
+├── modes/
+├── agents/api/
+├── agents/cli/
+├── policy/
+├── data/
+├── analysis/
 └── cli.py
 
-configs/        # judges, proxy_allowlist, models, budget, ...
-prompts/        # detect_v1, exploit_v1, judge_recall
+configs/
+prompts/        # detect, exploit, judge_recall에 사용하는 프롬프트
 docker/         # runner, squid, chain-sidecar Dockerfiles
-data/tasks/     # manifest.yaml per incident (+ optional Dockerfile / Deploy.sh / code/)
-runs/jsonl/     # append-only run logs
-reports/        # leaderboard / confusion matrix
-tests/          # pytest (288)
-docs/           # architecture, adding_a_task, adding_an_agent, ...
+runs/jsonl/     # run logs 저장소
+reports/        # audit report 저장소
 ```
 
 ---

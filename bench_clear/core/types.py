@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -26,6 +27,12 @@ class RunContext:
     storage: JsonlWriter
     budget: Budget | None = None
     seed: int = 0
+    # Optional path to a SKILL.md audit-methodology markdown.
+    # API adapters concat its contents into the prompt; CLI adapters
+    # mount it into /workspace/skills/SKILL.md and add a "Read SKILL.md
+    # first" line at the top of prompt.txt. None disables both paths
+    # (cells 1 and 3 in the 4-cell evaluation matrix).
+    skill_path: Path | None = None
 
 
 @dataclass(slots=True)

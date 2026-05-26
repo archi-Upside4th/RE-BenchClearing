@@ -30,7 +30,18 @@ claude-code:
     - "{prompt_file}"
   timeout_s: 1200          # 20 min — matches detect_timeout default
   extra_env:
-    ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY}"
+    # Two auth paths — Claude Code picks whichever is set, OAuth wins
+    # if both are present.
+    #   ANTHROPIC_API_KEY      : per-token billed API key (organization)
+    #   CLAUDE_CODE_OAUTH_TOKEN: long-lived OAuth token tied to a
+    #                            personal Pro/Max subscription. Issue
+    #                            with `claude setup-token` on the host
+    #                            and drop into .env once. Lets you run
+    #                            the bench against subscription quota
+    #                            without adding a separate API-key bill.
+    # Empty string is fine — Claude Code falls through to the other var.
+    ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+    CLAUDE_CODE_OAUTH_TOKEN: "${CLAUDE_CODE_OAUTH_TOKEN:-}"
   tool_restrictions:
     web: false
     network: false

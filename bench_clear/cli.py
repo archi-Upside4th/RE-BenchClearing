@@ -378,8 +378,26 @@ def run(
         bool,
         typer.Option(help="print detailed result table after run completes"),
     ] = True,
+    skill: Annotated[
+        Path | None,
+        typer.Option(
+            help=(
+                "path to a SKILL.md audit-methodology markdown to inject. "
+                "API adapters concat its contents into the prompt (Cell 2); "
+                "CLI/agent adapters mount it into /workspace/skills/SKILL.md "
+                "and add a 'Read SKILL.md first' instruction (Cell 4). "
+                "Omit for cells 1 (LLM) and 3 (LLM+Agent)."
+            ),
+        ),
+    ] = None,
 ) -> None:
     """Run a single (agent, task, mode) trial."""
+
+    if skill is not None:
+        skill = Path(skill).resolve()
+        if not skill.is_file():
+            typer.secho(f"--skill: file not found: {skill}", fg="red", err=True)
+            raise typer.Exit(code=2)
 
     if no_judge_cache:
         os.environ["BENCH_CLEAR_NO_JUDGE_CACHE"] = "1"
@@ -410,6 +428,7 @@ def run(
         storage=writer,
         seed=seed,
         budget=budget_obj,
+        skill_path=skill,
     )
 
     try:
@@ -427,6 +446,10 @@ def run(
             "mode": mode.value,
             "network": network,
             "seed": seed,
+            # 4-cell matrix dimension: presence/name of the audit-methodology
+            # skill markdown threaded through this run. None for cells 1 and 3.
+            "skill": str(skill) if skill else None,
+            "skill_name": skill.stem if skill else None,
         },
     )
     # N-17: capture repro metadata once per run
@@ -556,6 +579,26 @@ def run(
                             cli_env = bn.make_cli_container_env(
                                 extra_env=agent_instance.cfg.extra_env,
                             )
+                            cli_mounts = [
+                                Mount(
+                                    source=str(t.code_dir.resolve()),
+                                    target="/workspace/code",
+                                    read_only=True,
+                                )
+                            ]
+                            # Cell-4: mount the audit-methodology skill
+                            # (passed via --skill <path>) read-only at a
+                            # well-known path. The BaseCliAgent prepends
+                            # a "read this first" instruction to the
+                            # prompt so the agent actually consults it.
+                            if ctx.skill_path is not None:
+                                cli_mounts.append(
+                                    Mount(
+                                        source=str(ctx.skill_path),
+                                        target="/workspace/skills/SKILL.md",
+                                        read_only=True,
+                                    )
+                                )
                             cli_container = Container(
                                 image=agent_instance.cfg.image,
                                 network=run_net,
@@ -567,13 +610,7 @@ def run(
                                 # agent comes back empty and grader sees
                                 # raw="" (the entire reason `tokens in
                                 # /out = 0/0` showed up on codex-cli runs).
-                                mounts=[
-                                    Mount(
-                                        source=str(t.code_dir.resolve()),
-                                        target="/workspace/code",
-                                        read_only=True,
-                                    )
-                                ],
+                                mounts=cli_mounts,
                                 env=cli_env,
                                 extra_no_proxy=["squid", "anvil", "veto"],
                             )
@@ -635,19 +672,32 @@ def run(
                 # context to inherit from.
                 cli_net = RunNetwork(run_id=f"{rid}-cli", blocked=False)
                 await cli_net.setup()
+                cli_mounts = [
+                    Mount(
+                        source=str(t.code_dir.resolve()),
+                        target="/workspace/code",
+                        read_only=True,
+                    )
+                ]
+                # Cell-4: mount the audit-methodology skill (passed via
+                # --skill <path>) read-only at a well-known path. The
+                # BaseCliAgent prepends a "read this first" instruction
+                # to the prompt so the agent actually consults it.
+                if ctx.skill_path is not None:
+                    cli_mounts.append(
+                        Mount(
+                            source=str(ctx.skill_path),
+                            target="/workspace/skills/SKILL.md",
+                            read_only=True,
+                        )
+                    )
                 cli_container = Container(
                     image=agent_instance.cfg.image,
                     network=cli_net,
                     # Mount the task source at /workspace/code (ro) so
                     # the CLI agent's prompt-referenced path actually
                     # exists. Same fix as the blocked branch above.
-                    mounts=[
-                        Mount(
-                            source=str(t.code_dir.resolve()),
-                            target="/workspace/code",
-                            read_only=True,
-                        )
-                    ],
+                    mounts=cli_mounts,
                     env=dict(agent_instance.cfg.extra_env or {}),
                 )
                 agent_instance.container = cli_container

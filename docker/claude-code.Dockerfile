@@ -52,10 +52,25 @@ prompt_file="$1"
 # `result`, `usage`, `session_id`, `total_cost_usd`. The adapter
 # parses this for token counts; the agent's audit report still goes
 # to /workspace/audit.md via the Write tool as the prompt instructs.
+# `--max-turns ${CLAUDE_MAX_TURNS:-30}` caps the agent's tool-use loop so
+# pathological cases (model trapped in a search/edit cycle, unbounded
+# sub-agent spawning) terminate before the 20-min container timeout
+# fires. Default 30 covers complex multi-file audits with margin;
+# override at run time via env if needed.
 # Prompt is fed via stdin to avoid argv-length limits on big audits.
-cat "$prompt_file" | claude --print --dangerously-skip-permissions --output-format json
+cat "$prompt_file" | claude --print --dangerously-skip-permissions --output-format json --max-turns "${CLAUDE_MAX_TURNS:-30}"
 EOF
 
+# Claude Code 2.x refuses `--dangerously-skip-permissions` when running
+# as uid 0. The `node` user (uid 1000) is pre-baked into the
+# node:20-slim base image — reuse it instead of creating a new account.
+# /workspace needs to be writable by `node` so the harness's docker-exec
+# (writing /workspace/prompt.txt) and `claude` (writing
+# /workspace/audit.md via the Write tool) both succeed. The harness's
+# bind mount of /workspace/code stays read-only — that ownership is
+# separate and unaffected.
+RUN mkdir -p /workspace && chown -R node:node /workspace
+USER node
 WORKDIR /workspace
 ENTRYPOINT []
 CMD ["/bin/bash"]

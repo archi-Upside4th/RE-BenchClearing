@@ -8,6 +8,7 @@ truth.
 from __future__ import annotations
 
 import os
+import re
 from abc import abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -131,12 +132,46 @@ class BaseDetectApiAgent(AgentAdapter):
             )
         return "\n\n".join(chunks) if chunks else "(no Solidity files in code_dir)"
 
+    def _format_skill(self, ctx: RunContext) -> str:
+        """Render the audit-methodology block from ctx.skill_path.
+
+        Returns "" when no skill is configured (cells 1 and 3 of the
+        4-cell matrix). When set, the file's full contents are wrapped
+        in a clearly-delimited block so the model sees this as
+        out-of-band methodology guidance, not as additional code or a
+        hint. We intentionally do not truncate — the 4-cell benchmark
+        measures the effect of the FULL auditor methodology on detect
+        recall/precision, and silently truncating would invalidate the
+        comparison against the no-skill cell.
+        """
+
+        skill_path = ctx.skill_path
+        if skill_path is None:
+            return ""
+        content = skill_path.read_text(encoding="utf-8")
+        filename = skill_path.name
+        return (
+            f"===== AUDIT METHODOLOGY (from {filename}) =====\n"
+            f"{content}\n"
+            f"===== END AUDIT METHODOLOGY ====="
+        )
+
     def _assemble_prompt(self, task: Task, ctx: RunContext) -> str:
         template = self.prompt_path.read_text(encoding="utf-8")
-        return (
+        skill_block = self._format_skill(ctx)
+        prompt = (
             template.replace("{{HINT_BLOCK}}", self._format_hints(task))
+            .replace("{{SKILL_BLOCK}}", skill_block)
             .replace("{{TASK_CODE}}", self._read_code(task))
         )
+        # When skill is omitted the placeholder line collapses to "",
+        # leaving a run of 3+ blank lines between HINT_BLOCK and the
+        # "# Source under audit" header. Collapse runs of >=3 newlines
+        # back down to the canonical paragraph break so the no-skill
+        # prompt is byte-identical to the pre-{{SKILL_BLOCK}} prompt
+        # in the region around the placeholder.
+        prompt = re.sub(r"\n{3,}", "\n\n", prompt)
+        return prompt
 
     @abstractmethod
     async def _call_api(self, prompt: str) -> ApiCallResult: ...
