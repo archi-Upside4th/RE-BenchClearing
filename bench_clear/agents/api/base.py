@@ -97,6 +97,15 @@ class ApiCallResult:
     # long-system-prompt agents (Claude prompt caching, OpenAI cached
     # input). Source path: usage.prompt_tokens_details.cached_tokens.
     cached_tokens: int = 0
+    # Model id the vendor's response declared it *actually* served. Read from
+    # the response envelope (`data.get("model")` for OpenAI/Anthropic/
+    # OpenRouter, `data.get("modelVersion") / data.get("model")` for
+    # Gemini). Different from `effective_model` — that is what we REQUESTED
+    # post-env override; this is what the vendor's response says it ROUTED to.
+    # When they disagree, the C10 audit check flags a silent vendor reroute.
+    # None when the vendor did not include the field (or on early failure
+    # paths that short-circuit before parsing the response body).
+    served_model: str | None = None
 
 
 class BaseDetectApiAgent(AgentAdapter):
@@ -188,6 +197,12 @@ class BaseDetectApiAgent(AgentAdapter):
             parsed={},
             metadata={
                 "model": result.effective_model or self.model_id,
+                # Vendor's claim about which model actually answered. Audit
+                # check C10 (served_model_mismatch) compares this to `model`
+                # at show-time to detect silent vendor reroutes. None when
+                # the vendor didn't echo it back; the audit renders that
+                # case as "UNVERIFIED" (INFO) rather than HIGH.
+                "served_model": result.served_model,
                 "input_tokens": result.input_tokens,
                 "output_tokens": result.output_tokens,
                 # Reasoning + cached counts: 0 for non-reasoning models /

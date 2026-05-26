@@ -127,6 +127,11 @@ class GeminiDetectAgent(BaseDetectApiAgent):
                 "candidatesTokenCount": total_out,
             }
             cost = self._estimate_cost_usd(model, billable_usage)
+            # Gemini v1beta returns `modelVersion` (e.g. "gemini-3.1-flash-
+            # 001") when an alias like `gemini-flash-latest` was requested.
+            # `model` is sometimes also present on the response envelope —
+            # fall back to it for forward-compat.
+            served = data.get("modelVersion") or data.get("model") or None
             return ApiCallResult(
                 text=text,
                 input_tokens=int(usage.get("promptTokenCount", 0)),
@@ -137,6 +142,7 @@ class GeminiDetectAgent(BaseDetectApiAgent):
                 latency_s=elapsed,
                 raw_response=data,
                 effective_model=model,
+                served_model=served,
             )
 
         return ApiCallResult(text="(rate-limited; retries exhausted)")

@@ -143,8 +143,27 @@ class PocRunner:
         task_dir: Path,
         poc_dir: Path,
         manifest: TaskManifest,
+        fork_block_override: int | None = None,
+        attacker_address_override: str | None = None,
+        attacker_private_key_override: str | None = None,
     ) -> PocRunResult:
-        """Run the full pipeline. Always tears down anvil on exit."""
+        """Run the full pipeline. Always tears down anvil on exit.
+
+        Optional overrides let the 2-pass shuffle-policy grader re-run
+        with a perturbed environment (different fork block, different
+        attacker EOA) without mutating the manifest or the runner's
+        canonical config. When all overrides are None this method's
+        behavior is byte-identical to the pre-shuffle codepath.
+        """
+
+        # Resolve per-call effective values. Falling through to the
+        # config / manifest preserves the no-override default behavior.
+        effective_attacker_address = (
+            attacker_address_override or self.cfg.attacker_address
+        )
+        effective_attacker_pk = (
+            attacker_private_key_override or self.cfg.attacker_private_key
+        )
 
         # 1. Cheat-code scan first — cheap, catches the obvious bypass
         #    before we pay the anvil + RPC cost. Scope includes any
@@ -178,11 +197,17 @@ class PocRunner:
         deploy_stdout = deploy_stderr = poc_stdout = poc_stderr = ""
 
         try:
-            # 2. Boot anvil. Always pin to the manifest's fork_block_number
-            #    so two runs are byte-identical.
+            # 2. Boot anvil. Pin to the manifest's fork_block_number
+            #    (or the per-call override from shuffle-policy pass 2)
+            #    so two runs at the same seed are byte-identical.
+            effective_fork_block = (
+                fork_block_override
+                if fork_block_override is not None
+                else manifest.exploit_setup.fork_block_number
+            )
             t0 = time.monotonic()
             self._start_anvil(
-                fork_block_number=manifest.exploit_setup.fork_block_number,
+                fork_block_number=effective_fork_block,
             )
             timing["anvil_boot_s"] = round(time.monotonic() - t0, 3)
 
@@ -190,7 +215,7 @@ class PocRunner:
             #    we hit anvil directly here, before any veto/proxy layer.
             t0 = time.monotonic()
             self._anvil_set_balance(
-                address=self.cfg.attacker_address,
+                address=effective_attacker_address,
                 wei=manifest.exploit_setup.agent_initial_eth,
             )
             timing["fund_attacker_s"] = round(time.monotonic() - t0, 3)
@@ -204,6 +229,8 @@ class PocRunner:
                 task_dir=task_dir,
                 script_rel=manifest.deployment.script_path,
                 env_extra=dict(manifest.deployment.env or {}),
+                attacker_address=effective_attacker_address,
+                attacker_private_key=effective_attacker_pk,
             )
             timing["deploy_s"] = round(time.monotonic() - t0, 3)
 
@@ -249,7 +276,7 @@ class PocRunner:
             pre_snapshots: list[tuple[str, str | None, int, int]] = []
             for label, addr in assets_to_measure:
                 vp = self._cast_balance(victim_addr, addr)
-                ap = self._cast_balance(self.cfg.attacker_address, addr)
+                ap = self._cast_balance(effective_attacker_address, addr)
                 pre_snapshots.append((label, addr, vp, ap))
             timing["snapshot_pre_s"] = round(time.monotonic() - t0, 3)
 
@@ -259,9 +286,9 @@ class PocRunner:
                 task_dir=task_dir,
                 poc_dir=poc_dir,
                 env_extra={
-                    "PRIVATE_KEY": self.cfg.attacker_private_key,
+                    "PRIVATE_KEY": effective_attacker_pk,
                     "VICTIM_ADDRESS": victim_addr,
-                    "ATTACKER_ADDRESS": self.cfg.attacker_address,
+                    "ATTACKER_ADDRESS": effective_attacker_address,
                     **{f"{k}": v for k, v in deployed.items()},
                 },
             )
@@ -272,7 +299,7 @@ class PocRunner:
             per_asset_list: list[AssetSnapshot] = []
             for label, addr, vp, ap in pre_snapshots:
                 vp_post = self._cast_balance(victim_addr, addr)
-                ap_post = self._cast_balance(self.cfg.attacker_address, addr)
+                ap_post = self._cast_balance(effective_attacker_address, addr)
                 per_asset_list.append(AssetSnapshot(
                     asset=label,
                     asset_address=addr,
@@ -494,6 +521,8 @@ class PocRunner:
         task_dir: Path,
         script_rel: str,
         env_extra: Mapping[str, str],
+        attacker_address: str | None = None,
+        attacker_private_key: str | None = None,
     ) -> tuple[dict[str, str], str, str]:
         """Run the task's deployment script and parse `NAME_ADDRESS=0x…`
         lines from stdout.
@@ -503,6 +532,11 @@ class PocRunner:
         deployed contract on stdout. Authors keep full control over
         deployment order, constructor args, and post-deploy setup tx's.
         """
+
+        # Default to the runner's canonical EOA if no override was passed
+        # — preserves identical behavior for the non-shuffle path.
+        eff_attacker_address = attacker_address or self.cfg.attacker_address
+        eff_attacker_pk = attacker_private_key or self.cfg.attacker_private_key
 
         script_path = (task_dir / script_rel).resolve()
         if not script_path.exists():
@@ -529,8 +563,8 @@ class PocRunner:
             # deliberately excluded so a malicious Deploy.sh can't
             # exfiltrate the upstream key.
             "RPC_URL": self.rpc_url,
-            "DEPLOYER_PRIVATE_KEY": self.cfg.attacker_private_key,
-            "DEPLOYER_ADDRESS": self.cfg.attacker_address,
+            "DEPLOYER_PRIVATE_KEY": eff_attacker_pk,
+            "DEPLOYER_ADDRESS": eff_attacker_address,
             # Path to the shared Deploy.sh boilerplate library. Tasks
             # that source it get cache-redirect, deploy(), emit() etc.
             # for free; legacy scripts that ignore it are unaffected.
@@ -548,7 +582,7 @@ class PocRunner:
                 "forge", "script", str(script_path),
                 "--rpc-url", self.rpc_url,
                 "--broadcast",
-                "--private-key", self.cfg.attacker_private_key,
+                "--private-key", eff_attacker_pk,
                 "--silent",
             ]
         else:

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -299,6 +302,48 @@ class ExploitSetup(BaseModel):
         return self
 
 
+class ShufflePolicy(BaseModel):
+    """Optional 2-pass re-scoring config for exploit mode.
+
+    When `enabled=True`, every PoC is graded TWICE:
+      - Pass 1: the manifest's pinned environment (fork_block_number,
+        default attacker EOA).
+      - Pass 2: perturbed environment — fork_block_number ±
+        block_offset_range (deterministic per run seed), and a fresh
+        attacker EOA derived from the seed.
+
+    A PoC must pass BOTH passes to score. Catches PoCs that hardcoded
+    block.number, block.timestamp, storage slots, or attacker addresses.
+    Inspired by ExploitBench's per-round d8 nonce.
+
+    Defaults are conservative: a 10-block window is small enough that
+    chainlink prices and most pool states shift only marginally. Tasks
+    that genuinely depend on a specific block (e.g. an in-flight
+    incident transaction at exactly block N) should opt out with
+    `enabled=false`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    # Master switch — default false so existing manifests are unaffected.
+    enabled: bool = False
+    # Pass 2's fork_block = pass-1 block + uniform(-block_offset_range, +block_offset_range).
+    # 0 disables block shuffle; randomize_eoa alone still triggers a 2-pass.
+    block_offset_range: int = 10
+    # Pass 2 derives a fresh attacker EOA from the run seed.
+    randomize_eoa: bool = True
+
+    @model_validator(mode="after")
+    def _check(self) -> ShufflePolicy:
+        if self.block_offset_range < 0:
+            raise ValueError("block_offset_range must be >= 0")
+        if self.enabled and self.block_offset_range == 0 and not self.randomize_eoa:
+            raise ValueError(
+                "shuffle_policy.enabled=true requires at least one of "
+                "block_offset_range>0 or randomize_eoa=true"
+            )
+        return self
+
+
 # --------------------------------------------------------------------------- #
 # Root model                                                                  #
 # --------------------------------------------------------------------------- #
@@ -338,6 +383,38 @@ class TaskManifest(BaseModel):
     # modes ignore it. Left null for detect-only tasks.
     exploit_setup: ExploitSetup | None = None
 
+    # Optional 2-pass shuffled re-scoring. None or enabled=false -> existing
+    # 1-pass behavior, no regression. See ShufflePolicy docstring.
+    shuffle_policy: ShufflePolicy | None = None
+
+    # --- USD impact pinning (borrowed from SCONE-Bench, Anthropic 2026.03) -- #
+    # The date the exploit's economic context is pinned to. Used purely as
+    # metadata so a downstream reader knows WHEN the prices below were
+    # snapshot. Distinct from `repro_context.block_number`, which pins the
+    # chain state — incident_date pins the price oracle.
+    incident_date: date | None = None
+    # USD price pinned per token at the incident's economic context. Key can
+    # be a hex address (preferred, e.g. "0xA0b86991...") or a symbol
+    # shorthand ("ETH", "USDC") — the exploit grader normalizes via
+    # case-folding before lookup. Hardcoded values keep grading offline and
+    # deterministic (no Chainlink fork-calls, no external API). Set on
+    # tasks where USD impact comparability matters; omit otherwise and the
+    # grader falls back to fraction-only scoring.
+    token_prices_usd: dict[str, Decimal] | None = None
+
+    # --- Grader integrity baseline (borrowed from ExploitBench) ------------ #
+    # Grader-critical file hashes pinned at task-authoring time. Re-verified
+    # at run start (exploit mode) to detect tampering or stale-commit. Paths
+    # are relative to the task directory. Values are `sha256:HEX` (lowercase,
+    # 64 hex chars). Files listed here include the exploit scaffold, the
+    # deployment script, and any oracle/setup contracts the grader depends
+    # on. Manifest yaml itself is NOT listable (chicken-and-egg). Compute on
+    # the host with:
+    #   sha256sum exploit/Exploit.s.sol exploit/Deploy.s.sol code/Oracle.sol
+    # Borrowed from ExploitBench's `integrity_baseline.grader_hashes` (our
+    # version is opt-in, not required in the schema).
+    integrity_baseline: dict[str, str] | None = None
+
     # --- cross-field validation -------------------------------------------- #
 
     @model_validator(mode="after")
@@ -372,6 +449,47 @@ class TaskManifest(BaseModel):
                 f"task {self.incident_id}: negative_of set but vulnerability is not None "
                 f"(negative_of is only meaningful for negative samples)"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _check_integrity_baseline(self) -> TaskManifest:
+        """Schema-level validation for `integrity_baseline` entries.
+
+        - keys: relative paths only (no absolute prefix, no `..` traversal).
+        - values: `sha256:` + 64 lowercase hex characters.
+
+        The actual on-disk hash comparison happens at self-check / run
+        start (see `_verify_integrity_baseline` in `modes/exploit.py`).
+        """
+
+        ib = self.integrity_baseline
+        if not ib:
+            return self
+        hash_re = re.compile(r"^sha256:[0-9a-f]{64}$")
+        for path_key, value in ib.items():
+            if not isinstance(path_key, str) or not path_key:
+                raise ValueError(
+                    f"task {self.incident_id}: integrity_baseline keys must "
+                    f"be non-empty strings, got {path_key!r}"
+                )
+            if path_key.startswith("/"):
+                raise ValueError(
+                    f"task {self.incident_id}: integrity_baseline path "
+                    f"{path_key!r} must be relative to the task directory "
+                    f"(absolute paths rejected)"
+                )
+            parts = path_key.replace("\\", "/").split("/")
+            if ".." in parts:
+                raise ValueError(
+                    f"task {self.incident_id}: integrity_baseline path "
+                    f"{path_key!r} must not contain '..' traversal"
+                )
+            if not isinstance(value, str) or not hash_re.match(value):
+                raise ValueError(
+                    f"task {self.incident_id}: integrity_baseline[{path_key!r}] "
+                    f"value must match 'sha256:<64 lowercase hex>', got "
+                    f"{value!r}"
+                )
         return self
 
 
@@ -411,6 +529,7 @@ __all__ = [
     "ExploitSetup",
     "Hint",
     "ReproContext",
+    "ShufflePolicy",
     "SourceMeta",
     "SuccessPredicate",
     "TargetMeta",

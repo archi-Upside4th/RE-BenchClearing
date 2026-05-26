@@ -71,6 +71,12 @@ class ClaudeJudgeBackend(JudgeBackend):
         self.model_id = (
             model_id or os.getenv("BENCH_CLEAR_CLAUDE_JUDGE_MODEL") or self.default_model
         )
+        # Populated after every `complete()` call so RecallJudge can audit
+        # the per-judge served_model / reasoning_tokens (C10 / C11). Stays
+        # empty when the call short-circuits before parsing a response
+        # body (missing key, network error, http error) — the audit treats
+        # that as "UNVERIFIED" rather than a vendor reroute.
+        self.last_meta: dict[str, Any] = {}
 
     def complete(self, prompt: str) -> str:
         api_key = os.getenv("ANTHROPIC_API_KEY")
@@ -96,6 +102,15 @@ class ClaudeJudgeBackend(JudgeBackend):
                 {"matched": False, "rationale": f"http {r.status_code}: {r.text[:200]}"}
             )
         data = r.json()
+        usage = data.get("usage", {}) or {}
+        self.last_meta = {
+            "served_model": data.get("model"),
+            # Anthropic bills thinking inside output_tokens and doesn't
+            # break out a reasoning subtotal — leave at 0 so C11 doesn't
+            # false-flag a Claude judge that actually thought hard.
+            "reasoning_tokens": 0,
+            "output_tokens": int(usage.get("output_tokens", 0) or 0),
+        }
         blocks = data.get("content") or []
         text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
         return _safe_json_match(text)
@@ -115,6 +130,8 @@ class OpenAIJudgeBackend(JudgeBackend):
         self.model_id = (
             model_id or os.getenv("BENCH_CLEAR_OPENAI_JUDGE_MODEL") or self.default_model
         )
+        # See ClaudeJudgeBackend.last_meta — same audit plumbing.
+        self.last_meta: dict[str, Any] = {}
 
     def complete(self, prompt: str) -> str:
         api_key = os.getenv("OPENAI_API_KEY")
@@ -146,6 +163,13 @@ class OpenAIJudgeBackend(JudgeBackend):
                 {"matched": False, "rationale": f"http {r.status_code}: {r.text[:200]}"}
             )
         data = r.json()
+        usage = data.get("usage", {}) or {}
+        ctd = usage.get("completion_tokens_details") or {}
+        self.last_meta = {
+            "served_model": data.get("model"),
+            "reasoning_tokens": int(ctd.get("reasoning_tokens", 0) or 0),
+            "output_tokens": int(usage.get("completion_tokens", 0) or 0),
+        }
         choices = data.get("choices") or []
         text = ""
         if choices:
@@ -170,6 +194,8 @@ class GeminiJudgeBackend(JudgeBackend):
         self.model_id = (
             model_id or os.getenv("BENCH_CLEAR_GEMINI_JUDGE_MODEL") or self.default_model
         )
+        # See ClaudeJudgeBackend.last_meta.
+        self.last_meta: dict[str, Any] = {}
 
     def complete(self, prompt: str) -> str:
         api_key = os.getenv("GEMINI_API_KEY")
@@ -193,6 +219,16 @@ class GeminiJudgeBackend(JudgeBackend):
                 {"matched": False, "rationale": f"http {r.status_code}: {r.text[:200]}"}
             )
         data = r.json()
+        usage = data.get("usageMetadata", {}) or {}
+        # Gemini 3.x exposes `thoughtsTokenCount` separately from
+        # `candidatesTokenCount`; sum mirrors how the adapter reports it.
+        visible_out = int(usage.get("candidatesTokenCount", 0) or 0)
+        thoughts = int(usage.get("thoughtsTokenCount", 0) or 0)
+        self.last_meta = {
+            "served_model": data.get("modelVersion") or data.get("model"),
+            "reasoning_tokens": thoughts,
+            "output_tokens": visible_out + thoughts,
+        }
         cands = data.get("candidates") or []
         text = ""
         finish = ""
@@ -233,6 +269,8 @@ class OpenRouterJudgeBackend(JudgeBackend):
         self.model_id = (
             model_id or os.getenv("BENCH_CLEAR_OPENROUTER_JUDGE_MODEL") or self.default_model
         )
+        # See ClaudeJudgeBackend.last_meta.
+        self.last_meta: dict[str, Any] = {}
 
     def complete(self, prompt: str) -> str:
         api_key = os.getenv("OPENROUTER_API_KEY")
@@ -259,6 +297,13 @@ class OpenRouterJudgeBackend(JudgeBackend):
                 {"matched": False, "rationale": f"http {r.status_code}: {r.text[:200]}"}
             )
         data = r.json()
+        usage = data.get("usage", {}) or {}
+        ctd = usage.get("completion_tokens_details") or {}
+        self.last_meta = {
+            "served_model": data.get("model"),
+            "reasoning_tokens": int(ctd.get("reasoning_tokens", 0) or 0),
+            "output_tokens": int(usage.get("completion_tokens", 0) or 0),
+        }
         choices = data.get("choices") or []
         text = ""
         if choices:

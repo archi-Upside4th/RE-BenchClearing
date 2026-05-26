@@ -571,6 +571,21 @@ class RecallJudge(Grader):
             extras["finding_titles"] = findings_titles
         if missed_titles:
             extras["missed_titles"] = missed_titles
+        # Per-judge audit metadata (C10 served_model, C11 reasoning_tokens).
+        # Backends in `bench_clear.modes.judge_backends` set `last_meta` after
+        # parsing the response body; legacy / test backends (e.g. _StubBackend)
+        # may not, so guard with getattr. Cache hits short-circuit the network
+        # call entirely so there's no fresh meta — skip them rather than
+        # surfacing stale data from a previous call.
+        last_meta = getattr(backend, "last_meta", None)
+        if isinstance(last_meta, dict) and last_meta and not cache_hit:
+            served = last_meta.get("served_model")
+            if served is not None:
+                extras["served_model"] = served
+            if "reasoning_tokens" in last_meta:
+                extras["reasoning_tokens"] = last_meta["reasoning_tokens"]
+            if "output_tokens" in last_meta:
+                extras["output_tokens"] = last_meta["output_tokens"]
         # Raw per-finding records (with ai_severity / matched_claim_label /
         # matched_decoy_label) for the severity-score grader. Always
         # forwarded — the scorer no-ops when fields are missing.
@@ -708,6 +723,17 @@ class RecallJudge(Grader):
                 entry["finding_titles"] = extras["finding_titles"]
             if "missed_titles" in extras:
                 entry["missed_titles"] = extras["missed_titles"]
+            # Per-judge audit fields. Carry the requested model id alongside
+            # served / token counts so the audit at show-time can compare
+            # them without parsing the `backend` label string. Only included
+            # when the backend captured a response body (not on cache hits
+            # or auth/network short-circuits).
+            req_model = getattr(backend, "model_id", None)
+            if req_model is not None:
+                entry["model"] = req_model
+            for k in ("served_model", "reasoning_tokens", "output_tokens"):
+                if k in extras:
+                    entry[k] = extras[k]
             # Severity calibration score for this backend. Skip judges that
             # errored out — we don't want their (empty) findings dragging
             # the ensemble average toward zero.

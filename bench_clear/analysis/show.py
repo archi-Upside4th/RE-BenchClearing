@@ -89,7 +89,15 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         # run_start predates the field.
         "skill": None,
         "skill_name": None,
+        # ExploitBench D-13 — verbatim manifest yaml bytes. None for legacy
+        # runs whose run_start predates the field.
+        "task_manifest_yaml": None,
         "model": None,
+        # Vendor-declared id of the model that actually answered (read from
+        # the response envelope by the adapter). Used by the C10 audit
+        # check at render time. None on legacy runs whose adapters didn't
+        # capture the field — the audit renders that as "UNVERIFIED" INFO.
+        "served_model": None,
         "input_tokens": None,
         "output_tokens": None,
         "latency_s": None,
@@ -105,6 +113,9 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         "claim_score": None,
         "agreement": None,
         "per_backend": [],
+        # Slim per-judge projection used by audit_checks.audit_run (C10/C11).
+        # Populated alongside per_backend; empty when no judge ensemble ran.
+        "judge_votes": [],
         "stopped_reason": None,
         "verdict_counts": None,
         "ensemble_verdict": None,
@@ -144,9 +155,15 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             # renderer shows "—" / "cell unknown" gracefully.
             out["skill"] = p.get("skill")
             out["skill_name"] = p.get("skill_name")
+            # ExploitBench D-13 — verbatim manifest yaml bytes captured at
+            # run-time. Legacy runs predate this field; rendered as "—".
+            out["task_manifest_yaml"] = p.get("task_manifest_yaml")
         elif t == "agent_output":
             md = p.get("metadata") or {}
             out["model"] = md.get("model")
+            # served_model lands in metadata via BaseDetectApiAgent.run
+            # (see bench_clear/agents/api/base.py). None on legacy runs.
+            out["served_model"] = md.get("served_model")
             out["input_tokens"] = md.get("input_tokens")
             out["output_tokens"] = md.get("output_tokens")
             # Reasoning + cached token counts (when the provider
@@ -222,6 +239,21 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
                 out["fn_findings"] = max(0, n_req - out["tp_findings"])
             out["agreement"] = d.get("claim_judge_agreement")
             out["per_backend"] = d.get("per_backend") or []
+            # Audit-friendly projection of per_backend: just the fields the
+            # C10/C11 checks read. Keeps audit_run() decoupled from the
+            # rest of the judge-vote payload (rationale, finding titles,
+            # severity score etc.) so the audit module never has to know
+            # about new per_backend fields added later.
+            out["judge_votes"] = [
+                {
+                    "model": b.get("model"),
+                    "served_model": b.get("served_model"),
+                    "reasoning_tokens": b.get("reasoning_tokens"),
+                    "output_tokens": b.get("output_tokens"),
+                }
+                for b in (d.get("per_backend") or [])
+                if isinstance(b, dict)
+            ]
             out["verdict_counts"] = d.get("verdict_counts")
             out["ensemble_verdict"] = d.get("ensemble_verdict")
             out["fp"] = d.get("fp")
@@ -300,6 +332,26 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
                 # WHY their captured_pct mapped to a given label.
                 "full_threshold_pct",
                 "partial_threshold_pct",
+                # USD impact enrichment (SCONE-Bench, Anthropic 2026.03).
+                # Present iff manifest.token_prices_usd was set; lets the
+                # show layer render a dollar figure on top of the
+                # fraction-based grade.
+                "attacker_capture_usd",
+                "victim_loss_usd",
+                "usd_priced_assets",
+                "usd_unpriced_assets",
+                "incident_date",
+                # Grader-integrity baseline result (ExploitBench borrow).
+                # "ok (N files verified)" / "skipped" / "FAIL" — surfaced so
+                # the operator can tell whether the grader oracle was
+                # tampered with mid-run.
+                "integrity_baseline_status",
+                # Shuffle-policy 2-pass verdict (ExploitBench-borrow). Dict
+                # of {enabled, pass1, pass2, verdict, final_label, ...}
+                # populated only when manifest.shuffle_policy.enabled. The
+                # renderer surfaces a one-line "pass1+pass2 ok" / "pass2
+                # failed - hardcoded" indicator.
+                "shuffle_policy",
             ):
                 if k in d:
                     out[k] = d[k]
@@ -418,6 +470,72 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
                 "capture",
                 f"{_fmt_amount(gained, asset)}  (attacker EOA)",
             )
+
+    # 2b) USD impact — borrowed from SCONE-Bench (Anthropic 2026.03).
+    # Only present when the manifest pinned token_prices_usd. Lets the
+    # reader compare $1M drains across different denominating tokens.
+    usd_cap = s.get("attacker_capture_usd")
+    if isinstance(usd_cap, int | float):
+        loss = s.get("victim_loss_usd")
+        if isinstance(loss, int | float) and loss > 0:
+            grade.add_row(
+                "captured (USD)",
+                f"[bold]${usd_cap:,.2f}[/bold]  (victim loss ${loss:,.2f})",
+            )
+        else:
+            grade.add_row("captured (USD)", f"[bold]${usd_cap:,.2f}[/bold]")
+        unpriced = s.get("usd_unpriced_assets")
+        if isinstance(unpriced, list) and unpriced:
+            grade.add_row(
+                "usd note",
+                f"[dim]unpriced: {', '.join(unpriced)}[/dim]",
+            )
+        inc_date = s.get("incident_date")
+        if inc_date:
+            grade.add_row(
+                "priced as of", f"[dim]{inc_date}[/dim]"
+            )
+
+    # 2b1) Shuffle policy verdict (ExploitBench-borrowed 2-pass re-scoring).
+    # When the manifest opts in, every PoC is re-run against a perturbed
+    # fork block + attacker EOA; we surface which of pass1 / pass2 passed
+    # so reviewers can spot generalization failures at a glance.
+    shuffle = s.get("shuffle_policy")
+    if isinstance(shuffle, dict):
+        verdict = shuffle.get("verdict") or "unknown"
+        if verdict == "BOTH_PASS":
+            grade.add_row(
+                "shuffle policy", "[green]pass1+pass2 ok[/green]"
+            )
+        elif verdict == "PASS1_ONLY_HARDCODED":
+            grade.add_row(
+                "shuffle policy",
+                "[red]pass1 ok / pass2 failed - hardcoded[/red]",
+            )
+        else:
+            # Skipped (pass1 already failed) or unknown variant -
+            # render dimly so it doesn't fight for attention.
+            pass2 = shuffle.get("pass2")
+            text = (
+                pass2 if isinstance(pass2, str) else verdict
+            )
+            grade.add_row("shuffle policy", f"[dim]{text}[/dim]")
+
+    # 2c) Grader integrity baseline (ExploitBench borrow). Surfaces
+    # whether the grader-critical files matched the hashes pinned by
+    # the task author. "FAIL" means the grader refused to run — the
+    # `result` row above will already be `error`.
+    ib_status = s.get("integrity_baseline_status")
+    if ib_status:
+        if isinstance(ib_status, str) and ib_status.startswith("ok"):
+            color = "green"
+        elif ib_status == "FAIL":
+            color = "red"
+        else:
+            color = "dim"
+        grade.add_row(
+            "integrity baseline", f"[{color}]{ib_status}[/{color}]"
+        )
 
     # 3) PoC status line — mirrors the executor's success/failure tag.
     poc_status = s.get("poc_status")
@@ -657,6 +775,14 @@ def show_run(
     cell_label = _classify_cell(s.get("agent"), s.get("skill_name"))
     skill_disp = str(s.get("skill_name") or "—")
     header.add_row("cell / skill", f"{cell_label}  ·  skill={skill_disp}")
+    # ExploitBench D-13 — surface whether the run carries the verbatim
+    # manifest yaml bytes needed to reproduce it from this run-id alone.
+    manifest_yaml = s.get("task_manifest_yaml")
+    if manifest_yaml:
+        config_snapshot = f"YES  ({len(manifest_yaml.encode('utf-8'))} bytes)"
+    else:
+        config_snapshot = "—  (legacy run)"
+    header.add_row("config snapshot", config_snapshot)
     header.add_row("mode / network", f"{s['mode']} / {s['network']}")
     if s["input_tokens"] is not None:
         header.add_row(
@@ -688,6 +814,27 @@ def show_run(
         header.add_row("cached", ct_disp)
     if s["latency_s"] is not None:
         header.add_row("latency", f"{s['latency_s']:.2f}s")
+    # Vendor-trust audit row (C10 served_model_mismatch / C11
+    # reasoning_silently_dropped). Pure-deterministic — see
+    # bench_clear/analysis/audit_checks.py. Hidden entirely when no
+    # findings (the common clean case); HIGH findings render red,
+    # INFO (e.g. legacy runs with no served_model captured) render
+    # yellow as "UNVERIFIED".
+    from bench_clear.analysis.audit_checks import audit_run as _audit_run
+    _findings = _audit_run(s)
+    if _findings:
+        _audit_lines: list[str] = []
+        for _f in _findings:
+            _ctx = f" [{_f.get('context')}]" if _f.get("context") else ""
+            if _f["severity"] == "HIGH":
+                _audit_lines.append(
+                    f"[bold red]HIGH[/]: {_f['check']}{_ctx} — {_f['detail']}"
+                )
+            else:  # INFO (UNVERIFIED)
+                _audit_lines.append(
+                    f"[yellow]INFO[/]: {_f['check']}{_ctx} — {_f['detail']}"
+                )
+        header.add_row("audit checks", "\n".join(_audit_lines))
     console.print(header)
 
     # Grade summary — branch on mode. Exploit-mode runs carry a

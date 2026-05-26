@@ -104,6 +104,11 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
             usage = data.get("usage", {}) or {}
             ctd = usage.get("completion_tokens_details") or {}
             ptd = usage.get("prompt_tokens_details") or {}
+            # OpenAI chat/completions echoes the resolved snapshot id in
+            # `model` (often a dated suffix like "gpt-5.5-2026-04-24" for
+            # the family alias we requested). C10 substring match accepts
+            # that as a non-mismatch.
+            served = data.get("model") or None
             return ApiCallResult(
                 text=text,
                 input_tokens=int(usage.get("prompt_tokens", 0)),
@@ -115,6 +120,7 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
                 latency_s=elapsed,
                 raw_response=data,
                 effective_model=model,
+                served_model=served,
             )
 
         return ApiCallResult(

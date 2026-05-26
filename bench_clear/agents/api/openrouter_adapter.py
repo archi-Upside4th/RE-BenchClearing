@@ -93,6 +93,11 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
             usage = data.get("usage", {}) or {}
             ctd = usage.get("completion_tokens_details") or {}
             ptd = usage.get("prompt_tokens_details") or {}
+            # OpenRouter returns the resolved upstream id in `model` (e.g.
+            # we ask for "openai/gpt-oss-120b:free" and the response says
+            # "openai/gpt-oss-120b" — substring-matched as a non-mismatch
+            # by the C10 check).
+            served = data.get("model") or None
             return ApiCallResult(
                 text=text,
                 input_tokens=int(usage.get("prompt_tokens", 0)),
@@ -105,6 +110,7 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
                 latency_s=elapsed,
                 raw_response=data,
                 effective_model=model,
+                served_model=served,
             )
 
         return ApiCallResult(text="(rate-limited; retries exhausted)", effective_model=model)

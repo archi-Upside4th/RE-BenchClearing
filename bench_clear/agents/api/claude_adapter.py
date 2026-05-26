@@ -97,6 +97,10 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
             data = r.json()
             text = self._extract_text(data)
             usage = data.get("usage", {}) or {}
+            # Anthropic Messages API echoes `model` on every response. Used
+            # by audit check C10 to detect silent reroutes (e.g. a sonnet
+            # request quota-fell-through to haiku).
+            served = data.get("model") or None
             return ApiCallResult(
                 text=text,
                 input_tokens=int(usage.get("input_tokens", 0)),
@@ -108,6 +112,7 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
                 latency_s=elapsed,
                 raw_response=data,
                 effective_model=model,
+                served_model=served,
             )
 
         return ApiCallResult(

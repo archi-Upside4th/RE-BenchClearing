@@ -245,6 +245,7 @@ def _build_detect_grader(
     *,
     judge: str,
     ensemble: str,
+    seed: int = 0,
 ):
     """Construct a grader, injecting the right judge backend for detect mode.
 
@@ -320,6 +321,13 @@ def _build_detect_grader(
         raise typer.BadParameter(
             f"unknown judge mode {judge!r} — expected multi-vendor / stub / claim-only"
         )
+
+    # PoC-runner grader needs the run seed for the shuffle-policy 2-pass
+    # path (pass-2 perturbations are deterministic per seed). Passing
+    # seed=0 by default preserves the historical no-shuffle behavior;
+    # the shuffle codepath only activates when the manifest opts in.
+    if grader_name == "poc-runner":
+        return grader_cls(seed=seed)
 
     # All other graders take no args.
     return grader_cls()
@@ -436,6 +444,17 @@ def run(
         raise typer.Exit(code=2) from e
 
     t = Task.from_dir(task)
+    # Resolve the manifest path with the same logic as Task.from_dir so the
+    # snapshot bytes always match what was actually loaded.
+    _task_arg = Path(task).resolve()
+    manifest_path = _task_arg if _task_arg.is_file() else _task_arg / "manifest.yaml"
+    try:
+        manifest_yaml: str | None = manifest_path.read_text(encoding="utf-8")
+    except Exception as e:
+        logging.getLogger(__name__).warning(
+            "could not read manifest for config_snapshot: %s", e
+        )
+        manifest_yaml = None
     writer.write_event(
         "run_start",
         {
@@ -448,6 +467,9 @@ def run(
             # skill markdown threaded through this run. None for cells 1 and 3.
             "skill": str(skill) if skill else None,
             "skill_name": skill.stem if skill else None,
+            # ExploitBench D-13 — verbatim manifest yaml bytes for full
+            # reproducibility from this run-id alone. None if read failed.
+            "task_manifest_yaml": manifest_yaml,
         },
     )
     # N-17: capture repro metadata once per run
@@ -760,7 +782,8 @@ def run(
             # unwrap the enum here.
             judge_str = judge.value if isinstance(judge, JudgeMode) else judge
             grader_instance = _build_detect_grader(
-                grader_cls, grader_name, judge=judge_str, ensemble=judge_ensemble
+                grader_cls, grader_name,
+                judge=judge_str, ensemble=judge_ensemble, seed=seed,
             )
             grade_result = grader_instance.grade(t, output)
             writer.write_event(

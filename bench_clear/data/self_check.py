@@ -20,6 +20,7 @@ checks (schema, substring policy) without a full Foundry install.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -298,6 +299,127 @@ def _check_forge_script_exists(task: Task) -> CheckResult:
     )
 
 
+def _check_token_prices_usd(task: Task) -> CheckResult:
+    """Sanity-check the manifest's pinned USD prices (SCONE-Bench borrow).
+
+    Flags two classes of authoring mistakes that would silently mis-grade:
+
+      - Implausibly large prices (>$1M per token) — almost always a
+        decimal-shift typo (e.g. pasting "$3500000000000000000000" for
+        ETH at $3500 because the value came out of a balance lookup
+        already in wei).
+      - Prices set but no `incident_date` — orphan data; downstream
+        analysis can't pin the economic context to a moment in time.
+
+    SKIP when the manifest doesn't pin any prices (the new fields are
+    optional, so legacy manifests trivially pass this check).
+    """
+
+    prices = task.manifest.token_prices_usd
+    if not prices:
+        return CheckResult(
+            name="token-prices-usd",
+            status="skip",
+            detail="no token_prices_usd in manifest (optional)",
+        )
+
+    problems: list[str] = []
+    for sym, price in prices.items():
+        # Pydantic coerces YAML numerics to Decimal; defensive cast for
+        # the rare case an author passes through a float literal.
+        try:
+            p = float(price)
+        except (TypeError, ValueError):
+            problems.append(f"{sym}={price!r} unparseable")
+            continue
+        if p <= 0:
+            problems.append(f"{sym}=${p} must be > 0")
+        elif p > 1_000_000:
+            # $1M/token sanity bound. Real assets that legitimately trade
+            # above this (WBTC was ~$100k in late 2025) stay well under;
+            # anything higher is almost certainly a wei/decimals mix-up.
+            problems.append(
+                f"{sym}=${p:,.2f} exceeds $1M/token sanity bound "
+                f"(likely wei/decimals confusion)"
+            )
+
+    if problems:
+        return CheckResult(
+            name="token-prices-usd",
+            status="fail",
+            detail="; ".join(problems),
+        )
+
+    if task.manifest.incident_date is None:
+        return CheckResult(
+            name="token-prices-usd",
+            status="warn",
+            detail=(
+                f"{len(prices)} price(s) pinned but incident_date is unset "
+                "— add incident_date so downstream readers know when these "
+                "prices were snapshot"
+            ),
+        )
+
+    return CheckResult(
+        name="token-prices-usd",
+        status="pass",
+        detail=f"{len(prices)} price(s) pinned as of {task.manifest.incident_date}",
+    )
+
+
+def _check_integrity_baseline(task: Task) -> CheckResult:
+    """Verify each manifest-pinned sha256 matches the actual file on disk.
+
+    Borrowed from ExploitBench's `integrity_baseline.grader_hashes`:
+    task authors pin sha256 of grader-critical files; the harness
+    re-verifies at run start (see `modes/exploit.py`) and refuses to
+    grade on drift. This author-side check catches the same drift
+    while still on the workstation.
+
+    Fails on missing file or hash drift; skips when the baseline is
+    unset (opt-in feature).
+    """
+
+    baseline = task.manifest.integrity_baseline
+    if not baseline:
+        return CheckResult(
+            name="integrity-baseline",
+            status="skip",
+            detail="no integrity_baseline pinned in manifest",
+        )
+    mismatches: list[str] = []
+    missing: list[str] = []
+    for rel_path, expected in baseline.items():
+        f = task.task_dir / rel_path
+        if not f.exists():
+            missing.append(rel_path)
+            continue
+        actual = "sha256:" + hashlib.sha256(f.read_bytes()).hexdigest()
+        if actual != expected:
+            mismatches.append(
+                f"{rel_path}: expected {expected[:18]}…, got {actual[:18]}…"
+            )
+    parts: list[str] = []
+    if missing:
+        parts.append(f"missing files: {missing}")
+    if mismatches:
+        parts.append(
+            "hash drift:\n          " + "\n          ".join(mismatches)
+        )
+    if parts:
+        return CheckResult(
+            name="integrity-baseline",
+            status="fail",
+            detail="; ".join(parts),
+        )
+    return CheckResult(
+        name="integrity-baseline",
+        status="pass",
+        detail=f"{len(baseline)} grader-critical files verified",
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Top-level driver                                                             #
 # --------------------------------------------------------------------------- #
@@ -331,12 +453,14 @@ def self_check(
     # detect-mode checks (always — every task ships some kind of must_identify)
     report.results.append(_check_code_dir(task))
     report.results.append(_check_forge_build(task))
+    report.results.append(_check_integrity_baseline(task))
     if EvalMode.DETECT in modes:
         report.results.append(_check_claim_match_gold(task))
 
     if EvalMode.EXPLOIT in modes:
         report.results.append(_check_deployment_present(task))
         report.results.append(_check_forge_script_exists(task))
+        report.results.append(_check_token_prices_usd(task))
         report.results.append(_check_reference_exploit(task))
 
     return report
