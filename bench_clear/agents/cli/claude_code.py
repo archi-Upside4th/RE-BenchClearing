@@ -101,6 +101,26 @@ class ClaudeCodeAgent(BaseCliAgent):
         # post-mortem.
         return {"stdout_tail": stdout[-500:]}
 
+    def _model_name(self) -> str | None:
+        """Resolve the model the headless `claude --print` will use.
+
+        Claude Code honors `$ANTHROPIC_MODEL` from the container env
+        (passed through via `configs/cli_agents.yaml::claude-code::extra_env`).
+        When the env is set to an alias like `opus`/`sonnet`/`haiku`
+        or to a specific snapshot id, return it so the show table
+        renders `claude-code (opus)` next to the agent name — matching
+        the API-adapter and codex-cli convention.
+
+        When the env is empty / unset, Claude Code falls back to its
+        own default (whatever the OAuth subscription serves, usually
+        Sonnet). We return None in that case so show.py just prints
+        the bare agent name; the served-model audit check (C10) will
+        still flag any silent vendor reroute at render time.
+        """
+
+        env_model = self._resolved_extra_env.get("ANTHROPIC_MODEL", "").strip()
+        return env_model or None
+
     def _extract_usage(self, stdout: str, stderr: str) -> dict[str, int]:
         """Parse `claude --print --output-format stream-json`'s NDJSON stream.
 
