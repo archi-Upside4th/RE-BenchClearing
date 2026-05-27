@@ -281,13 +281,29 @@ class LiveDashboard:
         # phase history) gets nuked by Live.stop() above. Without this
         # repaint the user only sees the post-run grade table — losing
         # the entire investigation transcript they were just watching.
-        # Renders the current Layout once with the regular Console so it
-        # lands in scrollback and stays readable. Skipped silently when
-        # the console doesn't support full rendering (file=StringIO test
-        # fixtures, non-TTY pipelines).
+        #
+        # Printing the whole `Layout` object turns out to render to a
+        # zero-height block in scrollback (Layout is sized to fill a
+        # known viewport during Live updates; standalone it collapses).
+        # Render each Panel separately — each picks its own height from
+        # its content and lands as a normal scrollable block.
         try:
             if exc_type is None and self._console.is_terminal:
-                self._console.print(self._layout)
+                from rich.columns import Columns
+
+                self._console.print(self._render_header())
+                # The three top panels were a single row in the live
+                # layout. Re-create that with Columns so the post-run
+                # snapshot has the same shape as what the user just saw.
+                self._console.print(Columns(
+                    [self._render_phase(),
+                     self._render_tokens(),
+                     self._render_judges()],
+                    equal=True,
+                    expand=True,
+                ))
+                self._console.print(self._render_actions())
+                self._console.print(self._render_status())
         except Exception:  # noqa: BLE001
             pass
 
