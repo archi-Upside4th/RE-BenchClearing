@@ -501,6 +501,29 @@ def run(
             judge_ensemble=judge_ensemble, seed=seed,
             dashboard=_dashboard,
         )
+        # Run is over but DON'T tear down the dashboard yet — block
+        # for the user to read the final state. Without this gate the
+        # screen flickers from the live frame straight to the restored
+        # main buffer and the user never sees the completed dashboard.
+        # `wait_for_dismiss()` auto-skips on non-TTY stdin (CI / piped).
+        if _dashboard is not None:
+            label = (summary or {}).get("grade_label")
+            score = (summary or {}).get("grade_score")
+            if label is not None and score is not None:
+                done_msg = (
+                    f"done — {label} (score={score:.3f}) · "
+                    "press Enter or Esc to close"
+                )
+            else:
+                done_msg = "done — press Enter or Esc to close"
+            _dashboard.set_phase("done", "")
+            try:
+                _dashboard.wait_for_dismiss(message=done_msg)
+            except KeyboardInterrupt:
+                # User hit Ctrl-C while staring at the dashboard.
+                # Fall through so the dashboard tears down cleanly and
+                # the post-run summary still prints below.
+                pass
     # Dashboard has restored the main terminal buffer at this point.
     # Print the final summary + optional result table here so it stays
     # in scrollback.

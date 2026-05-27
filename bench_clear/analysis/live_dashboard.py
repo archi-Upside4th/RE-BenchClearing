@@ -368,6 +368,67 @@ class LiveDashboard:
             self._state.status_line = message[:200]
         self._refresh()
 
+    # ----- run-completion gate ------------------------------------------ #
+
+    def wait_for_dismiss(
+        self,
+        *,
+        message: str = "Press Enter or Esc to close",
+    ) -> None:
+        """Block until the user presses Enter or Esc.
+
+        Called by `bench run` AFTER the run completes but BEFORE the
+        dashboard's alternate-screen scope exits. Without this gate the
+        terminal flicked from the live frame straight to the restored
+        main buffer — the user never got to read the final state.
+
+        Behavior:
+          - Updates the status panel with the prompt + repaints.
+          - Reads stdin in raw mode, byte-by-byte, until Enter (\\n or
+            \\r), Esc (\\x1b), Ctrl-C (\\x03), or EOF.
+          - Restores terminal mode unconditionally on exit (finally
+            block) so a thrown KeyboardInterrupt doesn't leave the
+            terminal raw.
+          - Auto-skips when stdin is not a TTY (CI, piped, redirected)
+            — no point blocking forever on input that can't come.
+
+        Idempotent: calling twice just repaints + waits again.
+        """
+
+        import sys
+
+        if not sys.stdin.isatty():
+            return  # no human at the keyboard — don't hang
+        self.set_status(message)
+
+        try:
+            import termios
+            import tty
+        except ImportError:  # pragma: no cover — windows fallback
+            # No termios on Windows. Fall back to a blocking input() —
+            # only Enter dismisses there; Esc-alone needs msvcrt.
+            try:
+                input()
+            except (EOFError, KeyboardInterrupt):
+                pass
+            return
+
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        try:
+            tty.setraw(fd)
+            while True:
+                ch = sys.stdin.read(1)
+                if not ch:  # EOF
+                    return
+                if ch in ("\r", "\n", "\x1b"):  # Enter (CR/LF) or Esc
+                    return
+                if ch == "\x03":  # Ctrl-C — let the caller see KeyboardInterrupt
+                    raise KeyboardInterrupt
+                # Any other key: ignore + keep waiting.
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
     # ----- JSONL hook ---------------------------------------------------- #
 
     def on_event(self, event_type: str, payload: dict[str, Any]) -> None:
