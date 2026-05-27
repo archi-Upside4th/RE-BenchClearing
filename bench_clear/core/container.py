@@ -221,6 +221,93 @@ class Container:
         out = res.output.decode("utf-8", errors="replace") if res.output else ""
         return ExecResult(exit_code=res.exit_code, output=out)
 
+    async def run_streaming(
+        self,
+        cmd: list[str],
+        *,
+        timeout: int,
+        on_stdout_line: Any = None,
+    ) -> ContainerResult:
+        """Like `run()`, but invokes `on_stdout_line(line)` for each stdout
+        line as it's produced (instead of after exec exits).
+
+        Used by the live-dashboard path so the dashboard can advance
+        per-tool-use as the CLI agent streams stream-json / NDJSON.
+        When `on_stdout_line` is None, behavior is byte-identical to
+        `run()` — same return shape, same timeout semantics, same
+        timed_out flag. Stderr is collected separately and returned in
+        the final ContainerResult; only stdout streams to the callback
+        because that's where the structured event stream lives.
+
+        Implementation note: docker-py's `exec_run(stream=True)` returns
+        a generator that does NOT separate stdout / stderr (demux=True
+        + stream=True yields raw frames you'd have to parse the Docker
+        multiplex protocol on). We instead use the low-level client's
+        `exec_create` + `exec_start(stream=True, demux=True)` which
+        gives clean (stdout_chunk, stderr_chunk) tuples. The whole
+        streaming side runs in a worker thread to keep the asyncio
+        event loop alive for `update_judge` / `set_phase` calls.
+        """
+
+        await self._ensure_created()
+        loop = asyncio.get_running_loop()
+        client_api = self._client.api  # low-level docker API
+
+        def _stream() -> tuple[int, str, str]:
+            exec_id = client_api.exec_create(
+                self._container.id, cmd=cmd, stdout=True, stderr=True, tty=False,
+            )["Id"]
+            stream = client_api.exec_start(exec_id, stream=True, demux=True)
+            stdout_buf: list[str] = []
+            stderr_buf: list[str] = []
+            line_carry = ""
+            try:
+                for frame in stream:
+                    # `demux=True` yields a (stdout_bytes, stderr_bytes)
+                    # tuple per frame; either side can be None.
+                    out_b, err_b = frame if isinstance(frame, tuple) else (frame, None)
+                    if err_b:
+                        stderr_buf.append(err_b.decode("utf-8", errors="replace"))
+                    if not out_b:
+                        continue
+                    chunk = out_b.decode("utf-8", errors="replace")
+                    stdout_buf.append(chunk)
+                    if on_stdout_line is None:
+                        continue
+                    # Split on newlines, carrying the partial tail to the
+                    # next chunk so a half-arrived stream-json line isn't
+                    # handed to the callback as two broken halves.
+                    line_carry += chunk
+                    while "\n" in line_carry:
+                        line, line_carry = line_carry.split("\n", 1)
+                        if line:
+                            try:
+                                on_stdout_line(line)
+                            except Exception:  # noqa: BLE001 — UI hiccups must not abort the agent
+                                pass
+            finally:
+                # Flush any final line that wasn't newline-terminated.
+                if on_stdout_line is not None and line_carry.strip():
+                    try:
+                        on_stdout_line(line_carry)
+                    except Exception:  # noqa: BLE001
+                        pass
+            info = client_api.exec_inspect(exec_id)
+            rc = int(info.get("ExitCode") or 0)
+            return rc, "".join(stdout_buf), "".join(stderr_buf)
+
+        try:
+            rc, stdout, stderr = await asyncio.wait_for(
+                loop.run_in_executor(None, _stream), timeout=timeout
+            )
+            return ContainerResult(
+                exit_code=rc, stdout=stdout, stderr=stderr, timed_out=False
+            )
+        except TimeoutError:
+            return ContainerResult(
+                exit_code=-1, stdout="", stderr="timed out", timed_out=True
+            )
+
     async def cleanup(self) -> None:
         if self._container is not None:
             # Graceful stop first (SIGTERM, 10s wait) so the agent can

@@ -24,6 +24,21 @@ from bench_clear.core.agent import agent_registry
 from bench_clear.core.task import Task
 from bench_clear.core.types import EvalMode, RunContext, UnsupportedModeError
 
+# Tool-name normalization for the codex `item.*` stream. Codex emits
+# items like "shell_call", "file_edit", "file_read" — we map them to
+# the same short labels the claude-code adapter uses so the dashboard's
+# recent-actions log reads the same across vendors.
+_CODEX_ITEM_LABEL: dict[str, str] = {
+    "shell_call":     "Bash",
+    "command_exec":   "Bash",
+    "file_edit":      "Edit",
+    "file_write":     "Write",
+    "file_read":      "Read",
+    "file_create":    "Write",
+    "patch_apply":    "Edit",
+    "search":         "Grep",
+}
+
 
 @agent_registry.register
 class CodexCliAgent(BaseCliAgent):
@@ -155,3 +170,74 @@ class CodexCliAgent(BaseCliAgent):
             "reasoning_tokens": reasoning,
             "cached_tokens": int(last_usage.get("cached_input_tokens") or 0),
         }
+
+    def _parse_stream_event(self, line: str) -> dict[str, Any] | None:
+        """Translate one NDJSON line from `codex exec --json` into a
+        dashboard-friendly action record.
+
+        Returns one of `{"kind": "tool_use", ...}`, `{"kind": "turn"}`,
+        `{"kind": "tokens", ...}`, or None for events we don't visualize.
+
+        Codex schema (per `codex exec --json` docs):
+          {"type":"turn.started", ...}
+          {"type":"item.created","item":{"type":"shell_call",
+              "command":"forge build", ...}}
+          {"type":"item.completed", ...}
+          {"type":"turn.completed","usage":{"input_tokens":...,
+              "output_tokens":...,"reasoning_output_tokens":...,
+              "cached_input_tokens":...}}
+        """
+
+        try:
+            ev = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(ev, dict):
+            return None
+        etype = ev.get("type")
+        if etype == "turn.started":
+            return {"kind": "turn"}
+        if etype in ("item.created", "item.started"):
+            item = ev.get("item") if isinstance(ev, dict) else None
+            if not isinstance(item, dict):
+                return None
+            it_type = str(item.get("type") or "")
+            tool = _CODEX_ITEM_LABEL.get(it_type, it_type or "?")
+            summary = _summarize_codex_item(it_type, item)
+            return {"kind": "tool_use", "tool": tool, "summary": summary}
+        if etype == "turn.completed":
+            usage = ev.get("usage") if isinstance(ev, dict) else None
+            if not isinstance(usage, dict) or not usage:
+                return None
+            visible = int(usage.get("output_tokens") or 0)
+            reasoning = int(usage.get("reasoning_output_tokens") or 0)
+            return {
+                "kind": "tokens",
+                "input": int(usage.get("input_tokens") or 0),
+                "output": visible + reasoning,
+                "cached": int(usage.get("cached_input_tokens") or 0),
+            }
+        return None
+
+
+def _summarize_codex_item(it_type: str, item: dict[str, Any]) -> str:
+    """One-line summary for the codex `item.*` event. Mirrors the
+    claude-code adapter's `_summarize_tool_input` so the dashboard
+    log reads symmetric across both vendors."""
+
+    if it_type in ("shell_call", "command_exec"):
+        cmd = item.get("command") or item.get("argv") or ""
+        if isinstance(cmd, list):
+            cmd = " ".join(str(c) for c in cmd)
+        return str(cmd).splitlines()[0][:100] if cmd else ""
+    if it_type in ("file_edit", "file_write", "file_create", "patch_apply"):
+        path = item.get("path") or item.get("file_path") or ""
+        return str(path)[:100]
+    if it_type == "file_read":
+        return str(item.get("path") or item.get("file_path") or "")[:100]
+    if it_type == "search":
+        return str(item.get("pattern") or item.get("query") or "")[:100]
+    try:
+        return json.dumps(item, ensure_ascii=False)[:100]
+    except (TypeError, ValueError):
+        return ""

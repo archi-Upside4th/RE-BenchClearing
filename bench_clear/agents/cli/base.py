@@ -232,7 +232,62 @@ class BaseCliAgent(AgentAdapter):
         await self.container.exec(["bash", "-lc", f"cat > {prompt_path} <<'EOF'\n{prompt}\nEOF"])
 
         cmd = [c.replace("{prompt_file}", prompt_path) for c in self.cfg.invocation]
-        result = await self.container.run(cmd, timeout=self.cfg.timeout_s)
+
+        # Live-dashboard path: parse each NDJSON line as it arrives so
+        # the dashboard can show the agent's tool-use progress in
+        # real time. When `ctx.dashboard is None` (CI / --no-live /
+        # tests), we fall through to the legacy blocking `container.run`
+        # path so behavior is byte-identical to before this feature
+        # landed — same return shape, same usage parsing, same files.
+        dashboard = getattr(ctx, "dashboard", None)
+        parse_stream = getattr(self, "_parse_stream_event", None)
+        if dashboard is not None and callable(parse_stream):
+            turn_counter = {"n": 0}
+
+            def _on_line(line: str) -> None:
+                try:
+                    ev = parse_stream(line)
+                except Exception:  # noqa: BLE001
+                    return
+                if not ev:
+                    return
+                kind = ev.get("kind")
+                if kind == "tool_use":
+                    dashboard.log_action(
+                        tool=str(ev.get("tool") or "?"),
+                        summary=str(ev.get("summary") or ""),
+                    )
+                    # An assistant message with a tool_use block is
+                    # also a "turn" by Claude Code's accounting; bump
+                    # the counter so the phase panel ticks forward
+                    # even when only tool_use is emitted.
+                    turn_counter["n"] += 1
+                    dashboard.set_turn(turn_counter["n"])
+                elif kind == "turn":
+                    turn_counter["n"] += 1
+                    dashboard.set_turn(turn_counter["n"])
+                elif kind == "tokens":
+                    # The terminal `result`/`turn.completed` event carries
+                    # CUMULATIVE totals. update_tokens is additive, so we
+                    # set the deltas relative to whatever has already been
+                    # streamed (currently nothing for CLI agents — they
+                    # only emit the terminal event with totals). Pass the
+                    # cumulative numbers; the dashboard's _on_event hook
+                    # for agent_output later uses max(), preventing
+                    # double-counting.
+                    dashboard.update_tokens(
+                        input=int(ev.get("input") or 0),
+                        output=int(ev.get("output") or 0),
+                        cached=int(ev.get("cached") or 0),
+                    )
+            # Surface a sensible default phase / status so the dashboard
+            # doesn't sit on "setup" while the CLI binary churns.
+            dashboard.set_phase("agent", f"{self.name} running")
+            result = await self.container.run_streaming(
+                cmd, timeout=self.cfg.timeout_s, on_stdout_line=_on_line,
+            )
+        else:
+            result = await self.container.run(cmd, timeout=self.cfg.timeout_s)
 
         # Canonical raw = the mode-appropriate file the agent wrote
         # (detect: audit.md; exploit: poc/Exploit.s.sol). The CLI's

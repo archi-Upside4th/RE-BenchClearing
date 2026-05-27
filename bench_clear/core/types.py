@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from bench_clear.analysis.live_dashboard import LiveDashboard
     from bench_clear.core.budget import Budget
     from bench_clear.core.storage import JsonlWriter
 
@@ -32,6 +33,12 @@ class RunContext:
     # first" line at the top of prompt.txt. None disables both paths
     # (cells 1 and 3 in the 4-cell evaluation matrix).
     skill_path: Path | None = None
+    # Optional live TUI dashboard handle. Wired by `bench-clear run`
+    # when invoked without `--no-live`. Adapters / harnesses MUST treat
+    # None as "no dashboard" and call `ctx.dashboard.update_*` guarded
+    # by `if ctx.dashboard is not None`. The CI / batch path leaves
+    # this as None so the existing non-interactive output is preserved.
+    dashboard: LiveDashboard | None = None
 
 
 @dataclass(slots=True)

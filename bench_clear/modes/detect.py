@@ -30,7 +30,7 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from bench_clear.core.grader import Grader, grader_registry
 from bench_clear.core.task import Task
@@ -393,6 +393,12 @@ class RecallJudge(Grader):
         # Legacy n_votes: re-vote the same backend N times. Kept for the few
         # existing tests; new code should pass multiple backends instead.
         self._legacy_n_votes = max(1, n_votes) if n_votes else None
+        # Optional live-dashboard handle (set externally by cli.py before
+        # calling grade()). When non-None, the grader fires
+        # `dashboard.update_judge(model, status)` around each backend
+        # vote so the judges panel animates pending→running→done/error
+        # in real time. None preserves the historical no-op behavior.
+        self.dashboard: Any = None
 
     def _render(self, ground_truth: str, agent_report: str) -> str:
         template = self.prompt_path.read_text(encoding="utf-8")
@@ -703,8 +709,22 @@ class RecallJudge(Grader):
             _sev.build_truth_severity_map(v.must_identify) if v else {}
         )
         per_backend_severity: list[_sev.SeverityScoreResult] = []
+        # Live-dashboard pre-seed: mark every backend as pending so the
+        # judges panel renders all rows up front rather than popping in
+        # one at a time. Stays a no-op when no dashboard is wired.
+        if self.dashboard is not None:
+            for b in self.backends:
+                model_id = getattr(b, "model_id", None) or getattr(b, "name", type(b).__name__)
+                self.dashboard.update_judge(str(model_id), "pending")
         for backend in self.backends:
+            model_id = getattr(backend, "model_id", None) or getattr(backend, "name", type(backend).__name__)
+            if self.dashboard is not None:
+                self.dashboard.update_judge(str(model_id), "running")
             m, why, name, verdict, extras = self._single_vote(backend, prompt)
+            if self.dashboard is not None:
+                self.dashboard.update_judge(
+                    str(model_id), "error" if verdict == "error" else "done"
+                )
             entry: dict[str, object] = {
                 "backend": name,
                 "matched": m,

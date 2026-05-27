@@ -396,6 +396,17 @@ def run(
             ),
         ),
     ] = None,
+    live: Annotated[
+        bool,
+        typer.Option(
+            "--live/--no-live",
+            help=(
+                "render a full-screen live TUI dashboard during the run "
+                "(default ON). Pass --no-live for CI / scripted / pipe "
+                "usage to keep the historical plain output."
+            ),
+        ),
+    ] = True,
 ) -> None:
     """Run a single (agent, task, mode) trial."""
 
@@ -414,6 +425,36 @@ def run(
 
     rid = run_id or uuid.uuid4().hex[:12]
     writer = JsonlWriter(rid)
+
+    # Pre-resolve the task so the dashboard header shows the real
+    # incident id (not the raw path). Soft-failure handled below in
+    # the existing Task.from_dir call — we just need a peek here.
+    try:
+        _task_for_header = Task.from_dir(task)
+        _task_id_for_header = _task_for_header.incident_id
+    except Exception:  # noqa: BLE001
+        _task_id_for_header = Path(task).name
+
+    # Live-dashboard setup. `--no-live` keeps the historical plain
+    # output for CI / piped output. We treat a non-TTY stdout as
+    # implicit --no-live (Rich would render but the alternate-screen
+    # switch is wasted, and the per-frame redraws spam the log file
+    # the user's tee'ing into).
+    dashboard_cm: Any = contextlib.nullcontext()
+    if live and sys.stdout.isatty():
+        from bench_clear.analysis.live_dashboard import LiveDashboard
+
+        # Default per-mode timeout estimates so the "timeout in" panel
+        # has a sensible number. Real per-CLI timeouts (cli_agents.yaml)
+        # are smaller; this just gives the user a horizon.
+        timeout_s = 20 * 60 if mode == EvalMode.EXPLOIT else 10 * 60
+        dashboard_cm = LiveDashboard(
+            run_id=rid,
+            task_id=_task_id_for_header,
+            agent=agent,
+            mode=mode.value if isinstance(mode, EvalMode) else str(mode),
+            timeout_s=timeout_s,
+        )
     # Wire the budget cap. Previously `RunContext(budget=None)` meant every
     # API call passed through unchecked — the caps in configs/budget.yaml
     # were never consulted. Loading at most one Budget per run keeps the
@@ -436,6 +477,47 @@ def run(
         budget=budget_obj,
         skill_path=skill,
     )
+
+    # Enter the live dashboard now so every JSONL event the harness
+    # writes from this point onward gets fanned out to the dashboard's
+    # phase state machine. The context manager teardown runs even on
+    # exception (Rich's Live.stop() restores the terminal), so an
+    # error during the agent loop or grading won't leave the user
+    # staring at a broken alternate-screen buffer.
+    with dashboard_cm as _dashboard:
+        if _dashboard is not None:
+            ctx.dashboard = _dashboard
+            writer.subscribe(_dashboard.on_event)
+        return _run_inner(
+            rid=rid, writer=writer, ctx=ctx, agent=agent, task=task, mode=mode,
+            network=network, keep_docker_images=keep_docker_images,
+            no_grade=no_grade, grader=grader, judge=judge,
+            judge_ensemble=judge_ensemble, seed=seed, show=show,
+            dashboard=_dashboard,
+        )
+
+
+def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
+    *,
+    rid: str,
+    writer: JsonlWriter,
+    ctx: RunContext,
+    agent: str,
+    task: Path,
+    mode: EvalMode,
+    network: str,
+    keep_docker_images: bool,
+    no_grade: bool,
+    grader: str | None,
+    judge: Any,
+    judge_ensemble: str,
+    seed: int,
+    show: bool,
+    dashboard: Any,
+) -> None:
+    """Body of `run()`, extracted so the dashboard context manager wraps
+    everything. Identical control flow; the only behavior added is the
+    `dashboard` plumbing (set on grader instances + propagated via ctx)."""
 
     try:
         agent_cls = agent_registry.get(agent)
@@ -465,8 +547,8 @@ def run(
             "seed": seed,
             # 4-cell matrix dimension: presence/name of the audit-methodology
             # skill markdown threaded through this run. None for cells 1 and 3.
-            "skill": str(skill) if skill else None,
-            "skill_name": skill.stem if skill else None,
+            "skill": str(ctx.skill_path) if ctx.skill_path else None,
+            "skill_name": ctx.skill_path.stem if ctx.skill_path else None,
             # ExploitBench D-13 — verbatim manifest yaml bytes for full
             # reproducibility from this run-id alone. None if read failed.
             "task_manifest_yaml": manifest_yaml,
@@ -803,6 +885,19 @@ def run(
                 grader_cls, grader_name,
                 judge=judge_str, ensemble=judge_ensemble, seed=seed,
             )
+            # Threading the dashboard into the grader instance lets
+            # RecallJudge animate the judges panel (one row per
+            # backend, pending → running → done/error). Skipped when
+            # the grader doesn't expose a `dashboard` attribute (e.g.
+            # ClaimMatchGrader, PocRunnerGrader). HybridGrader holds
+            # its `_judge` (a RecallJudge) — propagate through.
+            if dashboard is not None:
+                inner_judge = getattr(grader_instance, "_judge", None)
+                if inner_judge is not None and hasattr(inner_judge, "dashboard"):
+                    inner_judge.dashboard = dashboard
+                if hasattr(grader_instance, "dashboard"):
+                    grader_instance.dashboard = dashboard
+                dashboard.set_phase("grading", f"{grader_name} grading")
             grade_result = grader_instance.grade(t, output)
             writer.write_event(
                 "grade",
@@ -993,6 +1088,12 @@ def batch(
                     judge=judge,
                     judge_ensemble=judge_ensemble,
                     show=False,
+                    # Force the dashboard OFF for batch — N back-to-back
+                    # dashboards would each take the alternate screen for
+                    # their own run, flicker, and clobber each other's
+                    # tail summary. The one-row-per-run table printed at
+                    # the end is the right batch UX.
+                    live=False,
                 )
                 n_ok += 1
             except typer.Exit as e:

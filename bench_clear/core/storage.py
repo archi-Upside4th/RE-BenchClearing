@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -50,6 +50,24 @@ class JsonlWriter:
         self.path = base / f"{run_id}.jsonl"
         self._lock = FileLock(str(self.path) + ".lock")
         self._tlock = threading.Lock()
+        # Optional fan-out hook: every successful `write_event` invokes
+        # each subscriber with `(event_type, payload)` AFTER the line
+        # is flushed to disk. Used by the live dashboard to advance its
+        # phase state machine without polling the JSONL file. Failures
+        # in subscribers are swallowed — the canonical event log must
+        # not be held hostage to a UI hiccup.
+        self._subscribers: list[Callable[[str, dict[str, Any]], None]] = []
+
+    def subscribe(self, callback: Callable[[str, dict[str, Any]], None]) -> None:
+        """Register a callback fired on every successful `write_event`.
+
+        Subscriber exceptions are caught and discarded so a buggy UI
+        layer can't corrupt the canonical event stream. Order is
+        registration order. No de-duplication — callers may register
+        the same callable twice if they really want that.
+        """
+
+        self._subscribers.append(callback)
 
     def write_event(self, event_type: str, payload: dict[str, Any]) -> None:
         """Append one event. Adds ts (UTC ISO 8601) and run_id automatically.
@@ -83,6 +101,14 @@ class JsonlWriter:
                 # writes O(10) events per run so the cost is negligible
                 # relative to LLM calls.
                 os.fsync(f.fileno())
+        # Fan-out AFTER the durable write so subscribers always see a
+        # superset of what's on disk. Per-subscriber exception isolation
+        # — a single buggy callback can't crash subsequent ones.
+        for cb in self._subscribers:
+            try:
+                cb(event_type, payload)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def read_run(run_id: str, *, base_dir: Path | str | None = None) -> Iterator[dict[str, Any]]:

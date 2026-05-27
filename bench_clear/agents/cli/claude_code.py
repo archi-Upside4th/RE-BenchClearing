@@ -102,40 +102,61 @@ class ClaudeCodeAgent(BaseCliAgent):
         return {"stdout_tail": stdout[-500:]}
 
     def _extract_usage(self, stdout: str, stderr: str) -> dict[str, int]:
-        """Parse `claude --print --output-format json`'s response payload.
+        """Parse `claude --print --output-format stream-json`'s NDJSON stream.
 
-        Shape (per https://code.claude.com/docs/en/headless):
-          {
-            "result": "<final assistant text>",
-            "session_id": "...",
-            "usage": {
-              "input_tokens": N,
-              "output_tokens": M,
-              "cache_read_input_tokens": K,
-              "cache_creation_input_tokens": L,
-              ...
-            },
-            "total_cost_usd": 0.0123,
-            ...
-          }
+        Stream-json shape (per https://code.claude.com/docs/en/headless,
+        post-2026 stream mode):
 
-        Anthropic bills extended-thinking tokens INSIDE output_tokens —
-        there's no separate reasoning_tokens breakout, matching our
-        claude_adapter / claude_exploit convention. Cache hits surface
-        as cache_read_input_tokens.
+          {"type":"system","subtype":"init", ...}
+          {"type":"assistant","message":{"content":[
+            {"type":"text","text":"..."},
+            {"type":"tool_use","name":"Bash","input":{...}}
+          ]}, ...}
+          {"type":"user","message":{"content":[{"type":"tool_result",...}]}}
+          ...
+          {"type":"result","subtype":"success",
+           "usage":{"input_tokens":N,"output_tokens":M,
+                    "cache_read_input_tokens":K,
+                    "cache_creation_input_tokens":L},
+           "total_cost_usd":0.42}
+
+        We scan for the terminal `type=result` event (there's only ever
+        one, at the end). Cumulative session usage lives in its `usage`
+        block — same field names as the old single-JSON `--output-format
+        json`, so this preserves the prior semantics. Anthropic still
+        bills extended-thinking tokens INSIDE output_tokens, so there's
+        no separate reasoning_tokens breakout. Cache hits surface as
+        cache_read_input_tokens. For legacy single-JSON output (pre-
+        Dockerfile-rebuild test fixtures) we fall back to the old single-
+        object parse so unit tests don't depend on image state.
         """
 
-        try:
-            obj = json.loads(stdout.strip())
-        except (json.JSONDecodeError, ValueError):
-            return {}
-        usage = obj.get("usage")
-        if not isinstance(usage, dict) or not usage:
-            # No usage block (or empty) → return {} so the caller
-            # leaves token fields at 0 without claiming we extracted
-            # anything. Matches codex_cli's "no turn.completed → {}"
-            # semantics for symmetry.
-            return {}
+        usage: dict[str, Any] | None = None
+        for line in stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except (json.JSONDecodeError, ValueError):
+                continue
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "result":
+                u = ev.get("usage")
+                if isinstance(u, dict) and u:
+                    usage = u
+        if usage is None:
+            # Legacy single-JSON fallback (pre-stream-json Dockerfile or
+            # offline test fixtures).
+            try:
+                obj = json.loads(stdout.strip())
+            except (json.JSONDecodeError, ValueError):
+                return {}
+            u = obj.get("usage") if isinstance(obj, dict) else None
+            if not isinstance(u, dict) or not u:
+                return {}
+            usage = u
         return {
             "input_tokens": int(usage.get("input_tokens") or 0),
             "output_tokens": int(usage.get("output_tokens") or 0),
@@ -143,3 +164,88 @@ class ClaudeCodeAgent(BaseCliAgent):
             # output_tokens.
             "cached_tokens": int(usage.get("cache_read_input_tokens") or 0),
         }
+
+    def _parse_stream_event(self, line: str) -> dict[str, Any] | None:
+        """Translate one NDJSON line from `--output-format stream-json` into
+        a dashboard-friendly action record.
+
+        Returns one of:
+          - `{"kind": "tool_use", "tool": "Bash", "summary": "..."}`
+          - `{"kind": "turn"}` for each `type=assistant` event (turn ticker)
+          - `{"kind": "tokens", "input": N, "output": M, "cached": K}` from
+            the terminal `type=result` event.
+          - None for events we don't visualize (system init, user tool
+            results, unrelated chatter).
+        """
+
+        try:
+            ev = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            return None
+        if not isinstance(ev, dict):
+            return None
+        etype = ev.get("type")
+        if etype == "assistant":
+            msg = ev.get("message") or {}
+            content = msg.get("content") if isinstance(msg, dict) else None
+            if isinstance(content, list):
+                # Scan for any tool_use blocks; assistant messages can
+                # also be pure text (model thinking out loud) — those
+                # only bump the turn counter.
+                for blk in content:
+                    if not isinstance(blk, dict):
+                        continue
+                    if blk.get("type") == "tool_use":
+                        name = str(blk.get("name") or "?")
+                        return {
+                            "kind": "tool_use",
+                            "tool": name,
+                            "summary": _summarize_tool_input(name, blk.get("input")),
+                        }
+            return {"kind": "turn"}
+        if etype == "result":
+            usage = ev.get("usage") if isinstance(ev, dict) else None
+            if not isinstance(usage, dict) or not usage:
+                return None
+            return {
+                "kind": "tokens",
+                "input": int(usage.get("input_tokens") or 0),
+                "output": int(usage.get("output_tokens") or 0),
+                "cached": int(usage.get("cache_read_input_tokens") or 0),
+            }
+        return None
+
+
+def _summarize_tool_input(name: str, raw: Any) -> str:
+    """One-line summary of a tool_use `input` block for the dashboard.
+
+    Picks the most-informative field per tool so the action log reads
+    naturally — `Bash forge build`, `Edit /workspace/poc/Exploit.s.sol`,
+    `Read /workspace/code/src/Vault.sol`. Falls back to a JSON snippet
+    for unknown tools so we still surface SOMETHING rather than blank.
+    """
+
+    if not isinstance(raw, dict):
+        return ""
+    nm = (name or "").lower()
+    if nm in ("bash", "shell", "run"):
+        cmd = raw.get("command") or raw.get("cmd") or ""
+        return str(cmd).splitlines()[0][:100] if cmd else ""
+    if nm in ("edit", "write", "create"):
+        path = raw.get("file_path") or raw.get("path") or ""
+        # Show byte-size hint when the model wrote a chunk so the log
+        # reads more like a build narration than a series of paths.
+        content = raw.get("content") or raw.get("new_string") or ""
+        if isinstance(content, str) and content:
+            return f"{path} ({len(content)} bytes)"
+        return str(path)[:100]
+    if nm in ("read",):
+        return str(raw.get("file_path") or raw.get("path") or "")[:100]
+    if nm in ("grep", "glob", "find"):
+        return str(raw.get("pattern") or raw.get("query") or "")[:100]
+    # Generic fallback — first JSON-serialised key=value pair.
+    try:
+        flat = json.dumps(raw, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return ""
+    return flat[:100]
