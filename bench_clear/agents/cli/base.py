@@ -281,6 +281,19 @@ class BaseCliAgent(AgentAdapter):
                     # even when only tool_use is emitted.
                     turn_counter["n"] += 1
                     dashboard.set_turn(turn_counter["n"])
+                elif kind == "thought":
+                    # Model's reasoning / narration — surface it in the
+                    # action log alongside tool calls so the user can
+                    # watch the agent's thinking, not just its shell
+                    # invocations. Labeled "Think" for extended-thinking
+                    # blocks and "Reason" for plain assistant text;
+                    # both render in the same slot as tools.
+                    dashboard.log_action(
+                        tool=str(ev.get("label") or "Think"),
+                        summary=str(ev.get("text") or ""),
+                    )
+                    turn_counter["n"] += 1
+                    dashboard.set_turn(turn_counter["n"])
                 elif kind == "turn":
                     turn_counter["n"] += 1
                     dashboard.set_turn(turn_counter["n"])

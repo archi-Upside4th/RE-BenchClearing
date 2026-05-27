@@ -242,19 +242,44 @@ class ClaudeCodeAgent(BaseCliAgent):
             msg = ev.get("message") or {}
             content = msg.get("content") if isinstance(msg, dict) else None
             if isinstance(content, list):
-                # Scan for any tool_use blocks; assistant messages can
-                # also be pure text (model thinking out loud) — those
-                # only bump the turn counter.
+                # Priority: tool_use (concrete action) > thinking
+                # (extended-thinking block, the model's private reasoning)
+                # > text (the model's narration to the user). Only one
+                # event per message — pick the most informative.
+                first_tool_use = None
+                first_thinking = None
+                first_text = None
                 for blk in content:
                     if not isinstance(blk, dict):
                         continue
-                    if blk.get("type") == "tool_use":
-                        name = str(blk.get("name") or "?")
-                        return {
-                            "kind": "tool_use",
-                            "tool": name,
-                            "summary": _summarize_tool_input(name, blk.get("input")),
-                        }
+                    btype = blk.get("type")
+                    if btype == "tool_use" and first_tool_use is None:
+                        first_tool_use = blk
+                    elif btype == "thinking" and first_thinking is None:
+                        first_thinking = blk.get("thinking") or ""
+                    elif btype == "text" and first_text is None:
+                        first_text = blk.get("text") or ""
+                if first_tool_use is not None:
+                    name = str(first_tool_use.get("name") or "?")
+                    return {
+                        "kind": "tool_use",
+                        "tool": name,
+                        "summary": _summarize_tool_input(name, first_tool_use.get("input")),
+                    }
+                # Surface thinking/text so the dashboard's recent-actions
+                # panel shows the model's reasoning, not just tool calls.
+                if first_thinking:
+                    return {
+                        "kind": "thought",
+                        "label": "Think",
+                        "text": " ".join(str(first_thinking).split())[:200],
+                    }
+                if first_text:
+                    return {
+                        "kind": "thought",
+                        "label": "Reason",
+                        "text": " ".join(str(first_text).split())[:200],
+                    }
             return {"kind": "turn"}
         if etype == "result":
             usage = ev.get("usage") if isinstance(ev, dict) else None

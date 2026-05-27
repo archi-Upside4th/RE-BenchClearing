@@ -39,6 +39,16 @@ _CODEX_ITEM_LABEL: dict[str, str] = {
     "search":         "Grep",
 }
 
+# Item types that are NOT concrete actions but the model's reasoning /
+# narration. We surface these as `thought` events so the dashboard's
+# action log shows the agent's thinking, not just tool calls.
+_CODEX_THOUGHT_TYPES: frozenset[str] = frozenset({
+    "reasoning",
+    "assistant_message",
+    "agent_message",
+    "message",
+})
+
 
 @agent_registry.register
 class CodexCliAgent(BaseCliAgent):
@@ -202,6 +212,20 @@ class CodexCliAgent(BaseCliAgent):
             if not isinstance(item, dict):
                 return None
             it_type = str(item.get("type") or "")
+            # Reasoning / assistant_message items aren't tool calls —
+            # they're the model's own narration. Route them through the
+            # `thought` channel so the dashboard's action log carries
+            # the model's reasoning, not just shell invocations.
+            if it_type in _CODEX_THOUGHT_TYPES:
+                text = _extract_codex_thought_text(item)
+                if not text:
+                    return None
+                label = "Think" if it_type == "reasoning" else "Reason"
+                return {
+                    "kind": "thought",
+                    "label": label,
+                    "text": " ".join(text.split())[:200],
+                }
             tool = _CODEX_ITEM_LABEL.get(it_type, it_type or "?")
             summary = _summarize_codex_item(it_type, item)
             return {"kind": "tool_use", "tool": tool, "summary": summary}
@@ -218,6 +242,34 @@ class CodexCliAgent(BaseCliAgent):
                 "cached": int(usage.get("cached_input_tokens") or 0),
             }
         return None
+
+
+def _extract_codex_thought_text(item: dict[str, Any]) -> str:
+    """Pull the model's reasoning/message text from a codex `reasoning`
+    or `assistant_message` item. Tries the common locations because the
+    exact schema varies across codex CLI versions:
+      - item.text  (legacy / simple)
+      - item.content (str OR list[{type:'output_text', text:'...'}])
+      - item.message (str)
+    Returns "" when nothing usable is found.
+    """
+
+    txt = item.get("text") or item.get("message")
+    if isinstance(txt, str) and txt.strip():
+        return txt
+    content = item.get("content")
+    if isinstance(content, str) and content.strip():
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for blk in content:
+            if isinstance(blk, dict):
+                t = blk.get("text") or blk.get("value") or ""
+                if isinstance(t, str) and t.strip():
+                    parts.append(t)
+        if parts:
+            return " ".join(parts)
+    return ""
 
 
 def _summarize_codex_item(it_type: str, item: dict[str, Any]) -> str:
