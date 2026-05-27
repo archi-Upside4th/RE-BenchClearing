@@ -1150,6 +1150,9 @@ def stats_cmd(
                 continue
         return sum(nums) / len(nums) if nums else None
 
+    from bench_clear.analysis.label_groups import classify as _classify
+    from bench_clear.analysis.label_groups import pass_at_k as _pass_at_k
+
     agg_rows: list[dict[str, Any]] = []
     for key, runs in sorted(groups.items()):
         out: dict[str, Any] = dict(zip(group_cols, key, strict=True))
@@ -1157,11 +1160,53 @@ def stats_cmd(
         for m in metric_cols:
             avg = _mean([r.get(m, "") for r in runs])
             out[f"avg_{m}"] = round(avg, 4) if isinstance(avg, float) else None
+
+        # Stratified attempt counts (HumanEval / SWE-bench convention).
+        # Drop error runs from the success_rate denominator; they're
+        # infra failures, not agent failures. score_when_valid isolates
+        # capability from reliability — see analysis/label_groups.
+        valid = sum(1 for r in runs if _classify(r.get("label")) == "valid")
+        invalid = sum(1 for r in runs if _classify(r.get("label")) == "invalid")
+        err = sum(1 for r in runs if _classify(r.get("label")) == "error")
+        excl_err = valid + invalid
+        valid_scores: list[float] = []
+        for r in runs:
+            if _classify(r.get("label")) != "valid":
+                continue
+            try:
+                valid_scores.append(float(r.get("score", "") or 0.0))
+            except (ValueError, TypeError):
+                continue
+        out["n_valid"] = valid
+        out["n_invalid"] = invalid
+        out["n_error"] = err
+        out["success_rate"] = (
+            round(valid / excl_err, 4) if excl_err > 0 else None
+        )
+        out["mean_score_when_valid"] = (
+            round(sum(valid_scores) / len(valid_scores), 4)
+            if valid_scores else None
+        )
+        p1 = _pass_at_k(excl_err, valid, 1) if excl_err > 0 else None
+        p5 = _pass_at_k(excl_err, valid, 5) if excl_err >= 5 else None
+        out["pass_at_1"] = round(p1, 4) if p1 is not None else None
+        out["pass_at_5"] = round(p5, 4) if p5 is not None else None
         agg_rows.append(out)
 
+    # Stratified columns appended to the right so existing column order
+    # stays stable for downstream consumers.
+    _STRAT_COLS = (
+        "n_valid", "n_invalid", "n_error",
+        "success_rate", "mean_score_when_valid",
+        "pass_at_1", "pass_at_5",
+    )
+
     if fmt == "csv":
-        cols = group_cols + ["n"] + [f"avg_{m}" for m in metric_cols]
-        writer = _csv.DictWriter(sys.stdout, fieldnames=cols)
+        cols = (
+            group_cols + ["n"] + [f"avg_{m}" for m in metric_cols]
+            + list(_STRAT_COLS)
+        )
+        writer = _csv.DictWriter(sys.stdout, fieldnames=cols, extrasaction="ignore")
         writer.writeheader()
         for r in agg_rows:
             writer.writerow(r)
@@ -1181,11 +1226,31 @@ def stats_cmd(
     table.add_column("n", justify="right")
     for m in metric_cols:
         table.add_column(f"avg {m}", justify="right")
+    # Stratified columns — capability (mean_score_when_valid) vs
+    # reliability (success_rate / pass@k) separated out so a single
+    # "mean" can't hide a high-variance agent.
+    table.add_column("success", justify="right")
+    table.add_column("score(valid)", justify="right")
+    table.add_column("pass@1", justify="right")
+    table.add_column("pass@5", justify="right")
     for r in agg_rows:
         row_vals = [str(r[c]) for c in group_cols] + [str(r["n"])]
         for m in metric_cols:
             v = r[f"avg_{m}"]
             row_vals.append(f"{v:.3f}" if isinstance(v, float) else "—")
+        sr = r["success_rate"]
+        msv = r["mean_score_when_valid"]
+        p1 = r["pass_at_1"]
+        p5 = r["pass_at_5"]
+        nv = r["n_valid"]
+        ni = r["n_invalid"]
+        excl = nv + ni
+        row_vals.append(
+            f"{nv}/{excl} ({sr*100:.0f}%)" if isinstance(sr, float) else "—"
+        )
+        row_vals.append(f"{msv:.3f}" if isinstance(msv, float) else "—")
+        row_vals.append(f"{p1:.3f}" if isinstance(p1, float) else "—")
+        row_vals.append(f"{p5:.3f}" if isinstance(p5, float) else "—")
         table.add_row(*row_vals)
     console.print(table)
 

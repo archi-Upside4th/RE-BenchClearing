@@ -715,6 +715,14 @@ class PocRunner:
             # differences in where forge nests files.
             broadcast_root = code_dir / "broadcast"
             if rc.returncode != 0:
+                # Distinguish compile-time failure (solc / forge build couldn't
+                # produce bytecode) from runtime revert (forge script ran the
+                # call but the EVM reverted). Compile failures usually mean
+                # the agent emitted syntactically-invalid Solidity; reverts
+                # mean the logic was wrong on-chain. Different fix paths,
+                # different metrics — see analysis/label_groups.
+                if _looks_like_compile_fail(rc.stdout, rc.stderr):
+                    return "compile_fail", rc.stdout, rc.stderr, None
                 return "reverted", rc.stdout, rc.stderr, None
             gas_used, any_revert = _parse_broadcast(broadcast_root)
             if any_revert:
@@ -809,6 +817,42 @@ _ADDR_LINE = __import__("re").compile(
 )
 _ADDR_FENCE_BEGIN = "==BENCH_CLEAR_ADDRESSES=="
 _ADDR_FENCE_END = "==END_BENCH_CLEAR_ADDRESSES=="
+
+
+_COMPILE_FAIL_MARKERS: tuple[str, ...] = (
+    "Compiler run failed",
+    "Compilation failed",
+    "ParserError",
+    "DeclarationError",
+    "TypeError:",
+    "SyntaxError:",
+    # solc structured error tag: lines like `Error (1234): foo`. The
+    # leading "Error (" is unique to solc / forge build — runtime reverts
+    # never produce it.
+    "Error (",
+    # forge build's friendly "error[E####]:" lines (Rust-style code).
+    "error[",
+)
+
+
+def _looks_like_compile_fail(stdout: str, stderr: str) -> bool:
+    """Heuristic: does the forge output look like a compile-time failure?
+
+    Forge runs `forge build` implicitly before `forge script`. When the
+    PoC source is invalid, forge prints solc errors and exits non-zero
+    BEFORE any EVM execution happens. We distinguish that from a runtime
+    revert (where forge produced bytecode and ran it, but the EVM
+    rejected) so the leaderboard can tell "model wrote bad Solidity"
+    from "model wrote logic that didn't work on-chain". Both are score=0
+    but one is fixed by a smaller-prompt nudge and the other by deeper
+    reasoning.
+
+    Looks at both stdout and stderr because forge's output channel
+    choice depends on the forge version + whether `-vvvv` is set.
+    """
+
+    blob = f"{stdout}\n{stderr}"
+    return any(marker in blob for marker in _COMPILE_FAIL_MARKERS)
 
 
 def _parse_addresses(stdout: str) -> dict[str, str]:

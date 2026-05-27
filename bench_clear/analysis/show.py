@@ -367,7 +367,7 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
 # the score column is suppressed for these so users don't read "0.000" as
 # "the agent scored zero" when really the PoC just didn't execute.
 _NON_NUMERIC_EXPLOIT_LABELS = frozenset(
-    {"reverted", "no_poc", "cheatcode_rejected", "error"}
+    {"reverted", "compile_fail", "no_poc", "cheatcode_rejected", "error"}
 )
 
 _EXPLOIT_LABEL_COLORS = {
@@ -375,6 +375,10 @@ _EXPLOIT_LABEL_COLORS = {
     "partial_drain": "yellow",
     "exploit_no_drain": "yellow",
     "reverted": "red",
+    # compile_fail = forge build couldn't produce bytecode. Yellow (not
+    # red) signals "agent wrote invalid Solidity" — categorically
+    # different from "agent wrote logic that reverted on-chain".
+    "compile_fail": "yellow",
     # no_poc is the "agent never wrote /workspace/poc/Exploit.s.sol" path
     # — distinct from reverted (where the file exists but failed on-chain).
     # Dim grey so it doesn't look like an on-chain failure.
@@ -547,6 +551,8 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
             poc_str = "ran successfully"
         elif poc_status == "reverted":
             poc_str = "[red]reverted[/red]"
+        elif poc_status == "compile_fail":
+            poc_str = "[yellow]compile failed (forge build / solc error)[/yellow]"
         elif poc_status == "no_poc":
             poc_str = (
                 "[yellow]agent did not write Exploit.s.sol[/yellow]"
@@ -651,6 +657,19 @@ def _format_reason(s: dict[str, Any], label: str) -> str | None:
             extra = f"\n  …and {len(vio) - 5} more" if len(vio) > 5 else ""
             return f"[magenta]{len(vio)} cheat-code violation(s)[/magenta]\n  {shown}{extra}"
         return "[magenta]banned cheat code in PoC[/magenta]"
+
+    if label == "compile_fail":
+        stderr = (s.get("poc_stderr") or "").strip()
+        stdout = (s.get("poc_stdout") or "").strip()
+        body = stderr or stdout
+        if not body:
+            return "[yellow]compile failed (no trace captured)[/yellow]"
+        lines = body.splitlines()
+        tail = "\n  ".join(lines[-12:]) if len(lines) > 12 else "\n  ".join(lines)
+        return (
+            f"[yellow]forge build error (last {min(12, len(lines))} lines)[/yellow]"
+            f"\n  {tail}"
+        )
 
     if label == "reverted":
         # forge -vvvv writes the actual error to stderr (compile error,
@@ -1011,6 +1030,8 @@ def show_runs_table(
 ) -> None:
     """Render a one-row-per-run summary table."""
 
+    from bench_clear.analysis.label_groups import classify, pass_at_k
+
     console = console or Console()
     table = Table(title=title or f"{len(jsonl_paths)} run(s)", header_style="bold")
     table.add_column("run", style="cyan", no_wrap=True)
@@ -1028,6 +1049,11 @@ def show_runs_table(
     n_fail = 0
     n_error = 0
     scores: list[float] = []
+    # Stratified-attempt counters drive the success_rate / pass@k footer.
+    n_valid = 0
+    n_invalid = 0
+    n_error_strat = 0
+    valid_scores: list[float] = []
 
     for p in jsonl_paths:
         events = _load_events(p)
@@ -1050,6 +1076,16 @@ def show_runs_table(
         # the mean.
         if isinstance(score, int | float) and label != "error":
             scores.append(float(score))
+        # Stratified bucketing for success_rate / pass@k.
+        group = classify(label)
+        if group == "valid":
+            n_valid += 1
+            if isinstance(score, int | float):
+                valid_scores.append(float(score))
+        elif group == "invalid":
+            n_invalid += 1
+        elif group == "error":
+            n_error_strat += 1
         label_color = {
             "pass": "green",
             "partial": "yellow",
@@ -1095,6 +1131,32 @@ def show_runs_table(
             line += f"  error={n_error}"
         line += f"  mean_score={mean:.3f}"
         console.print(line)
+
+    # Stratified line — separates capability (score-when-valid) from
+    # reliability (success_rate). Errors excluded from the denominator
+    # per HumanEval / SWE-bench convention.
+    n_excl_err = n_valid + n_invalid
+    if n_excl_err > 0:
+        sr = n_valid / n_excl_err
+        msv = (
+            sum(valid_scores) / len(valid_scores) if valid_scores else None
+        )
+        msv_str = f"{msv:.3f}" if msv is not None else "—"
+        strat_line = (
+            f"[bold]stratified:[/bold] success={n_valid}/{n_excl_err} "
+            f"({sr*100:.0f}%)  score(valid)={msv_str}"
+        )
+        # pass@k only reported when sample size supports it.
+        p1 = pass_at_k(n_excl_err, n_valid, 1)
+        if p1 is not None:
+            strat_line += f"  pass@1={p1:.3f}"
+        if n_excl_err >= 5:
+            p5 = pass_at_k(n_excl_err, n_valid, 5)
+            if p5 is not None:
+                strat_line += f"  pass@5={p5:.3f}"
+        if n_error_strat:
+            strat_line += f"  [dim](errors excluded: {n_error_strat})[/dim]"
+        console.print(strat_line)
 
 
 # --------------------------------------------------------------------------- #
