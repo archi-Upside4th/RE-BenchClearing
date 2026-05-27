@@ -484,17 +484,74 @@ def run(
     # exception (Rich's Live.stop() restores the terminal), so an
     # error during the agent loop or grading won't leave the user
     # staring at a broken alternate-screen buffer.
+    # Run inside the dashboard's alternate-screen scope. Capture the
+    # post-run summary as a return value (NOT printed yet) — anything
+    # `typer.echo`'d while the dashboard is alive lives in the alternate
+    # buffer and gets nuked on dashboard teardown. We replay the summary
+    # AFTER the `with` block exits so the user actually sees the result
+    # in their main terminal scrollback.
     with dashboard_cm as _dashboard:
         if _dashboard is not None:
             ctx.dashboard = _dashboard
             writer.subscribe(_dashboard.on_event)
-        return _run_inner(
+        summary = _run_inner(
             rid=rid, writer=writer, ctx=ctx, agent=agent, task=task, mode=mode,
             network=network, keep_docker_images=keep_docker_images,
             no_grade=no_grade, grader=grader, judge=judge,
-            judge_ensemble=judge_ensemble, seed=seed, show=show,
+            judge_ensemble=judge_ensemble, seed=seed,
             dashboard=_dashboard,
         )
+    # Dashboard has restored the main terminal buffer at this point.
+    # Print the final summary + optional result table here so it stays
+    # in scrollback.
+    if summary is not None:
+        _print_post_run_summary(summary, show=show)
+
+
+def _print_post_run_summary(summary: dict[str, Any], *, show: bool) -> None:
+    """Render the persistent post-run output AFTER the dashboard tears down.
+
+    The dashboard runs in an alternate-screen buffer; everything written
+    while it's alive disappears when it exits. We collect the final
+    `grade: …` / `run X finished` / report path / `bench show` table
+    here, in the restored main buffer, so the user can scroll back and
+    read what happened.
+    """
+
+    label = summary.get("grade_label")
+    score = summary.get("grade_score")
+    grader_name = summary.get("grader_name")
+    rid = summary["rid"]
+    report_path = summary.get("report_path")
+    jsonl_path = summary.get("jsonl_path")
+
+    if label is not None and score is not None:
+        label_fg = {
+            "drained": "green", "pass": "green",
+            "partial_drain": "yellow", "partial": "yellow",
+            "reverted": "red", "compile_fail": "yellow",
+            "no_poc": "red", "exploit_no_drain": "yellow",
+            "cheatcode_rejected": "red", "fail": "red", "error": "red",
+        }.get(label, "white")
+        typer.secho(
+            f"grade: {label} (score={score:.3f}) via {grader_name}",
+            fg=label_fg,
+        )
+    typer.secho(f"run {rid} finished", fg="green")
+    if report_path:
+        typer.secho(f"  report : {report_path}", fg="cyan")
+    if jsonl_path:
+        typer.secho(f"  jsonl  : {jsonl_path}", fg="cyan")
+
+    if show and jsonl_path:
+        from pathlib import Path as _P
+
+        from bench_clear.analysis.show import show_run
+
+        jp = _P(jsonl_path)
+        if jp.exists():
+            typer.echo("")
+            show_run(jp)
 
 
 def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
@@ -512,9 +569,8 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
     judge: Any,
     judge_ensemble: str,
     seed: int,
-    show: bool,
     dashboard: Any,
-) -> None:
+) -> dict[str, Any] | None:
     """Body of `run()`, extracted so the dashboard context manager wraps
     everything. Identical control flow; the only behavior added is the
     `dashboard` plumbing (set on grader instances + propagated via ctx)."""
@@ -867,6 +923,11 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
         },
     )
 
+    # Initialize so the post-run summary can branch on "did grading
+    # produce a result" without a NameError on the no-grade path.
+    grade_result: Any = None
+    grader_name: str | None = None
+
     # Grading hook. Default grader per mode; skippable via --no-grade.
     if not no_grade:
         grader_name = grader or _DEFAULT_GRADER[mode]
@@ -929,9 +990,6 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
             typer.secho(f"grade failed ({grader_name}): {e!r}", fg="red", err=True)
 
     writer.write_event("run_end", {"ok": True})
-    typer.secho(f"run {rid} finished", fg="green")
-    typer.secho(f"  report : {report_path}", fg="cyan")
-    typer.secho(f"  jsonl  : runs/jsonl/{rid}.jsonl", fg="cyan")
     sys.stdout.flush()
 
     # Append a one-line summary row to runs/summary.{csv,jsonl} so
@@ -944,21 +1002,23 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
 
         append_run(Path("runs/jsonl") / f"{rid}.jsonl", run_id=rid)
     except Exception as e:  # noqa: BLE001
-        typer.secho(
-            f"  warning: failed to append summary row for {rid}: {e!r}",
-            fg="yellow", err=True,
+        # Defer the warning to the post-run summary so it's not eaten
+        # by the dashboard's alternate-screen teardown.
+        logging.getLogger(__name__).warning(
+            "failed to append summary row for %s: %r", rid, e
         )
 
-    # Auto-render the detailed result table (single-run view) so the user
-    # doesn't have to chase the run id through `bench-clear show`. Disable with
-    # `--no-show` for scripted use.
-    if show:
-        from bench_clear.analysis.show import show_run
-
-        jsonl_path = Path("runs/jsonl") / f"{rid}.jsonl"
-        if jsonl_path.exists():
-            typer.echo("")
-            show_run(jsonl_path)
+    # Return the data the caller needs to render the final summary
+    # AFTER the dashboard's alternate-screen scope exits. Printing here
+    # would land in the alternate buffer and disappear.
+    return {
+        "rid": rid,
+        "grade_label": grade_result.label if grade_result is not None else None,
+        "grade_score": grade_result.score if grade_result is not None else None,
+        "grader_name": grader_name if grade_result is not None else None,
+        "report_path": str(report_path),
+        "jsonl_path": str(Path("runs/jsonl") / f"{rid}.jsonl"),
+    }
 
 
 # --------------------------------------------------------------------------- #
