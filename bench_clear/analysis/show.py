@@ -782,10 +782,20 @@ def show_run(
     if s.get("task"):
         header.add_row("task", str(s["task"]))
     # Combine agent + model on one line so "who answered" reads once.
+    # When `served_model` (vendor-resolved snapshot id) differs from
+    # `model` (what the harness requested — often an alias like
+    # `opus` / `sonnet`), surface both as `(requested → served)`.
+    # The arrow lets a glance distinguish "what I asked for" from
+    # "what they actually used" without consulting the audit row.
     agent_str = str(s["agent"] or "—")
-    model_str = str(s["model"] or "")
-    if model_str and model_str != agent_str:
-        agent_str = f"{agent_str}  [dim]({model_str})[/dim]"
+    requested = str(s["model"] or "")
+    served = str(s.get("served_model") or "")
+    if requested and served and served != requested:
+        agent_str = f"{agent_str}  [dim]({requested} → {served})[/dim]"
+    elif served:
+        agent_str = f"{agent_str}  [dim]({served})[/dim]"
+    elif requested and requested != agent_str:
+        agent_str = f"{agent_str}  [dim]({requested})[/dim]"
     header.add_row("agent", agent_str)
     # 4-cell matrix dimensions. We always render this row — even for
     # legacy runs whose run_start didn't write the `skill` field — so

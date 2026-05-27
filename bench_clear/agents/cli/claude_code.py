@@ -121,6 +121,39 @@ class ClaudeCodeAgent(BaseCliAgent):
         env_model = self._resolved_extra_env.get("ANTHROPIC_MODEL", "").strip()
         return env_model or None
 
+    def _extract_served_model(self, stdout: str, stderr: str) -> str | None:
+        """Pull the actual model id from Claude Code's stream-json init.
+
+        The terminal `type=system, subtype=init` event carries a
+        `model` field with the resolved snapshot id (e.g.
+        `claude-opus-4-7-20251015`) — even when ANTHROPIC_MODEL was
+        an alias like `opus`. We surface it so:
+          - `bench show` can render `(opus → claude-opus-4-7-20251015)`
+            instead of just `(opus)`.
+          - The C10 audit check has a real served_model to compare
+            against the requested model instead of UNVERIFIED.
+
+        Returns None if the init event isn't found (older Claude Code
+        versions / pre-stream-json image / non-JSON output).
+        """
+
+        for line in stdout.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except (json.JSONDecodeError, ValueError):
+                continue
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "system" and ev.get("subtype") == "init":
+                m = ev.get("model")
+                if isinstance(m, str) and m:
+                    return m
+                return None
+        return None
+
     def _extract_usage(self, stdout: str, stderr: str) -> dict[str, int]:
         """Parse `claude --print --output-format stream-json`'s NDJSON stream.
 

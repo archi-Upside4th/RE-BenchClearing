@@ -158,6 +158,24 @@ class BaseCliAgent(AgentAdapter):
 
         return None
 
+    def _extract_served_model(self, stdout: str, stderr: str) -> str | None:
+        """Override to surface the vendor-declared `served_model` id from
+        the CLI's machine-readable output.
+
+        Distinct from `_model_name()`, which returns what the harness
+        REQUESTED (typically resolved from env / config). `served_model`
+        is what the vendor actually used — they may silently route an
+        alias like `opus` to a specific snapshot like
+        `claude-opus-4-7-20251015`, OR (the C10 audit case) reroute to
+        a completely different model. The mismatch lights up an audit
+        warning in `bench show`.
+
+        Default: None — the subclass either can't extract it or doesn't
+        try. show.py renders `(opus)` instead of `(opus → snapshot)`.
+        """
+
+        return None
+
     def _extract_usage(self, stdout: str, stderr: str) -> dict[str, int]:
         """Override to surface token usage from the CLI's stdout/stderr.
 
@@ -300,6 +318,7 @@ class BaseCliAgent(AgentAdapter):
 
         usage = self._extract_usage(result.stdout, result.stderr)
         model = self._model_name()
+        served_model = self._extract_served_model(result.stdout, result.stderr)
 
         return AgentOutput(
             raw=raw,
@@ -324,6 +343,12 @@ class BaseCliAgent(AgentAdapter):
                 # None when the subclass can't determine it — show.py
                 # then renders just the agent name without parenthetical.
                 "model": model,
+                # Vendor-declared id of the model that actually served
+                # the request (parsed from the CLI's machine-readable
+                # output if present). Compared against `model` by the
+                # C10 audit check at render time. None on agents that
+                # don't surface it (codex-cli's JSONL stream omits it).
+                "served_model": served_model,
                 # Token usage from the CLI's machine-readable output.
                 # 0 when the CLI didn't emit usage in a form our
                 # subclass could parse — show.py renders the rows
