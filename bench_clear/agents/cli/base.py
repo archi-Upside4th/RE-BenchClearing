@@ -370,5 +370,9 @@ class BaseCliAgent(AgentAdapter):
                 "output_tokens": int(usage.get("output_tokens", 0)),
                 "reasoning_tokens": int(usage.get("reasoning_tokens", 0)),
                 "cached_tokens": int(usage.get("cached_tokens", 0)),
+                # Cache-creation tokens (Anthropic only; charged at
+                # 1.25x input). 0 for vendors that don't expose this
+                # field — show.py treats absent as 0.
+                "cache_creation_tokens": int(usage.get("cache_creation_tokens", 0)),
             },
         )

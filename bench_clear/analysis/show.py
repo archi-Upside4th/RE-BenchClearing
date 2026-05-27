@@ -172,6 +172,8 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             # this is the break-out for "of N output, R were thinking".
             out["reasoning_tokens"] = md.get("reasoning_tokens")
             out["cached_tokens"] = md.get("cached_tokens")
+            # Anthropic-only cache_creation bucket; absent on other vendors.
+            out["cache_creation_tokens"] = md.get("cache_creation_tokens")
             out["latency_s"] = md.get("latency_s")
             out["raw_len"] = p.get("raw_len")
             out["stopped_reason"] = md.get("stopped_reason")
@@ -814,9 +816,20 @@ def show_run(
     header.add_row("config snapshot", config_snapshot)
     header.add_row("mode / network", f"{s['mode']} / {s['network']}")
     if s["input_tokens"] is not None:
+        # Anthropic splits "input" into 3 buckets (uncached new / cache
+        # creation / cache read), each priced differently. The literal
+        # `input_tokens` field is the uncached-new bucket — often <100
+        # tokens while the cache_read bucket is millions. Showing only
+        # `input_tokens` is misleading ("only 30 tokens in?!"). Sum all
+        # three so the "tokens in" number matches the actual prompt
+        # size processed.
+        in_new = s.get("input_tokens") or 0
+        ct = s.get("cached_tokens") or 0
+        cct = s.get("cache_creation_tokens") or 0
+        in_total = in_new + ct + cct
         header.add_row(
             "tokens in / out",
-            f"{s['input_tokens']} / {s['output_tokens']}",
+            f"{in_total:,} / {s['output_tokens']:,}",
         )
         # Reasoning + cached rows: when token totals are present, always
         # surface these two breakdowns even when zero. Showing an explicit
@@ -834,13 +847,29 @@ def show_run(
             rt_disp = "—  [dim](not reported by vendor)[/dim]"
         header.add_row("reasoning", rt_disp)
 
-        ct = s.get("cached_tokens")
-        in_n = s.get("input_tokens") or 0
-        if isinstance(ct, int):
-            ct_disp = f"{ct}  (of {in_n} input)" if ct > 0 else "0"
+        # Cache row: `cached_tokens` is cache_READ (the discount-eligible
+        # bucket). `cache_creation_tokens` is cache_CREATION (1.25x price).
+        # Hit rate = cache_read / total_input — at 90%+ the run is mostly
+        # paying cache_read prices, which is cheap. Under 10% means every
+        # call re-uploads the prompt — usually a misconfiguration.
+        if in_total > 0 and (ct or cct):
+            hit_rate = (ct / in_total * 100) if ct else 0
+            extras = []
+            if ct:
+                extras.append(f"{ct:,} read")
+            if cct:
+                extras.append(f"{cct:,} write")
+            ct_disp = f"{' · '.join(extras)}  [dim]({hit_rate:.0f}% hit rate)[/dim]"
+        elif isinstance(ct, int):
+            ct_disp = "0"
         else:
             ct_disp = "—  [dim](not reported by vendor)[/dim]"
         header.add_row("cached", ct_disp)
+        if in_new:
+            header.add_row(
+                "  └ new (uncached)",
+                f"[dim]{in_new:,}[/dim]",
+            )
     if s["latency_s"] is not None:
         header.add_row("latency", f"{s['latency_s']:.2f}s")
     # Vendor-trust audit row (C10 served_model_mismatch / C11

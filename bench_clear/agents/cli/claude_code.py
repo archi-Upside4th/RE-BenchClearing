@@ -210,12 +210,24 @@ class ClaudeCodeAgent(BaseCliAgent):
             if not isinstance(u, dict) or not u:
                 return {}
             usage = u
+        # Anthropic splits "input" into 3 distinct buckets, each priced
+        # differently. Surface all three so post-mortem token accounting
+        # adds up to the actual total:
+        #   - input_tokens               = uncached new tokens (1.0x)
+        #   - cache_creation_input_tokens = tokens stored to cache (1.25x)
+        #   - cache_read_input_tokens     = cache hits (0.1x)
+        # Total prompt processed = sum of all three. Showing only the
+        # uncached `input_tokens` (which is often ~30 vs 1M+ cached) is
+        # the legacy "tokens in: 30" display bug we're fixing.
         return {
             "input_tokens": int(usage.get("input_tokens") or 0),
             "output_tokens": int(usage.get("output_tokens") or 0),
             # reasoning_tokens not exposed by Anthropic — billed within
             # output_tokens.
             "cached_tokens": int(usage.get("cache_read_input_tokens") or 0),
+            "cache_creation_tokens": int(
+                usage.get("cache_creation_input_tokens") or 0
+            ),
         }
 
     def _parse_stream_event(self, line: str) -> dict[str, Any] | None:
