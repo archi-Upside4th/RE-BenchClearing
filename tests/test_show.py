@@ -163,7 +163,9 @@ def test_show_run_renders_fixed_layout(tmp_path: Path) -> None:
     assert "fake-model" in out              # model (inline with agent)
     assert "detect" in out                  # mode/network
     assert "tokens in / out" in out
-    assert "1000 / 200" in out
+    # Thousand-separator formatting in show.py since the token-display
+    # fix landed (numbers like 1,021,445 read better than 1021445).
+    assert "1,000 / 200" in out
     assert "latency" in out
     # task ID is shown right under the run ID so the reader can tell
     # what was graded at a glance.
