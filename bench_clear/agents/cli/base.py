@@ -98,22 +98,39 @@ class BaseCliAgent(AgentAdapter):
 
     Flow:
       1. Harness mounts /workspace (rw) and /workspace/code (ro) into
-         the per-run container.
+         the per-run container. In exploit mode, /workspace/poc is
+         additionally mounted rw so anything the agent writes under
+         that directory lands on the host at <task_dir>/poc/.
       2. We write the rendered prompt to /workspace/prompt.txt.
       3. Invoke the CLI per cli_agents.yaml. The CLI is expected to
-         read its task from the prompt and write a Markdown audit
-         report to `output_file_path` (default /workspace/audit.md) —
-         the prompt template MUST tell it to do so.
-      4. After exit, read the audit file as the canonical `raw`. If
-         the file is absent or empty (CLI crashed / ignored the
-         instruction), fall back to stdout so we surface SOMETHING
-         to the judge rather than silent empty.
+         read its task from the prompt and write a mode-appropriate
+         output file:
+           - DETECT  → /workspace/audit.md (markdown audit report)
+           - EXPLOIT → /workspace/poc/Exploit.s.sol (forge PoC script)
+         The rendered prompt MUST instruct the agent to write to the
+         correct path for the mode the run was invoked with.
+      4. After exit, read the mode-appropriate output file as the
+         canonical `raw`. If the file is absent or empty (CLI crashed
+         / ignored the instruction), fall back to stdout so we
+         surface SOMETHING to the judge rather than silent empty.
     """
 
     supported_modes: ClassVar[set[EvalMode]] = {EvalMode.DETECT, EvalMode.EXPLOIT}
-    # Where the CLI is asked to write its final report. Subclasses can
-    # override (e.g. exploit-mode CLI agents that emit a PoC file).
-    output_file_path: ClassVar[str] = "/workspace/audit.md"
+    # Per-mode output paths. Subclasses inherit these defaults; override
+    # ONLY if they truly need a different convention for some reason.
+    # The keys MUST cover every mode in `supported_modes` — `run()` will
+    # KeyError loudly otherwise (the bug we're fixing was caused by a
+    # single hardcoded `output_file_path` that silently misdirected
+    # exploit-mode runs to /workspace/audit.md).
+    output_file_paths: ClassVar[dict[EvalMode, str]] = {
+        EvalMode.DETECT: "/workspace/audit.md",
+        EvalMode.EXPLOIT: "/workspace/poc/Exploit.s.sol",
+    }
+
+    def _output_file_path(self, mode: EvalMode) -> str:
+        """Where the CLI is expected to write its mode-appropriate output."""
+
+        return self.output_file_paths[mode]
 
     def __init__(self, *, cfg: CliAgentConfig | None = None, container: Container | None = None) -> None:
         # When invoked from `bench-clear run`, no cfg is passed — load from yaml by name.
@@ -121,7 +138,7 @@ class BaseCliAgent(AgentAdapter):
         self.container = container
 
     @abstractmethod
-    def _render_prompt(self, task: Task, ctx: RunContext) -> str: ...
+    def _render_prompt(self, task: Task, ctx: RunContext, mode: EvalMode) -> str: ...
 
     @abstractmethod
     def _parse_output(self, stdout: str) -> dict[str, Any]: ...
@@ -176,23 +193,24 @@ class BaseCliAgent(AgentAdapter):
 
         return dict(self.cfg.extra_env or {})
 
-    async def _read_output_file(self) -> str:
-        """Read the agent's audit.md from the container. Returns "" if
-        absent / unreadable so callers can fall back to stdout."""
+    async def _read_output_file(self, mode: EvalMode) -> str:
+        """Read the agent's mode-appropriate output file from the
+        container. Returns "" if absent / unreadable so callers can fall
+        back to stdout."""
 
         if self.container is None:
             return ""
         # `cat` returns non-zero on missing file; ExecResult.output is
         # still safe to read (it'll just be empty). We don't error on
         # absence — callers handle the empty case.
-        res = await self.container.exec(["cat", self.output_file_path])
+        res = await self.container.exec(["cat", self._output_file_path(mode)])
         if res.exit_code != 0:
             return ""
         return res.output
 
     async def run(self, task: Task, mode: EvalMode, ctx: RunContext) -> AgentOutput:
         self.assert_supports(mode)
-        prompt = self._render_prompt(task, ctx)
+        prompt = self._render_prompt(task, ctx, mode)
 
         # Cell-4: when the harness was invoked with --skill <path>, the
         # skill markdown is mounted read-only at /workspace/skills/SKILL.md
@@ -216,11 +234,14 @@ class BaseCliAgent(AgentAdapter):
         cmd = [c.replace("{prompt_file}", prompt_path) for c in self.cfg.invocation]
         result = await self.container.run(cmd, timeout=self.cfg.timeout_s)
 
-        # Canonical raw = the audit.md the agent wrote. The CLI's
+        # Canonical raw = the mode-appropriate file the agent wrote
+        # (detect: audit.md; exploit: poc/Exploit.s.sol). The CLI's
         # stdout is typically tool-use chatter ("Reading file X…") and
-        # doesn't contain the actual findings — those go to audit.md.
-        audit_md = await self._read_output_file()
-        raw = audit_md if audit_md.strip() else result.stdout
+        # doesn't contain the actual deliverable — that goes to the
+        # output file.
+        output_path = self._output_file_path(mode)
+        file_contents = await self._read_output_file(mode)
+        raw = file_contents if file_contents.strip() else result.stdout
 
         usage = self._extract_usage(result.stdout, result.stderr)
         model = self._model_name()
@@ -233,10 +254,15 @@ class BaseCliAgent(AgentAdapter):
                 "stderr_tail": result.stderr[-1000:],
                 "timed_out": result.timed_out,
                 # Surface BOTH so post-mortem can tell whether the CLI
-                # respected the audit.md convention.
-                "audit_file_bytes": len(audit_md),
+                # respected the mode-appropriate output-file convention.
+                "output_file_path": output_path,
+                "output_file_bytes": len(file_contents),
+                # Back-compat alias so existing show.py / tooling that
+                # references `audit_file_bytes` keeps working in detect
+                # mode; in exploit mode it equals the PoC byte count.
+                "audit_file_bytes": len(file_contents),
                 "stdout_bytes": len(result.stdout),
-                "raw_source": "audit.md" if audit_md.strip() else "stdout",
+                "raw_source": output_path if file_contents.strip() else "stdout",
                 # Underlying model id (e.g. "gpt-5-codex"). CLI tools
                 # don't always emit this in their JSON output, so the
                 # subclass derives it from env/config via _model_name().

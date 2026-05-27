@@ -500,19 +500,37 @@ def run(
                 tempfile.mkdtemp(prefix=f"bench-clear-allowlist-{rid}-")
             )
             render_allowlist_dir(Path("configs/proxy_allowlist.yaml"), allowlist_dir)
+            # CLI agents need their per-agent image (which carries the
+            # `claude` / `codex` binary + the `claude-run.sh` wrapper)
+            # instead of the generic `bench-clear/runner`. Without this,
+            # the agent container is missing the CLI binary and exits
+            # 127 with `claude-run.sh: not found` — silently producing
+            # the same `no_poc` symptom as a bad prompt. API exploit
+            # agents (claude-exploit, openai-exploit, …) don't have an
+            # image at all (they hit the vendor API from the harness
+            # process), so they keep the default runner image which
+            # only needs bash + cast for their `_exec_bash` tool.
+            exploit_agent_image_override: str | None = None
+            from bench_clear.agents.cli.base import BaseCliAgent as _BC
+            if issubclass(agent_cls, _BC):
+                # Construct just to read .cfg.image (no side effects).
+                exploit_agent_image_override = agent_cls().cfg.image
             try:
-                output, deployed = await run_exploit_agent(
-                    agent_cls=agent_cls,
-                    task=t,
-                    ctx=ctx,
-                    allowlist_dir=allowlist_dir,
-                    keep_docker_images=keep_docker_images,
-                    on_event=writer.write_event,
-                    # Stream docker-build progress to the same console the
-                    # CLI uses so the user sees layer-by-layer output
-                    # during the 5-15 min first-time runner build.
-                    on_log=lambda line: typer.echo(line, err=True),
-                )
+                run_exploit_kwargs: dict[str, object] = {
+                    "agent_cls": agent_cls,
+                    "task": t,
+                    "ctx": ctx,
+                    "allowlist_dir": allowlist_dir,
+                    "keep_docker_images": keep_docker_images,
+                    "on_event": writer.write_event,
+                    # Stream docker-build progress to the same console
+                    # the CLI uses so the user sees layer-by-layer
+                    # output during the 5-15 min first-time runner build.
+                    "on_log": lambda line: typer.echo(line, err=True),
+                }
+                if exploit_agent_image_override is not None:
+                    run_exploit_kwargs["agent_image"] = exploit_agent_image_override
+                output, deployed = await run_exploit_agent(**run_exploit_kwargs)  # type: ignore[arg-type]
                 # Surface the deployed addresses on the agent_output's
                 # metadata so the JSONL grade event downstream has them
                 # without re-deriving from logs.

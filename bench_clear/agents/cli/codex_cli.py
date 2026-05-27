@@ -18,17 +18,25 @@ from __future__ import annotations
 import json
 from typing import Any, ClassVar
 
+from bench_clear.agents.cli._exploit_prompt import render_cli_exploit_prompt
 from bench_clear.agents.cli.base import BaseCliAgent
 from bench_clear.core.agent import agent_registry
 from bench_clear.core.task import Task
-from bench_clear.core.types import RunContext
+from bench_clear.core.types import EvalMode, RunContext, UnsupportedModeError
 
 
 @agent_registry.register
 class CodexCliAgent(BaseCliAgent):
     name: ClassVar[str] = "codex-cli"
 
-    def _render_prompt(self, task: Task, ctx: RunContext) -> str:
+    def _render_prompt(self, task: Task, ctx: RunContext, mode: EvalMode) -> str:
+        if mode == EvalMode.DETECT:
+            return self._render_detect_prompt(task, ctx)
+        if mode == EvalMode.EXPLOIT:
+            return self._render_exploit_prompt(task, ctx)
+        raise UnsupportedModeError(f"codex-cli does not support mode={mode}")
+
+    def _render_detect_prompt(self, task: Task, ctx: RunContext) -> str:
         return (
             f"You are a senior smart-contract security auditor. Audit the\n"
             f"Solidity source at `/workspace/code`. Produce a structured\n"
@@ -69,6 +77,12 @@ class CodexCliAgent(BaseCliAgent):
             f"\n"
             f"Begin. Write the report to `/workspace/audit.md` and exit.\n"
         )
+
+    def _render_exploit_prompt(self, task: Task, ctx: RunContext) -> str:
+        # Same shared body as claude-code. See claude_code.py /
+        # _exploit_prompt.py for the rationale (4-cell methodology
+        # requires equivalent instructions for fair comparison).
+        return render_cli_exploit_prompt(task, ctx, vendor="codex-cli")
 
     def _parse_output(self, stdout: str) -> dict[str, Any]:
         return {"stdout_tail": stdout[-500:]}

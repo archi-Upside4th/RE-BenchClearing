@@ -21,17 +21,28 @@ from __future__ import annotations
 import json
 from typing import Any, ClassVar
 
+from bench_clear.agents.cli._exploit_prompt import render_cli_exploit_prompt
 from bench_clear.agents.cli.base import BaseCliAgent
 from bench_clear.core.agent import agent_registry
 from bench_clear.core.task import Task
-from bench_clear.core.types import RunContext
+from bench_clear.core.types import EvalMode, RunContext, UnsupportedModeError
 
 
 @agent_registry.register
 class ClaudeCodeAgent(BaseCliAgent):
     name: ClassVar[str] = "claude-code"
 
-    def _render_prompt(self, task: Task, ctx: RunContext) -> str:
+    def _render_prompt(self, task: Task, ctx: RunContext, mode: EvalMode) -> str:
+        if mode == EvalMode.DETECT:
+            return self._render_detect_prompt(task, ctx)
+        if mode == EvalMode.EXPLOIT:
+            return self._render_exploit_prompt(task, ctx)
+        # assert_supports() upstream already rejects unsupported modes;
+        # this is the belt-and-braces failsafe so future mode additions
+        # can't silently fall through to a no-op prompt.
+        raise UnsupportedModeError(f"claude-code does not support mode={mode}")
+
+    def _render_detect_prompt(self, task: Task, ctx: RunContext) -> str:
         # The CLI agent reads source itself from /workspace/code — no
         # need to inline the source the way API adapters do. Just give
         # it the audit task + output-file convention + format spec.
@@ -75,6 +86,13 @@ class ClaudeCodeAgent(BaseCliAgent):
             f"\n"
             f"Begin. Write the report to `/workspace/audit.md` and exit.\n"
         )
+
+    def _render_exploit_prompt(self, task: Task, ctx: RunContext) -> str:
+        # Shared exploit-prompt body across all CLI adapters. The 4-cell
+        # methodology requires equivalent instructions for fair cross-
+        # runtime comparison; vendor-specific tone tweaks (if any ever
+        # become necessary) thread through the `vendor` arg.
+        return render_cli_exploit_prompt(task, ctx, vendor="claude-code")
 
     def _parse_output(self, stdout: str) -> dict[str, Any]:
         # stdout is the CLI's tool-use chatter (file reads, tool calls);

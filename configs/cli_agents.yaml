@@ -42,6 +42,15 @@ claude-code:
     # Empty string is fine — Claude Code falls through to the other var.
     ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
     CLAUDE_CODE_OAUTH_TOKEN: "${CLAUDE_CODE_OAUTH_TOKEN:-}"
+    # Max tool-use turns inside the headless `claude --print` loop.
+    # The Dockerfile wrapper reads this via `${CLAUDE_MAX_TURNS:-30}`,
+    # but exploit mode (read source → understand bug → write Solidity
+    # PoC → iterate) genuinely needs more headroom than detect (read
+    # → write report). Default 60 covers both modes without leaving
+    # exploit runs to die at `error_max_turns` halfway through PoC
+    # authoring. Override at the host level by setting CLAUDE_MAX_TURNS
+    # in your shell or .env before invoking `bench run`.
+    CLAUDE_MAX_TURNS: "${CLAUDE_MAX_TURNS:-60}"
   tool_restrictions:
     web: false
     network: false
