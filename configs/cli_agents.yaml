@@ -51,6 +51,12 @@ claude-code:
     # authoring. Override at the host level by setting CLAUDE_MAX_TURNS
     # in your shell or .env before invoking `bench run`.
     CLAUDE_MAX_TURNS: "${CLAUDE_MAX_TURNS:-60}"
+    # Model pin for Claude Code. Empty → Claude Code's own default
+    # (whichever the OAuth subscription tier serves, usually Sonnet).
+    # Set `ANTHROPIC_MODEL=claude-opus-4-7-latest` (or `opus` alias) in
+    # .env / shell to force Opus, etc. Per-run override:
+    #   ANTHROPIC_MODEL=claude-sonnet-4-5 bench run --agent claude-code ...
+    ANTHROPIC_MODEL: "${ANTHROPIC_MODEL:-}"
   tool_restrictions:
     web: false
     network: false
