@@ -28,6 +28,27 @@ except Exception:  # pragma: no cover - import-time only
 _NETWORK_PREFIX = "bench-clear-run-"
 
 
+def get_image_digest(image_tag: str) -> str:
+    """Return `sha256:<hex>` of the local image with this tag, or '' on miss.
+
+    Used by the repro-metadata layer to record exactly which image bytes
+    a run consumed — so a re-run on the same tag but a different pulled
+    digest can be distinguished from a true reproduction. Best-effort:
+    swallows any docker error (daemon down, image not pulled yet, SDK
+    not installed) and returns ''. The caller decides whether an empty
+    digest is acceptable.
+    """
+
+    if not DOCKER_OK:
+        return ""
+    try:
+        client = docker.from_env()
+        img = client.images.get(image_tag)
+        return str(img.id or "")
+    except Exception:  # noqa: BLE001 — best-effort, never break the run
+        return ""
+
+
 @dataclass(slots=True)
 class Mount:
     source: str  # host path

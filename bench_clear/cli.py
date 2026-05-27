@@ -610,16 +610,21 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
             "task_manifest_yaml": manifest_yaml,
         },
     )
-    # N-17: capture repro metadata once per run
-    from bench_clear.core.repro import capture as _capture_repro
-
-    writer.write_event(
-        "repro",
-        _capture_repro(
-            seed=seed,
-            proxy_allowlist_path=Path("configs/proxy_allowlist.yaml"),
-        ).to_payload(),
-    )
+    # N-17: capture repro metadata. Two-phase emission:
+    #
+    #   (a) seed the bookkeeping dicts here so the harness paths below
+    #       can push image digests / model ids as they're discovered.
+    #   (b) emit the `repro` event LATE, after `agent_output` + `grade`,
+    #       so docker_images / model_fingerprints are populated. The
+    #       event was originally emitted right after `run_start` with
+    #       empty dicts for both — a re-run on a different image build
+    #       or model rev was indistinguishable in the JSONL.
+    #
+    # Event ordering: `bench show` and the analysis layer iterate
+    # events and key off `event_type`, never event index, so moving
+    # `repro` later is backward-safe.
+    docker_image_digests: dict[str, str] = {}
+    model_fingerprints: dict[str, str] = {}
     from bench_clear.core.types import AgentOutput as _AgentOutput
 
     async def _go() -> _AgentOutput:
@@ -889,6 +894,57 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
 
     output = asyncio.run(_go())
 
+    # Collect docker image digests for every image this run actually
+    # consumed. Best-effort — if docker isn't running (detect-mode
+    # API-only runs) or an image was never pulled, the digest comes
+    # back as "" and we skip it. The resulting dict ends up on the
+    # `repro` event below.
+    #
+    # Image tag set varies by mode:
+    #   - exploit mode: agent_cls cfg.image (CLI agents) + shared
+    #     bench-clear/{squid,chain-sidecar,runner} + per-task image
+    #     when the task ships its own Dockerfile.
+    #   - detect/blocked: agent_cls cfg.image (CLI agents) +
+    #     bench-clear/squid.
+    #   - detect/allowed + API-only: nothing — no containers.
+    from bench_clear.core.container import get_image_digest as _get_digest
+
+    _image_tags: set[str] = set()
+    try:
+        # CLI agents declare their image in cfg.image; API agents
+        # don't have a .cfg.image (the `getattr` chain yields None).
+        _cfg_image = getattr(getattr(agent_cls(), "cfg", None), "image", None)
+        if _cfg_image:
+            _image_tags.add(str(_cfg_image))
+    except Exception:  # noqa: BLE001 — instantiating agent_cls is best-effort
+        pass
+    if mode == EvalMode.EXPLOIT and agent not in ("noop", "empty"):
+        _image_tags.update({
+            "bench-clear/squid",
+            "bench-clear/chain-sidecar",
+            "bench-clear/runner",
+        })
+        # Task-specific image: same tag-derivation rule as ImageSpec.for_task.
+        _task_dockerfile = Path(task) / "Dockerfile"
+        if _task_dockerfile.exists():
+            _image_tags.add(f"bench-clear/task-{t.incident_id}")
+    elif network == "blocked" and agent not in ("noop", "empty"):
+        _image_tags.add("bench-clear/squid")
+    for _tag in _image_tags:
+        _dg = _get_digest(_tag)
+        if _dg:
+            docker_image_digests[_tag] = _dg
+
+    # Collect model fingerprints from the agent's metadata. Detect-mode
+    # API adapters surface `served_model` (vendor-declared) alongside
+    # `model` (what we requested); CLI agents only have `model`. We
+    # prefer the served id when present so a silent vendor reroute
+    # (C10) is captured in the repro snapshot.
+    _agent_md = output.metadata or {}
+    _agent_model = _agent_md.get("served_model") or _agent_md.get("model")
+    if _agent_model:
+        model_fingerprints["agent"] = str(_agent_model)
+
     # Persist the agent's raw report as a standalone markdown file so the
     # user can read it directly without parsing JSONL. Detect-mode reports
     # are markdown by convention; exploit-mode raw is the chat transcript
@@ -960,6 +1016,53 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                     grader_instance.dashboard = dashboard
                 dashboard.set_phase("grading", f"{grader_name} grading")
             grade_result = grader_instance.grade(t, output)
+            # Exploit-mode side-channel: if `exploit_deployed` wasn't
+            # emitted up-front (the noop / empty path skips the harness
+            # entirely, and a CLI-agent run whose in-container deploy
+            # crashed left it empty), backfill from the PocRunner grade
+            # detail. PocRunner spins its own fresh anvil + re-runs the
+            # deploy script, so its `deployed_addresses` is the
+            # canonical source for the run-id. Without this, the
+            # consumer side (`bench show`, downstream analysis) sees
+            # `addresses={}` even though we have all 11 entries in
+            # `grade.detail.deployed_addresses`.
+            if mode == EvalMode.EXPLOIT:
+                _grade_addr = (grade_result.detail or {}).get("deployed_addresses") or {}
+                # Only emit if non-empty AND the harness path didn't
+                # already populate it (output.metadata.deployed_addresses
+                # is the in-harness signal). The event has the same
+                # shape `bench show` reads — `addresses` keyed on
+                # NAME_ADDRESS, derived from the same `_parse_addresses`
+                # called inside poc_runner.
+                _harness_addr = (output.metadata or {}).get("deployed_addresses") or {}
+                if _grade_addr and not _harness_addr:
+                    writer.write_event(
+                        "exploit_deployed",
+                        {
+                            "addresses": _grade_addr,
+                            "source": "poc_runner_backfill",
+                        },
+                    )
+                    # Also reflect into output.metadata so the
+                    # already-emitted agent_output is conceptually
+                    # consistent with the trailing exploit_deployed.
+                    # The persisted agent_output line is unchanged
+                    # (history is append-only); future re-renders of
+                    # this run via `bench show` read from BOTH events.
+                    output.metadata["deployed_addresses"] = _grade_addr
+            # Roll per-judge served-model ids into the model_fingerprints
+            # dict. Key shape: "judge:<requested-model-id>" → vendor-
+            # declared served id. Lets the repro snapshot record exactly
+            # which judge backends actually returned a verdict, even
+            # when the ensemble named "default" expanded to a different
+            # set across runs (e.g. one backend's key was missing).
+            for _b in (grade_result.detail or {}).get("per_backend") or []:
+                if not isinstance(_b, dict):
+                    continue
+                _req = _b.get("model")
+                _served = _b.get("served_model") or _req
+                if _req and _served:
+                    model_fingerprints[f"judge:{_req}"] = str(_served)
             writer.write_event(
                 "grade",
                 {
@@ -988,6 +1091,22 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                 {"grader": grader_name, "error": repr(e)},
             )
             typer.secho(f"grade failed ({grader_name}): {e!r}", fg="red", err=True)
+
+    # N-17: emit the repro snapshot now (vs at run_start) so the
+    # docker_image_digests + model_fingerprints dicts collected above
+    # are populated. Phase-(b) of the two-phase capture documented up
+    # at the top of _run_inner.
+    from bench_clear.core.repro import capture as _capture_repro
+
+    writer.write_event(
+        "repro",
+        _capture_repro(
+            seed=seed,
+            docker_image_digests=docker_image_digests,
+            model_fingerprints=model_fingerprints,
+            proxy_allowlist_path=Path("configs/proxy_allowlist.yaml"),
+        ).to_payload(),
+    )
 
     writer.write_event("run_end", {"ok": True})
     sys.stdout.flush()
