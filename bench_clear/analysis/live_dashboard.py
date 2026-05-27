@@ -275,6 +275,22 @@ class LiveDashboard:
         except Exception:  # noqa: BLE001 — never re-raise from teardown
             pass
 
+        # Persist the dashboard's final state to the main terminal buffer.
+        # `screen=True` mode means everything that was on the alternate
+        # screen (recent agent actions, token totals, judge statuses,
+        # phase history) gets nuked by Live.stop() above. Without this
+        # repaint the user only sees the post-run grade table — losing
+        # the entire investigation transcript they were just watching.
+        # Renders the current Layout once with the regular Console so it
+        # lands in scrollback and stays readable. Skipped silently when
+        # the console doesn't support full rendering (file=StringIO test
+        # fixtures, non-TTY pipelines).
+        try:
+            if exc_type is None and self._console.is_terminal:
+                self._console.print(self._layout)
+        except Exception:  # noqa: BLE001
+            pass
+
     # ----------------------------- public API ---------------------------- #
 
     def set_phase(self, phase: str, detail: str = "") -> None:
