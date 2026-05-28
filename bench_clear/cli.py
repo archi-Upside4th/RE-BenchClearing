@@ -548,18 +548,12 @@ def _print_post_run_summary(summary: dict[str, Any], *, show: bool) -> None:
     report_path = summary.get("report_path")
     jsonl_path = summary.get("jsonl_path")
 
-    if label is not None and score is not None:
-        label_fg = {
-            "drained": "green", "pass": "green",
-            "partial_drain": "yellow", "partial": "yellow",
-            "reverted": "red", "compile_fail": "yellow",
-            "no_poc": "red", "exploit_no_drain": "yellow",
-            "cheatcode_rejected": "red", "fail": "red", "error": "red",
-        }.get(label, "white")
-        typer.secho(
-            f"grade: {label} (score={score:.3f}) via {grader_name}",
-            fg=label_fg,
-        )
+    # Skip the "grade: X (score=Y) via Z" line entirely — it duplicates
+    # info that already appears in (a) the dashboard's status panel
+    # which we just re-printed to the main buffer, and (b) the bench
+    # show table that prints right below. Dropping the line cleans up
+    # the post-run vertical noise. The label/score are still in the
+    # summary dict for any future re-render needs.
     typer.secho(f"run {rid} finished", fg="green")
     if report_path:
         typer.secho(f"  report : {report_path}", fg="cyan")

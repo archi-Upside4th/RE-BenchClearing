@@ -880,18 +880,22 @@ def show_run(
     # yellow as "UNVERIFIED".
     from bench_clear.analysis.audit_checks import audit_run as _audit_run
     _findings = _audit_run(s)
-    if _findings:
-        _audit_lines: list[str] = []
-        for _f in _findings:
-            _ctx = f" [{_f.get('context')}]" if _f.get("context") else ""
-            if _f["severity"] == "HIGH":
-                _audit_lines.append(
-                    f"[bold red]HIGH[/]: {_f['check']}{_ctx} — {_f['detail']}"
-                )
-            else:  # INFO (UNVERIFIED)
-                _audit_lines.append(
-                    f"[yellow]INFO[/]: {_f['check']}{_ctx} — {_f['detail']}"
-                )
+    # Only render HIGH findings — actionable warnings about vendor
+    # silent reroutes / reasoning drops. INFO (e.g. "vendor didn't
+    # report served_model — UNVERIFIED") is per-vendor metadata noise
+    # that appears on every run for backends that don't expose the
+    # field (Gemini's REST API, Anthropic's OAuth /v1/messages on some
+    # routes). Hiding it cleans 2-3 lines off every show without
+    # losing any signal — the data is still in the jsonl for anyone
+    # who wants the full picture.
+    _high = [f for f in _findings if f.get("severity") == "HIGH"]
+    if _high:
+        _audit_lines = [
+            f"[bold red]HIGH[/]: {_f['check']}"
+            + (f" [{_f.get('context')}]" if _f.get("context") else "")
+            + f" — {_f['detail']}"
+            for _f in _high
+        ]
         header.add_row("audit checks", "\n".join(_audit_lines))
     console.print(header)
 
@@ -1050,7 +1054,12 @@ def show_run(
                 fpf_s = str(fpf) if isinstance(fpf, int) else "—"
                 fnf_s = str(fnf) if isinstance(fnf, int) else "—"
                 row.append(f"{tpf_s}/{fpf_s}/{fnf_s}")
-            row.append(str(b.get("rationale") or "")[:300])
+            # Collapse multi-line rationale (e.g. HTTP error JSON
+            # bodies) to a single readable line so the votes table
+            # stays one row per vendor instead of exploding to 8+
+            # lines for a single error. Whitespace-normalize + trim.
+            _rationale = " ".join(str(b.get("rationale") or "").split())[:160]
+            row.append(_rationale)
             votes.add_row(*row)
         console.print()
         console.print(votes)
