@@ -174,7 +174,11 @@ class _State:
     phase: _PhaseState = field(default_factory=_PhaseState)
     tokens: _Tokens = field(default_factory=_Tokens)
     judges: dict[str, _JudgeState] = field(default_factory=dict)
-    actions: deque[_Action] = field(default_factory=lambda: deque(maxlen=5))
+    # Bumped from 5 to 50 so the "recent actions" panel fills the
+    # available vertical space instead of leaving the bottom 80% of
+    # the box empty. On terminals shorter than ~60 rows Rich's table
+    # auto-truncates with ellipsis, so this stays safe.
+    actions: deque[_Action] = field(default_factory=lambda: deque(maxlen=50))
     status_line: str = ""
 
 

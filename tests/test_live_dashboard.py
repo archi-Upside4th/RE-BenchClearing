@@ -118,21 +118,26 @@ def test_estimate_cost_longer_key_wins_substring() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_action_log_keeps_only_last_5() -> None:
-    """Logging 10 actions retains exactly the 5 most recent."""
+def test_action_log_keeps_only_last_50() -> None:
+    """Logging 60 actions retains exactly the 50 most recent.
+
+    Cap bumped from 5 → 50 so the dashboard's recent-actions panel
+    fills the available vertical space instead of leaving ~80% of
+    the box empty.
+    """
 
     d = LiveDashboard(
         run_id="r3", task_id="t", agent="a", mode="detect",
         timeout_s=60, console=_silent_console(),
     )
     with d:
-        for i in range(10):
+        for i in range(60):
             d.log_action(tool="Bash", summary=f"step {i}")
         actions = list(d._state.actions)  # private state inspection
-    assert len(actions) == 5
-    # The first 5 should have been evicted; we keep step 5..9.
+    assert len(actions) == 50
+    # The first 10 should have been evicted; we keep step 10..59.
     summaries = [a.summary for a in actions]
-    assert summaries == [f"step {i}" for i in range(5, 10)]
+    assert summaries == [f"step {i}" for i in range(10, 60)]
 
 
 def test_token_updates_accumulate() -> None:

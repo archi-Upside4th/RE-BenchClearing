@@ -55,6 +55,42 @@ logger = logging.getLogger("bench_clear.cli_agent")
 _CLI_CONFIG_PATH = Path("configs/cli_agents.yaml")
 
 
+def _render_thinking_md(
+    *, rid: str, task_id: str, agent: str, mode: str, events: list[dict[str, Any]],
+) -> str:
+    """Render an agent's full reasoning + tool transcript as Markdown.
+
+    One entry per stream event in chronological order. Tool calls
+    rendered as bold ALL-CAPS labels with their summary inline;
+    Think / Reason blocks rendered as block quotes so they read
+    naturally. Lets the user re-read the agent's chain of thought
+    after the run without having to dig through jsonl.
+    """
+
+    lines = [
+        f"# Thinking process — `{rid}`",
+        f"task: `{task_id}` · agent: `{agent}` · mode: `{mode}` · events: {len(events)}",
+        "",
+    ]
+    for ev in events:
+        elapsed = ev.get("elapsed_s", 0)
+        kind = ev.get("kind")
+        ts = f"`{elapsed:6.2f}s`"
+        if kind == "tool_use":
+            tool = ev.get("tool", "?")
+            summary = ev.get("summary", "")
+            lines.append(f"- {ts}  **{tool}**  `{summary}`")
+        elif kind == "thought":
+            label = ev.get("label", "Think")
+            text = ev.get("text", "")
+            lines.append(f"- {ts}  *{label}*")
+            for sub in text.splitlines() or [text]:
+                lines.append(f"  > {sub}")
+        else:
+            lines.append(f"- {ts}  {kind}  {ev}")
+    return "\n".join(lines) + "\n"
+
+
 @dataclass(slots=True)
 class CliAgentConfig:
     image: str
@@ -251,6 +287,10 @@ class BaseCliAgent(AgentAdapter):
 
         cmd = [c.replace("{prompt_file}", prompt_path) for c in self.cfg.invocation]
 
+        # Anchor for thinking_log timestamps + persistent transcript file.
+        import time as _time
+        _start_t = _time.monotonic()
+
         # Live-dashboard path: parse each NDJSON line as it arrives so
         # the dashboard can show the agent's tool-use progress in
         # real time. When `ctx.dashboard is None` (CI / --no-live /
@@ -259,11 +299,26 @@ class BaseCliAgent(AgentAdapter):
         # landed — same return shape, same usage parsing, same files.
         dashboard = getattr(ctx, "dashboard", None)
         parse_stream = getattr(self, "_parse_stream_event", None)
-        if dashboard is not None and callable(parse_stream):
+        # Capture EVERY thinking/tool event regardless of dashboard state
+        # so we can dump the full transcript to runs/thinking_process/
+        # at the end. The dashboard's bounded 50-entry queue is for
+        # visibility; this list is for the persistent record.
+        thinking_log: list[dict[str, Any]] = []
+        if callable(parse_stream) and (dashboard is not None or True):
             turn_counter = {"n": 0}
 
             def _dispatch(ev: dict[str, Any]) -> None:
                 kind = ev.get("kind")
+                # Always record to thinking_log (used post-run to write
+                # the persistent transcript). Dashboard calls are gated.
+                if kind in ("tool_use", "thought"):
+                    import time as _t
+                    thinking_log.append({
+                        "elapsed_s": round(_t.monotonic() - _start_t, 2),
+                        **ev,
+                    })
+                if dashboard is None:
+                    return
                 if kind == "tool_use":
                     dashboard.log_action(
                         tool=str(ev.get("tool") or "?"),
@@ -325,6 +380,31 @@ class BaseCliAgent(AgentAdapter):
         model = self._model_name()
         served_model = self._extract_served_model(result.stdout, result.stderr)
 
+        # Persist the full agent reasoning + tool transcript so the user
+        # can re-read the agent's chain of thought after the run. The
+        # dashboard's recent-actions panel is bounded to 50 entries for
+        # screen-space; this file has everything. Path mirrors
+        # runs/reports/ convention so they're trivially diff-able.
+        thinking_path: str | None = None
+        if thinking_log:
+            try:
+                from pathlib import Path as _P
+                _td = _P("runs/thinking_process")
+                _td.mkdir(parents=True, exist_ok=True)
+                _safe = lambda s: "".join(c if c.isalnum() or c in "-._" else "_" for c in str(s))
+                _fname = (
+                    f"{_safe(ctx.run_id)}__{_safe(task.incident_id)}__"
+                    f"{_safe(self.name)}__{_safe(mode.value)}.md"
+                )
+                _path = _td / _fname
+                _path.write_text(_render_thinking_md(
+                    rid=ctx.run_id, task_id=task.incident_id,
+                    agent=self.name, mode=mode.value, events=thinking_log,
+                ), encoding="utf-8")
+                thinking_path = str(_path)
+            except Exception as _e:  # noqa: BLE001 — never fail the run on a transcript write
+                logger.warning("thinking_process dump failed: %r", _e)
+
         return AgentOutput(
             raw=raw,
             parsed=self._parse_output(result.stdout),
@@ -342,6 +422,10 @@ class BaseCliAgent(AgentAdapter):
                 "audit_file_bytes": len(file_contents),
                 "stdout_bytes": len(result.stdout),
                 "raw_source": output_path if file_contents.strip() else "stdout",
+                # Path to the full agent reasoning transcript (None when
+                # the agent didn't produce any think/reason events —
+                # legacy single-JSON output mode, mostly).
+                "thinking_process_path": thinking_path,
                 # Underlying model id (e.g. "gpt-5-codex"). CLI tools
                 # don't always emit this in their JSON output, so the
                 # subclass derives it from env/config via _model_name().

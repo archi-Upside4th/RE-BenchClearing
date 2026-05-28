@@ -94,6 +94,8 @@ runs/jsonl/*
 !runs/jsonl/.gitkeep
 runs/reports/*
 !runs/reports/.gitkeep
+runs/thinking_process/*
+!runs/thinking_process/.gitkeep
 runs/pocs/*
 !runs/pocs/.gitkeep
 # Per-run summary index — append-only, machine-derived. Each user
