@@ -548,17 +548,18 @@ def _print_post_run_summary(summary: dict[str, Any], *, show: bool) -> None:
     report_path = summary.get("report_path")
     jsonl_path = summary.get("jsonl_path")
 
-    # Skip the "grade: X (score=Y) via Z" line entirely — it duplicates
-    # info that already appears in (a) the dashboard's status panel
-    # which we just re-printed to the main buffer, and (b) the bench
-    # show table that prints right below. Dropping the line cleans up
-    # the post-run vertical noise. The label/score are still in the
-    # summary dict for any future re-render needs.
-    typer.secho(f"run {rid} finished", fg="green")
-    if report_path:
-        typer.secho(f"  report : {report_path}", fg="cyan")
-    if jsonl_path:
-        typer.secho(f"  jsonl  : {jsonl_path}", fg="cyan")
+    # When --show is on (default), the bench show table prints below
+    # with the run-id as its first row and the report/jsonl paths
+    # implicit from the rid + naming convention. The "run X finished /
+    # report : / jsonl :" trio is pure noise in that case — drop it.
+    # When --no-show, KEEP them: the user has no other surface that
+    # carries the rid + paths, so they need this trio for follow-ups.
+    if not show:
+        typer.secho(f"run {rid} finished", fg="green")
+        if report_path:
+            typer.secho(f"  report : {report_path}", fg="cyan")
+        if jsonl_path:
+            typer.secho(f"  jsonl  : {jsonl_path}", fg="cyan")
 
     if show and jsonl_path:
         from pathlib import Path as _P
