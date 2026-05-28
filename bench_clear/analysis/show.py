@@ -628,9 +628,15 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
     timing = s.get("timing_s")
     if isinstance(timing, dict) and timing:
         # Render in a stable phase order; unknown keys go at the end.
+        # `agent_s` is the LLM/PoC-writing wall-clock — usually 90%+
+        # of total exploit runtime — rendered first so it dwarfs the
+        # harness phases visually and the eye lands on the right
+        # number. The poc_run_s/poc_exec_s legacy duo is kept for
+        # back-compat across older jsonl runs.
         phase_order = (
+            "agent_s",
             "anvil_boot_s", "fund_attacker_s", "deploy_s",
-            "snapshot_pre_s", "poc_run_s", "snapshot_post_s",
+            "snapshot_pre_s", "poc_exec_s", "poc_run_s", "snapshot_post_s",
         )
         seen: set[str] = set()
         parts: list[str] = []

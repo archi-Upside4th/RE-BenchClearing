@@ -426,6 +426,13 @@ class BaseCliAgent(AgentAdapter):
                 # the agent didn't produce any think/reason events —
                 # legacy single-JSON output mode, mostly).
                 "thinking_process_path": thinking_path,
+                # Wall-clock seconds the agent (CLI binary) spent
+                # thinking + tool-using inside its container. For
+                # exploit mode this is usually 90%+ of total runtime
+                # — without it the `time` row in bench show showed
+                # only the ~4s harness phases (anvil + deploy + score)
+                # and looked like nothing took any time.
+                "latency_s": round(_time.monotonic() - _start_t, 2),
                 # Underlying model id (e.g. "gpt-5-codex"). CLI tools
                 # don't always emit this in their JSON output, so the
                 # subclass derives it from env/config via _model_name().
