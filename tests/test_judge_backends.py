@@ -65,6 +65,13 @@ def test_backend_handles_missing_api_key(cls, env_var, monkeypatch) -> None:
     """When no API key is set, backends return matched=false instead of raising."""
 
     monkeypatch.delenv(env_var, raising=False)
+    # ClaudeJudgeBackend has a second auth path (CLAUDE_CODE_OAUTH_TOKEN).
+    # The "no API key" short-circuit only fires when BOTH are missing —
+    # the test's existing env can carry the OAuth token from .env loading,
+    # which would route us to a real HTTP call. Clear it here so the
+    # short-circuit fires deterministically.
+    if cls is ClaudeJudgeBackend:
+        monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
     backend = cls()
     raw = backend.complete("anything")
     parsed = json.loads(raw)
