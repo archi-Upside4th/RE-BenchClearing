@@ -79,14 +79,33 @@ class ClaudeJudgeBackend(JudgeBackend):
         self.last_meta: dict[str, Any] = {}
 
     def complete(self, prompt: str) -> str:
+        # Two auth paths — OAuth wins if both set, matching the
+        # convention used by the claude-code agent adapter
+        # (configs/cli_agents.yaml). OAuth lets you bill judge calls
+        # against your Pro/Max subscription quota instead of a per-token
+        # API key. Requires the `anthropic-beta: oauth-2025-04-20`
+        # header for /v1/messages — without it the endpoint rejects
+        # the bearer token.
+        oauth = os.getenv("CLAUDE_CODE_OAUTH_TOKEN")
         api_key = os.getenv("ANTHROPIC_API_KEY")
-        if not api_key:
-            return json.dumps({"matched": False, "rationale": "no ANTHROPIC_API_KEY"})
-        headers = {
-            "x-api-key": api_key,
-            "anthropic-version": self.api_version,
-            "content-type": "application/json",
-        }
+        if oauth:
+            headers = {
+                "Authorization": f"Bearer {oauth}",
+                "anthropic-version": self.api_version,
+                "anthropic-beta": "oauth-2025-04-20",
+                "content-type": "application/json",
+            }
+        elif api_key:
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": self.api_version,
+                "content-type": "application/json",
+            }
+        else:
+            return json.dumps({
+                "matched": False,
+                "rationale": "no ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN",
+            })
         payload: dict[str, Any] = {
             "model": self.model_id,
             "max_tokens": _MAX_TOKENS,

@@ -93,7 +93,7 @@ bench run --agent codex-cli --task <T> --mode detect --judge-ensemble no-gemini
 | 변수 | 용도 |
 |---|---|
 | `ANTHROPIC_API_KEY` | claude-detect / claude-exploit / claude-code / claude judge |
-| `CLAUDE_CODE_OAUTH_TOKEN` | `claude-code` 에이전트 전용 — `claude setup-token` 으로 발급한 장수명 OAuth 토큰. Pro/Max 구독 quota 로 동작. `ANTHROPIC_API_KEY` 와 둘 다 있으면 OAuth 우선. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Claude Code 에이전트 + Claude judge backend 둘 다 사용. `claude setup-token` 으로 발급한 장수명 OAuth 토큰. Pro/Max 구독 quota 로 동작 (judge 도 API key 결제 없이 굴러감). `ANTHROPIC_API_KEY` 와 둘 다 있으면 OAuth 우선. |
 | `OPENAI_API_KEY` | openai-detect / openai-exploit / openai-codex-detect / codex-cli / openai judge |
 | `GEMINI_API_KEY` | gemini-detect / gemini-exploit / gemini judge |
 | `OPENROUTER_API_KEY` | openrouter-detect / openrouter-exploit / openrouter judge |
