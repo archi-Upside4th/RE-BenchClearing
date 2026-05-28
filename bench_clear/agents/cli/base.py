@@ -262,32 +262,16 @@ class BaseCliAgent(AgentAdapter):
         if dashboard is not None and callable(parse_stream):
             turn_counter = {"n": 0}
 
-            def _on_line(line: str) -> None:
-                try:
-                    ev = parse_stream(line)
-                except Exception:  # noqa: BLE001
-                    return
-                if not ev:
-                    return
+            def _dispatch(ev: dict[str, Any]) -> None:
                 kind = ev.get("kind")
                 if kind == "tool_use":
                     dashboard.log_action(
                         tool=str(ev.get("tool") or "?"),
                         summary=str(ev.get("summary") or ""),
                     )
-                    # An assistant message with a tool_use block is
-                    # also a "turn" by Claude Code's accounting; bump
-                    # the counter so the phase panel ticks forward
-                    # even when only tool_use is emitted.
                     turn_counter["n"] += 1
                     dashboard.set_turn(turn_counter["n"])
                 elif kind == "thought":
-                    # Model's reasoning / narration — surface it in the
-                    # action log alongside tool calls so the user can
-                    # watch the agent's thinking, not just its shell
-                    # invocations. Labeled "Think" for extended-thinking
-                    # blocks and "Reason" for plain assistant text;
-                    # both render in the same slot as tools.
                     dashboard.log_action(
                         tool=str(ev.get("label") or "Think"),
                         summary=str(ev.get("text") or ""),
@@ -298,19 +282,27 @@ class BaseCliAgent(AgentAdapter):
                     turn_counter["n"] += 1
                     dashboard.set_turn(turn_counter["n"])
                 elif kind == "tokens":
-                    # The terminal `result`/`turn.completed` event carries
-                    # CUMULATIVE totals. update_tokens is additive, so we
-                    # set the deltas relative to whatever has already been
-                    # streamed (currently nothing for CLI agents — they
-                    # only emit the terminal event with totals). Pass the
-                    # cumulative numbers; the dashboard's _on_event hook
-                    # for agent_output later uses max(), preventing
-                    # double-counting.
                     dashboard.update_tokens(
                         input=int(ev.get("input") or 0),
                         output=int(ev.get("output") or 0),
                         cached=int(ev.get("cached") or 0),
                     )
+
+            def _on_line(line: str) -> None:
+                try:
+                    ev = parse_stream(line)
+                except Exception:  # noqa: BLE001
+                    return
+                if not ev:
+                    return
+                # One stream-json line can carry MULTIPLE dashboard events
+                # (e.g. claude's assistant message with both `text` and
+                # `tool_use` blocks). `_parse_stream_event` returns the
+                # first event as the top-level dict and the rest under
+                # `_extra`. Drain them all in order.
+                _dispatch(ev)
+                for extra in ev.get("_extra") or []:
+                    _dispatch(extra)
             # Surface a sensible default phase / status so the dashboard
             # doesn't sit on "setup" while the CLI binary churns.
             dashboard.set_phase("agent", f"{self.name} running")

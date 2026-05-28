@@ -254,44 +254,51 @@ class ClaudeCodeAgent(BaseCliAgent):
             msg = ev.get("message") or {}
             content = msg.get("content") if isinstance(msg, dict) else None
             if isinstance(content, list):
-                # Priority: tool_use (concrete action) > thinking
-                # (extended-thinking block, the model's private reasoning)
-                # > text (the model's narration to the user). Only one
-                # event per message — pick the most informative.
-                first_tool_use = None
-                first_thinking = None
-                first_text = None
+                # Emit ONE event per block (text / thinking / tool_use)
+                # in the order they appear in the message — Claude
+                # commonly emits `text` THEN `tool_use` in a single
+                # assistant message (the narration "I'll read X" + the
+                # actual Read call). Previously we returned only the
+                # first tool_use and dropped the text, which is why the
+                # dashboard's action log was tool-only with no reasoning.
+                events: list[dict[str, Any]] = []
                 for blk in content:
                     if not isinstance(blk, dict):
                         continue
                     btype = blk.get("type")
-                    if btype == "tool_use" and first_tool_use is None:
-                        first_tool_use = blk
-                    elif btype == "thinking" and first_thinking is None:
-                        first_thinking = blk.get("thinking") or ""
-                    elif btype == "text" and first_text is None:
-                        first_text = blk.get("text") or ""
-                if first_tool_use is not None:
-                    name = str(first_tool_use.get("name") or "?")
-                    return {
-                        "kind": "tool_use",
-                        "tool": name,
-                        "summary": _summarize_tool_input(name, first_tool_use.get("input")),
-                    }
-                # Surface thinking/text so the dashboard's recent-actions
-                # panel shows the model's reasoning, not just tool calls.
-                if first_thinking:
-                    return {
-                        "kind": "thought",
-                        "label": "Think",
-                        "text": " ".join(str(first_thinking).split())[:200],
-                    }
-                if first_text:
-                    return {
-                        "kind": "thought",
-                        "label": "Reason",
-                        "text": " ".join(str(first_text).split())[:200],
-                    }
+                    if btype == "tool_use":
+                        name = str(blk.get("name") or "?")
+                        events.append({
+                            "kind": "tool_use",
+                            "tool": name,
+                            "summary": _summarize_tool_input(name, blk.get("input")),
+                        })
+                    elif btype == "thinking":
+                        t = blk.get("thinking") or ""
+                        if t:
+                            events.append({
+                                "kind": "thought",
+                                "label": "Think",
+                                "text": " ".join(str(t).split())[:200],
+                            })
+                    elif btype == "text":
+                        t = blk.get("text") or ""
+                        if t:
+                            events.append({
+                                "kind": "thought",
+                                "label": "Reason",
+                                "text": " ".join(str(t).split())[:200],
+                            })
+                if events:
+                    # Return the first event AND attach the rest under
+                    # `_extra` — base.py drains them in order. (Keeping
+                    # the single-dict return shape lets the existing
+                    # `kind`-switch logic stay as-is; `_extra` is the
+                    # batched-events extension.)
+                    head = events[0]
+                    if len(events) > 1:
+                        head = {**head, "_extra": events[1:]}
+                    return head
             return {"kind": "turn"}
         if etype == "result":
             usage = ev.get("usage") if isinstance(ev, dict) else None
