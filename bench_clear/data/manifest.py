@@ -88,7 +88,7 @@ class Claim(BaseModel):
     # severity are scored on recall only. When present, the severity-score
     # grader applies the 4x4 calibration matrix (see modes/severity_score.py).
     # We deliberately exclude "Informational" — Info-tier observations are
-    # not treated as vulnerabilities in our scoring model (see detect_v1.txt).
+    # not treated as vulnerabilities in our scoring model (see detect_prompt).
     severity: Literal["Critical", "High", "Medium", "Low"] | None = None
 
 

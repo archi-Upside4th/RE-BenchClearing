@@ -21,7 +21,7 @@ from bench_clear.core.task import Task
 from bench_clear.core.types import AgentOutput, EvalMode, RunContext
 
 DETECT_PROMPT_PATH = (
-    Path(__file__).resolve().parent.parent.parent.parent / "prompts" / "detect_v1.txt"
+    Path(__file__).resolve().parent.parent.parent.parent / "prompts" / "detect_prompt"
 )
 
 

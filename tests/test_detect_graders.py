@@ -353,7 +353,7 @@ def test_hybrid_claim_only_skips_judge() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Per-finding FN parsing (`missed` array in judge_recall.txt v2)              #
+# Per-finding FN parsing (`missed` array in judge_prompt v2)                  #
 # --------------------------------------------------------------------------- #
 
 

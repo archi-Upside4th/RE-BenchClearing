@@ -1023,7 +1023,7 @@ def show_run(
         # Per-finding counts (only meaningful for the new extended prompt).
         # Hide the column entirely if no judge in this run reported them.
         # FN is added when the judge prompt includes the `missed` array
-        # (post-`judge_recall.txt` FN-row update); legacy judges that
+        # (post-`judge_prompt` FN-row update); legacy judges that
         # only report tp/fp render as `tp/fp/—`.
         has_findings = any(
             "tp_findings" in b or "fp_findings" in b or "fn_findings" in b

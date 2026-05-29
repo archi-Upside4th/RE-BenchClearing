@@ -339,7 +339,7 @@ class JudgeBackend(ABC):
 
 
 _DEFAULT_JUDGE_PROMPT = (
-    Path(__file__).resolve().parent.parent.parent / "prompts" / "judge_recall.txt"
+    Path(__file__).resolve().parent.parent.parent / "prompts" / "judge_prompt"
 )
 
 
