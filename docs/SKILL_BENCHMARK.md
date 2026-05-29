@@ -14,7 +14,7 @@ runtime) and **methodology** (no skill vs an audit-methodology SKILL.md).
 | Agent runtime (CLI)  | **Cell 3** LLM + Agent | **Cell 4** LLM + Agent + Skill |
 
 Variables held constant across all four cells:
-- **Same base prompt** — `prompts/detect_v1.txt` is the canonical detect
+- **Same base prompt** — `prompts/detect_prompt` is the canonical detect
   prompt. Cells 2 and 4 differ from cells 1 and 3 only by additionally
   exposing a SKILL.md (concat into prompt for 2, mounted file for 4).
 - **Same task code** — `code/` mounted read-only into the agent's
@@ -82,7 +82,7 @@ validated for existence at parse time and threaded into
 
 ### Cell 2 path (API adapters)
 
-`prompts/detect_v1.txt` contains a `{{SKILL_BLOCK}}` placeholder.
+`prompts/detect_prompt` contains a `{{SKILL_BLOCK}}` placeholder.
 `BaseDetectApiAgent._assemble_prompt()` substitutes it:
 - with empty string when `ctx.skill_path is None` (and collapses the
   resulting triple-newline gap)
@@ -217,7 +217,7 @@ explicitly (a "cell 2 won" claim depends on which skill).
 
 - 4-cell methodology source: user's notion doc "skill, agent 환경 조사
   및 평가 방법" (2026-05-23 to 2026-05-29).
-- `prompts/detect_v1.txt` — canonical detect prompt with
+- `prompts/detect_prompt` — canonical detect prompt with
   `{{SKILL_BLOCK}}` placeholder.
 - `bench_clear/skills/README.md` — committed-skill manifest.
 - `scripts/fetch_skills.sh` — license-prompted fetch for OZ and gate.

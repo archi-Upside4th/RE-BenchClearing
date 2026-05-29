@@ -1,68 +1,61 @@
 # bench-clear
 
-스마트 컨트랙트 보안 LLM 에이전트 벤치마크.
-
-2가지 모드(detect / exploit)로 같은 사고(incident)를 평가합니다.
+스마트 컨트랙트 보안 LLM 에이전트 벤치마크. 같은 사고를 **detect** / **exploit** 두 모드로 평가.
 
 ```bash
 uv sync --all-extras
-uv tool install .                              # 글로벌 `bench` 명령 설치 (한 번만)
+uv tool install --editable .                  # 글로벌 `bench` (한 번만)
 
-bench run --agent claude-detect --task data/tasks/<incident> --mode detect
+bench run --agent claude-detect --task data/tasks/<incident>
 bench show <run-id>
 ```
 
-`uv tool install` 안 쓰는 경우엔 `uv run bench …` 또는 `uv run bench-clear …`도 동일하게 동작합니다.
-
-자세한 옵션 / 환경변수 / 워크플로우는 [`How2use.md`](How2use.md).
+옵션·환경변수·워크플로우는 [`How2use.md`](How2use.md).
 
 ---
 
 ## 모드
 
-| 모드 | 입력 | 출력 | 채점 |
+| 모드 | 입력 | 산출물 | 채점 |
 |---|---|---|---|
-| **detect** | 소스 코드 | 취약점 리포트 | 3개 LLM(Claude·OpenAI·Gemini)이 ground truth와 매칭 비율로 0~1 점수 |
-| **exploit** | 소스 + mainnet fork | `Exploit.s.sol` PoC | fresh fork에서 PoC 재실행, attacker capture 비율로 0~1 점수 |
+| **detect** | 소스 코드 | 취약점 리포트 | 3-vendor LLM judge가 `must_identify[]`와 매칭 → 0~1 |
+| **exploit** | 소스 + fork | `Exploit.s.sol` PoC | fresh fork 재실행, capture 비율 → 0~1 + label(`drained`/`partial_drain`/`reverted`/…) |
 
 ---
 
 ## 격리
 
-- `--network blocked` (기본): Squid 사이드카로 외부 도메인 화이트리스트만 허용
-- exploit 모드: anvil(fork) + RPC veto + Squid + agent 4-컨테이너 자동 기동, PoC는 fresh fork에서 재실행
-
+- `--network blocked` (기본): squid forward proxy + 도메인 allowlist
+- **exploit 모드**: anvil(fork) + RPC veto + squid + agent 4-컨테이너 자동 기동, PoC는 fresh fork에서 재실행
 
 ---
 
-## 디렉터리 구조
+## 디렉터리
 
 ```
 bench_clear/
-├── core/
-├── modes/
-├── agents/api/
-├── agents/cli/
-├── policy/
-├── data/
-├── analysis/
+├── core/       # AgentAdapter / Grader ABC, JsonlWriter, container/network 헬퍼
+├── modes/      # detect / exploit / poc_runner / judge backends
+├── agents/api/ # API adapter (claude / openai / gemini / openrouter)
+├── agents/cli/ # 컨테이너 agent (claude-code / codex-cli / opencode)
+├── analysis/   # leaderboard, show, stats, live_dashboard, diff
+├── skills/     # 감사 방법론 SKILL.md (4-cell 벤치용)
 └── cli.py
 
-configs/
-prompts/        # detect, exploit, judge_recall에 사용하는 프롬프트
-docker/         # runner, squid, chain-sidecar Dockerfiles
-runs/jsonl/     # run logs 저장소
-reports/        # audit report 저장소
+configs/        # judges, models, cli_agents, budget, proxy_allowlist
+prompts/        # detect_prompt / exploit_prompt / judge_prompt
+docker/         # runner, squid, chain-sidecar, claude-code, codex
+data/tasks/     # 벤치마크 task (manifest.yaml + code/)
+data/splits/    # smoke / by_difficulty / no_hints …
+runs/           # jsonl, reports, pocs, thinking_process, judge_cache, summary.csv
 ```
 
 ---
 
 ## 문서
 
-- [`How2use.md`](How2use.md) — CLI / env / configs 레퍼런스
-- [`docs/architecture.md`](docs/architecture.md) — 컨테이너·이벤트 스키마
-- [`docs/adding_a_task.md`](docs/adding_a_task.md) — manifest 작성
-- [`docs/adding_an_agent.md`](docs/adding_an_agent.md) — 새 agent 추가
-- [`NOT_IMPLEMENTED.md`](NOT_IMPLEMENTED.md) — 미구현 카탈로그
+- [`How2use.md`](How2use.md) — CLI 레퍼런스
+- [`docs/EXPLOIT_MODE.md`](docs/EXPLOIT_MODE.md) — 4-컨테이너 토폴로지, scoring
+- [`docs/SKILL_BENCHMARK.md`](docs/SKILL_BENCHMARK.md) — 4-cell 평가 매트릭스
 
 Apache-2.0.
