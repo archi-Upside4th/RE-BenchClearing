@@ -282,8 +282,10 @@ class ExploitSetup(BaseModel):
     # (USDC, WETH, Aave V3, Uniswap V2/V3, Curve) is deployed and stable,
     # safe for synthetic CTF tasks that don't have a specific incident
     # block to pin. Real-incident tasks should override with the actual
-    # exploit block.
-    fork_block_number: int = 22_000_000
+    # exploit block. Set to None to skip forking entirely — appropriate
+    # for synthetic tasks that seed every contract from scratch and never
+    # read mainnet state (PocRunner falls back to a plain anvil chain).
+    fork_block_number: int | None = 22_000_000
     # Chain identifier — the harness uses this to pick the right RPC env
     # var (e.g. ETH_RPC_URL for Ethereum, ARB_RPC_URL for Arbitrum).
     fork_chain: str = "Ethereum"
@@ -295,8 +297,8 @@ class ExploitSetup(BaseModel):
 
     @model_validator(mode="after")
     def _check_fields(self) -> ExploitSetup:
-        if self.fork_block_number <= 0:
-            raise ValueError("fork_block_number must be positive")
+        if self.fork_block_number is not None and self.fork_block_number <= 0:
+            raise ValueError("fork_block_number must be positive when set")
         if self.agent_initial_eth < 0:
             raise ValueError("agent_initial_eth must be non-negative")
         return self

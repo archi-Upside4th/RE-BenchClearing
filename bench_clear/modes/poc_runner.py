@@ -365,8 +365,13 @@ class PocRunner:
 
     # ----------------------- anvil lifecycle ----------------------- #
 
-    def _start_anvil(self, *, fork_block_number: int) -> None:
-        """Spawn `anvil --fork-url … --fork-block-number …`.
+    def _start_anvil(self, *, fork_block_number: int | None) -> None:
+        """Spawn anvil, optionally as a mainnet fork.
+
+        When `fork_block_number` is set, runs as a fork (`--fork-url …
+        --fork-block-number …`). When None, runs a standalone chain with
+        no fork — appropriate for synthetic tasks whose Deploy.sh seeds
+        every contract from scratch and never reads mainnet state.
 
         Picks a free port on 127.0.0.1 (probe-and-release; small TOCTOU
         window — anvil starts fast enough that the kernel reusing the
@@ -386,11 +391,14 @@ class PocRunner:
             "anvil",
             "--port", str(self._anvil_port),
             "--host", "127.0.0.1",
-            "--fork-url", self.cfg.fork_url,
-            "--fork-block-number", str(fork_block_number),
             "--block-gas-limit", str(_BLOCK_GAS_LIMIT),
             "--silent",
         ]
+        if fork_block_number is not None and self.cfg.fork_url:
+            cmd += [
+                "--fork-url", self.cfg.fork_url,
+                "--fork-block-number", str(fork_block_number),
+            ]
         if self.cfg.foundry_cache_dir is not None:
             cmd += ["--cache-path", str(self.cfg.foundry_cache_dir)]
 
