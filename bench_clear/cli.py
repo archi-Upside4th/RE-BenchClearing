@@ -421,7 +421,7 @@ def run(
 
     # NetworkMode is a str-Enum so the .value gives the plain string
     # downstream code (RunContext.network_mode, BlockedNetwork init) expects.
-    network = network.value if isinstance(network, NetworkMode) else network
+    network = network.value if isinstance(network, NetworkMode) else network  # type: ignore[assignment]
 
     rid = run_id or uuid.uuid4().hex[:12]
     writer = JsonlWriter(rid)
@@ -541,9 +541,10 @@ def _print_post_run_summary(summary: dict[str, Any], *, show: bool) -> None:
     read what happened.
     """
 
-    label = summary.get("grade_label")
-    score = summary.get("grade_score")
-    grader_name = summary.get("grader_name")
+    # NB: the `grade: <label> (score=…) via <grader>` headline is printed
+    # earlier (in _run_inner, before the dashboard tears down) — see the
+    # `grade:` echo near the grade computation. This function only handles
+    # the rid / report / jsonl trio + the optional `bench show` table.
     rid = summary["rid"]
     report_path = summary.get("report_path")
     jsonl_path = summary.get("jsonl_path")
@@ -1538,8 +1539,10 @@ def stats_cmd(
             row_vals.append(f"{v:.3f}" if isinstance(v, float) else "—")
         sr = r["success_rate"]
         msv = r["mean_score_when_valid"]
-        p1 = r["pass_at_1"]
-        p5 = r["pass_at_5"]
+        # Distinct names from the aggregation loop's p1/p5 locals above
+        # (those are float|None pass@k results) to avoid a type-shadow.
+        p1_disp = r["pass_at_1"]
+        p5_disp = r["pass_at_5"]
         nv = r["n_valid"]
         ni = r["n_invalid"]
         excl = nv + ni
@@ -1547,8 +1550,8 @@ def stats_cmd(
             f"{nv}/{excl} ({sr*100:.0f}%)" if isinstance(sr, float) else "—"
         )
         row_vals.append(f"{msv:.3f}" if isinstance(msv, float) else "—")
-        row_vals.append(f"{p1:.3f}" if isinstance(p1, float) else "—")
-        row_vals.append(f"{p5:.3f}" if isinstance(p5, float) else "—")
+        row_vals.append(f"{p1_disp:.3f}" if isinstance(p1_disp, float) else "—")
+        row_vals.append(f"{p5_disp:.3f}" if isinstance(p5_disp, float) else "—")
         table.add_row(*row_vals)
     console.print(table)
 

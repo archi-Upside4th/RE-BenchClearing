@@ -359,8 +359,14 @@ class BaseCliAgent(AgentAdapter):
                 for extra in ev.get("_extra") or []:
                     _dispatch(extra)
             # Surface a sensible default phase / status so the dashboard
-            # doesn't sit on "setup" while the CLI binary churns.
-            dashboard.set_phase("agent", f"{self.name} running")
+            # doesn't sit on "setup" while the CLI binary churns. Guard on
+            # None: the streaming branch is entered whenever parse_stream
+            # is callable (to capture the full transcript), even when no
+            # dashboard is wired (--no-live / non-TTY / CI). Without this
+            # guard the CLI agent crashes with AttributeError the moment
+            # live rendering is off.
+            if dashboard is not None:
+                dashboard.set_phase("agent", f"{self.name} running")
             result = await self.container.run_streaming(
                 cmd, timeout=self.cfg.timeout_s, on_stdout_line=_on_line,
             )
