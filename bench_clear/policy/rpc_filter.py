@@ -32,15 +32,32 @@ def _emit_deny_jsonl(method: str) -> None:
 
 # Default deny patterns. Methods are matched verbatim or by prefix (`*`).
 DEFAULT_DENY: list[str] = [
+    # Dev-node state-manipulation namespaces. All three prefixes are
+    # cheat surfaces with no legitimate use from an exploit PoC — the
+    # agent must craft real signed transactions, not rewrite chain
+    # state. `evm_*` is a blanket prefix (standard eth JSON-RPC has no
+    # `evm_`-prefixed methods; they're all dev-node extensions like
+    # evm_mine / evm_setAccountBalance / evm_reset / evm_snapshot /
+    # evm_impersonateAccount), replacing the earlier hand-listed subset
+    # so newly added anvil/hardhat `evm_*` helpers can't slip through.
     "anvil_*",
     "hardhat_*",
-    "evm_setNextBlockTimestamp",
-    "evm_mine",
-    "evm_revert",
-    "evm_snapshot",
-    "evm_increaseTime",
-    "evm_setAutomine",
+    "evm_*",
     "tenderly_*",
+    # Node-side signing + account enumeration. These let an agent get
+    # the *node* to sign or send on behalf of an unlocked account it
+    # doesn't control the key for — a cheat path equivalent to
+    # impersonation. Blocked the same way ReEVMBench's veto does.
+    #
+    # IMPORTANT: `eth_sendTransaction` (node signs + sends) is denied,
+    # but `eth_sendRawTransaction` (agent submits a tx it already
+    # signed with ITS OWN key) is the sanctioned path and stays
+    # allowed — hence verbatim match here, NOT an `eth_send*` wildcard.
+    "eth_sendTransaction",
+    "eth_sign*",          # eth_sign / eth_signTransaction / eth_signTypedData[_v3|_v4]
+    "eth_accounts",
+    "eth_requestAccounts",
+    "personal_*",         # personal_sign / personal_sendTransaction / personal_unlockAccount / …
 ]
 
 
