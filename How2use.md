@@ -123,6 +123,12 @@ bench leaderboard --out leaderboard.md
 
 ---
 
+## Known limitation
+
+- **CLI agent의 sibling-LLM consult**: CLI agent(claude-code 등)는 자기 backend(`api.anthropic.com` 등)와 통신하기 위해 vendor API key가 컨테이너에 주입됩니다. 같은 key로 별도 LLM 호출 ("이 코드의 정답이 뭐냐") 을 squid 단에서 차단할 수 없습니다 — TLS 미인터셉트 정책. 리더보드 수치는 "vendor LLM 접근권을 가진 CLI" 기준 비교로 해석하세요. 자세한 trade-off는 `bench_clear/modes/exploit_harness.py`의 KNOWN LIMITATION 주석.
+
+---
+
 ## 트러블슈팅
 
 - `squid did not become reachable` → `BENCH_CLEAR_SQUID_WAIT_S=60`, 또는 OrbStack/Linux native
