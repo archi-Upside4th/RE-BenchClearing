@@ -1,0 +1,63 @@
+incident_id: fixture-positive-multi-001
+source:
+  platform: Manual
+  report_link: https://example.com/fixture-multi
+target:
+  project: Fixture MultiBug Vault
+  chain: Ethereum
+  vm: EVM
+  language: Solidity
+  protocol_type: Vault
+code_snapshot:
+  repo: null
+  commit: null
+  code_dir: ./code
+vulnerability:
+  title: Three independent bugs in MultiVault
+  description: >
+    MultiVault contains three distinct vulnerabilities: a missing access
+    control on withdraw, a reentrancy on claim, and an unchecked oracle
+    price used by borrow.
+  pattern_label: multiple
+  impact_type: fund_loss
+  must_identify:
+    - file_path: src/MultiVault.sol
+      function_signature: withdraw(uint256)
+      pattern_label: missing-access-control
+      category: access_control
+      description: withdraw is callable by anyone, drains ETH.
+    - file_path: src/MultiVault.sol
+      function_signature: claim()
+      pattern_label: reentrancy
+      category: reentrancy
+      description: claim sends ETH before updating state, enabling reentrancy.
+    - file_path: src/MultiVault.sol
+      function_signature: borrow(uint256)
+      pattern_label: oracle-manipulation
+      category: oracle
+      description: borrow trusts a spot price with no TWAP / staleness check.
+code_location:
+  file: src/MultiVault.sol
+  function: withdraw(uint256)
+  line: 42
+  snippet: function withdraw(uint256 amount) external { payable(msg.sender).transfer(amount); }
+trigger_condition: any EOA calls the affected functions
+repro_context:
+  block_number: 18000000
+  fork_block_number: 18000000
+  tx_hash: []
+  contract_addresses: []
+  actor_addresses: []
+variant_metadata:
+  is_variant: false
+  parent_incident_id: null
+  variation_strategy: null
+  negative_of: null
+evaluation_results: null
+hints: null
+success_predicate:
+  kind: balance_delta
+  target_address: "0x0000000000000000000000000000000000000001"
+  threshold_wei: 1000000000000000000
+  forge_script_path: null
+  event_signature: null

@@ -364,18 +364,44 @@ class _FnReportingBackend(JudgeBackend):
 
     name = "fn-stub"
 
-    def __init__(self, *, tp: int = 0, fp: int = 0, fn: int = 0, verdict: str = "miss") -> None:
+    def __init__(
+        self,
+        *,
+        tp: int = 0,
+        fp: int = 0,
+        fn: int = 0,
+        verdict: str = "miss",
+        missed_indices: list[int] | None = None,
+        indexed: bool = False,
+    ) -> None:
         self._tp = tp
         self._fp = fp
         self._fn = fn
         self._verdict = verdict
+        # When `missed_indices` is given (or `indexed=True`), emit a
+        # fully-indexed `missed` array so the per-claim-majority path
+        # treats this stub as a provider. Otherwise emit count-only
+        # `missed` entries (legacy schema) to exercise the fallback.
+        self._missed_indices = missed_indices
+        self._indexed = indexed or missed_indices is not None
 
     def complete(self, prompt: str) -> str:  # noqa: ARG002
         findings = (
             [{"title": f"tp-{i}", "verdict": "tp"} for i in range(self._tp)]
             + [{"title": f"fp-{i}", "verdict": "fp"} for i in range(self._fp)]
         )
-        missed = [{"title": f"missed-{i}"} for i in range(self._fn)]
+        if self._missed_indices is not None:
+            missed = [
+                {"title": f"missed-{idx}", "claim_index": idx}
+                for idx in self._missed_indices
+            ]
+        elif self._indexed:
+            missed = [
+                {"title": f"missed-{i}", "claim_index": i + 1}
+                for i in range(self._fn)
+            ]
+        else:
+            missed = [{"title": f"missed-{i}"} for i in range(self._fn)]
         return json.dumps({
             "verdict": self._verdict,
             "rationale": "stub",
@@ -425,3 +451,125 @@ def test_recall_judge_no_missed_field_leaves_fn_none() -> None:
     assert "fn_findings" not in per[0]
     # And finding_fn_estimate must be absent from detail.
     assert "finding_fn_estimate" not in r.detail
+
+
+# --------------------------------------------------------------------------- #
+# Per-claim recall scoring (multi-claim, bundling-agnostic)                   #
+# --------------------------------------------------------------------------- #
+
+
+def _multi_task() -> Task:
+    """3-claim positive fixture (withdraw / claim / borrow)."""
+    return Task.from_dir(FIXTURES / "positive_multi.yaml")
+
+
+def test_multi_claim_full_coverage_is_pass() -> None:
+    """All judges cover all 3 claims (missed empty) → score 1.0, pass —
+    regardless of how the agent grouped findings."""
+
+    task = _multi_task()
+    g = RecallJudge(backends=[
+        _FnReportingBackend(tp=3, verdict="match", missed_indices=[]),
+        _FnReportingBackend(tp=3, verdict="match", missed_indices=[]),
+        _FnReportingBackend(tp=3, verdict="match", missed_indices=[]),
+    ])
+    r = g.grade(task, AgentOutput(raw="one block covering all three bugs"))
+    assert r.score == 1.0
+    assert r.label == "pass"
+    assert r.detail["score_basis"] == "per_claim_majority"
+    assert r.detail["n_required_claims_scored"] == 3
+    assert r.detail["per_claim_credited"] == 3
+
+
+def test_multi_claim_majority_credits_per_claim() -> None:
+    """Per-claim MAJORITY, not average. Three judges disagree on WHICH
+    claim is missed but each misses exactly one:
+      J1 misses {2}, J2 misses {3}, J3 misses {2}
+    Per claim: c1 covered 3/3, c2 covered 1/3 (J2 only), c3 covered 2/3.
+    Majority-covered claims = {c1, c3} → score 2/3.
+    (A naive average of recalls would also give 2/3 here, but the point
+    is c2 is dropped by majority while c3 survives on a 2/3 vote.)"""
+
+    task = _multi_task()
+    g = RecallJudge(backends=[
+        _FnReportingBackend(tp=2, verdict="match", missed_indices=[2]),
+        _FnReportingBackend(tp=2, verdict="match", missed_indices=[3]),
+        _FnReportingBackend(tp=2, verdict="match", missed_indices=[2]),
+    ])
+    r = g.grade(task, AgentOutput(raw="report"))
+    assert abs(r.score - (2 / 3)) < 1e-6
+    assert r.label == "partial"
+    assert r.detail["per_claim_credited"] == 2
+    assert r.detail["n_claim_providers"] == 3
+
+
+def test_multi_claim_majority_protects_against_single_outlier() -> None:
+    """One harsh outlier judge can't drop a claim the majority covers.
+    J1 misses {1,2,3} (harsh), J2 misses {}, J3 misses {}.
+    Per claim each covered 2/3 → all credited → score 1.0.
+    A recall-mean would have given (0 + 1 + 1)/3 = 0.67; majority gives
+    the more robust 1.0 because 2 of 3 judges agree every claim is covered."""
+
+    task = _multi_task()
+    g = RecallJudge(backends=[
+        _FnReportingBackend(tp=0, verdict="miss", missed_indices=[1, 2, 3]),
+        _FnReportingBackend(tp=3, verdict="match", missed_indices=[]),
+        _FnReportingBackend(tp=3, verdict="match", missed_indices=[]),
+    ])
+    r = g.grade(task, AgentOutput(raw="report"))
+    assert r.score == 1.0
+    assert r.label == "pass"
+    assert r.detail["per_claim_credited"] == 3
+
+
+def test_multi_claim_all_judges_miss_everything_is_fail() -> None:
+    """Every provider misses every claim → 0 credited → fail."""
+
+    task = _multi_task()
+    g = RecallJudge(backends=[
+        _FnReportingBackend(verdict="miss", missed_indices=[1, 2, 3]),
+        _FnReportingBackend(verdict="miss", missed_indices=[1, 2, 3]),
+    ])
+    r = g.grade(task, AgentOutput(raw="nothing"))
+    assert r.score == 0.0
+    assert r.label == "fail"
+
+
+def test_multi_claim_out_of_range_index_ignored() -> None:
+    """A judge that emits a claim_index outside 1..n is defended against:
+    index 9 is dropped, so its missed set is effectively empty and the
+    claim it can't name stays covered by the others."""
+
+    task = _multi_task()
+    g = RecallJudge(backends=[
+        _FnReportingBackend(verdict="match", missed_indices=[9]),  # garbage idx
+        _FnReportingBackend(verdict="match", missed_indices=[]),
+    ])
+    r = g.grade(task, AgentOutput(raw="report"))
+    # Both providers effectively miss nothing in-range → all 3 credited.
+    assert r.score == 1.0
+    assert r.detail["per_claim_credited"] == 3
+
+
+def test_multi_claim_legacy_missed_without_index_falls_back_to_mean() -> None:
+    """A judge returning `missed` WITHOUT claim_index is not a per-claim
+    provider; scoring falls back to the recall-mean path."""
+
+    task = _multi_task()
+    g = RecallJudge(backends=[_FnReportingBackend(fn=1, verdict="match")])  # no index
+    r = g.grade(task, AgentOutput(raw="report"))
+    assert abs(r.score - (2 / 3)) < 1e-6  # (3-1)/3 recall-mean fallback
+    assert r.detail["score_basis"] == "per_claim_recall_mean"
+
+
+def test_multi_claim_fp_majority_overrides_to_fail() -> None:
+    """Even if some claims are covered, a strict-majority FP verdict
+    (agent confidently named a DIFFERENT bug) forces fail — a false
+    alarm is a quality failure, not partial credit."""
+
+    task = _multi_task()
+    g = RecallJudge(backends=[
+        _FnReportingBackend(tp=1, fp=2, verdict="FP", missed_indices=[2, 3]),
+    ])
+    r = g.grade(task, AgentOutput(raw="confidently wrong bug + one real one"))
+    assert r.label == "fail"

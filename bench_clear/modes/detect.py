@@ -449,6 +449,13 @@ class RecallJudge(Grader):
         findings_fn: int | None = None
         findings_titles: list[str] = []
         missed_titles: list[str] = []
+        # Per-claim majority inputs. `missed_indices` = 1-based claim
+        # numbers this judge flagged missed; `missed_indexed_ok` is True
+        # only when we have a usable index for every missed entry (so the
+        # judge's covered-set can be reconstructed). Defaults: not a
+        # per-claim provider until the parse below proves otherwise.
+        missed_indices: list[int] = []
+        missed_indexed_ok: bool = False
         # Raw judge `findings[]` entries — needed by the severity-score
         # grader downstream of this call. Filled inside the try-block when
         # the judge returns the new prompt's per-finding fields.
@@ -495,7 +502,8 @@ class RecallJudge(Grader):
             # so the outer grade() can compute the severity calibration
             # score using the manifest's truth severities. Backward
             # compatible — empty list when judge omits the new fields.
-            findings_for_severity: list[dict[str, object]] = []
+            # (Already initialized above the try; just reset here.)
+            findings_for_severity = []
             if isinstance(findings_raw, list):
                 findings_tp = 0
                 findings_fp = 0
@@ -526,6 +534,15 @@ class RecallJudge(Grader):
             missed_raw = parsed.get("missed")
             if isinstance(missed_raw, list):
                 findings_fn = 0
+                # Per-claim majority needs to know WHICH claims this judge
+                # marked missed (by 1-based claim_index), not just how many.
+                # `missed_indexed_ok` is True iff we could extract a valid
+                # index for EVERY missed entry (empty list trivially ok) —
+                # only then is this judge a reliable per-claim voter. Judges
+                # that returned `missed` without indices (legacy prompt /
+                # stubs) fall back to the count-based path.
+                missed_indices = []
+                missed_indexed_ok = True
                 for m in missed_raw:
                     if not isinstance(m, dict):
                         continue
@@ -533,6 +550,15 @@ class RecallJudge(Grader):
                     title = str(m.get("title", "")).strip()
                     if title:
                         missed_titles.append(title[:80])
+                    idx = m.get("claim_index")
+                    if isinstance(idx, bool):  # bool is an int subclass — reject
+                        missed_indexed_ok = False
+                    elif isinstance(idx, int):
+                        missed_indices.append(idx)
+                    elif isinstance(idx, str) and idx.strip().isdigit():
+                        missed_indices.append(int(idx.strip()))
+                    else:
+                        missed_indexed_ok = False
             # Detect rate-limit / network / missing-key responses that legacy
             # backends signal in the rationale rather than via an exception.
             if (
@@ -577,6 +603,12 @@ class RecallJudge(Grader):
             extras["finding_titles"] = findings_titles
         if missed_titles:
             extras["missed_titles"] = missed_titles
+        # Per-claim majority inputs. Only forwarded when this judge gave a
+        # fully-indexed `missed` array — that's the signal grade() uses to
+        # decide whether the ensemble can run a per-claim vote at all.
+        if missed_indexed_ok:
+            extras["missed_indices"] = missed_indices
+            extras["missed_indexed_ok"] = True
         # Per-judge audit metadata (C10 served_model, C11 reasoning_tokens).
         # Backends in `bench_clear.modes.judge_backends` set `last_meta` after
         # parsing the response body; legacy / test backends (e.g. _StubBackend)
@@ -701,6 +733,25 @@ class RecallJudge(Grader):
         per_judge_tp: list[int] = []
         per_judge_fp: list[int] = []
         per_judge_fn: list[int] = []
+        # Per-backend score for the canonical ensemble score. When a judge
+        # returned a `missed` array (the post-FN-update prompt), this is
+        # that judge's PER-CLAIM RECALL: (n_claims - n_missed) / n_claims.
+        # That makes scoring bundling-agnostic — an agent that correctly
+        # describes 2 of 3 required claims inside one finding block scores
+        # 2/3 regardless of how it grouped them, and a mischaracterized
+        # claim the judge put in `missed` is simply not credited. When the
+        # judge returned no `missed` (legacy / stub backends), we fall back
+        # to the binary match vote (1.0 / 0.0) so the ensemble mean reduces
+        # to the historical `matched_count / n_active`.
+        n_claims = len(v.must_identify) if (v and v.must_identify) else 0
+        per_backend_score: list[float] = []
+        # Per-claim majority inputs: each active judge that returned a
+        # fully-indexed `missed` array contributes its set of missed claim
+        # indices. After the loop, for each required claim we count how
+        # many of these "provider" judges left it covered and credit the
+        # claim iff a strict majority did. This is robust to a single
+        # lenient/harsh judge in a way the per-backend recall mean is not.
+        provider_missed_sets: list[set[int]] = []
         # Per-backend severity score results. Only computed when the
         # manifest carries severity on must_identify entries; otherwise
         # left empty and the ensemble detail omits the severity block.
@@ -776,14 +827,64 @@ class RecallJudge(Grader):
                     per_judge_fp.append(fpf)
                 if isinstance(fnf, int):
                     per_judge_fn.append(fnf)
+                # Per-backend score for the mean-recall fallback. Prefer
+                # per-claim recall from this judge's `missed` count; fall
+                # back to the binary match vote when the judge didn't return
+                # `missed` (legacy / stub) or there are no enumerated claims
+                # (negative samples). Clamp to [0, 1].
+                if isinstance(fnf, int) and n_claims > 0:
+                    recall = (n_claims - fnf) / n_claims
+                    per_backend_score.append(max(0.0, min(1.0, recall)))
+                else:
+                    per_backend_score.append(1.0 if m else 0.0)
+                # Collect per-claim provider data: judges that returned a
+                # fully-indexed `missed` array. Indices outside 1..n_claims
+                # are dropped (defensive against judge hallucination).
+                if extras.get("missed_indexed_ok") and n_claims > 0:
+                    raw_idx = extras.get("missed_indices")
+                    idx_list = raw_idx if isinstance(raw_idx, list) else []
+                    missed_set = {
+                        int(i)
+                        for i in idx_list
+                        if isinstance(i, int)
+                        and not isinstance(i, bool)
+                        and 1 <= int(i) <= n_claims
+                    }
+                    provider_missed_sets.append(missed_set)
         n_backends = len(self.backends)
         n_active = n_backends - verdict_counts["error"]
 
-        # score = active match ratio (Fix 1: ignore errors in denominator)
-        if n_active == 0:
+        # Canonical score.
+        #
+        # Preferred: PER-CLAIM MAJORITY VOTE. For each required claim, count
+        # how many "provider" judges (those that returned a fully-indexed
+        # `missed` array) left it covered; credit the claim iff a strict
+        # majority of providers covered it. score = credited / n_claims.
+        # This is robust to a single lenient or harsh judge — one outlier
+        # can't move a claim that the majority agrees on — and mirrors the
+        # majority philosophy already used for the overall verdict.
+        #
+        # Fallback (no provider judges, e.g. binary-only / legacy backends):
+        # mean of per-backend scores over active judges, which reduces to
+        # the historical `matched_count / n_active`.
+        per_claim_credited: int | None = None
+        if provider_missed_sets and n_claims > 0:
+            n_providers = len(provider_missed_sets)
+            credited = 0
+            per_claim_cover_votes: dict[int, int] = {}
+            for i in range(1, n_claims + 1):
+                covered_votes = sum(
+                    1 for s in provider_missed_sets if i not in s
+                )
+                per_claim_cover_votes[i] = covered_votes
+                if covered_votes * 2 > n_providers:  # strict majority covered
+                    credited += 1
+            per_claim_credited = credited
+            score = credited / n_claims
+        elif n_active == 0:
             score = 0.0
         else:
-            score = matched_count / n_active
+            score = sum(per_backend_score) / n_active
 
         # Ensemble verdict by plurality over active votes only. We keep the
         # conservative tie-break (FP > miss > match) but require FP to also
@@ -811,20 +912,27 @@ class RecallJudge(Grader):
 
         fp = ensemble_verdict == "FP"
 
-        # Label is derived from the canonical ensemble_verdict, NOT from the
-        # raw score threshold. This makes the threshold ensemble-size
-        # invariant and eliminates the score=partial / ensemble=FP
-        # contradiction.  (Fix 2 / Fix 3)
-        if ensemble_verdict == "match":
-            label = "pass" if active_counts["match"] == n_active else "partial"
-        elif ensemble_verdict == "FP":
-            label = "fail"  # explicit false alarm — never partial credit
-        elif ensemble_verdict == "ambiguous":
-            label = "partial"  # split jury — partial credit on score basis
-        elif ensemble_verdict == "miss":
-            label = "fail"
-        else:  # error — all judges crashed; not the agent's fault
+        # Label is derived from the canonical `score` (ensemble mean
+        # per-claim recall), with a strict-majority FP override. Deriving
+        # from `score` rather than the binary ensemble_verdict makes
+        # multi-claim partial coverage (e.g. 2 of 3 required claims) read
+        # as `partial` instead of being forced to pass/fail, while staying
+        # backward-compatible with binary-only backends (where score is
+        # exactly the match ratio).  (extends Fix 2 / Fix 3)
+        #
+        # FP precedence: a strict-majority false alarm is always `fail`,
+        # never partial — confidently naming a DIFFERENT bug is a quality
+        # failure even if the agent also happened to cover a real claim.
+        if ensemble_verdict == "error":  # all judges crashed; not the agent's fault
             label = "error"
+        elif fp:
+            label = "fail"  # explicit false alarm — never partial credit
+        elif score >= 0.999:
+            label = "pass"
+        elif score > 0.0:
+            label = "partial"
+        else:
+            label = "fail"
 
         # Judge internal consistency — Fleiss-style agreement across active
         # votes, expressed as the maximum verdict share among active votes.
@@ -865,6 +973,22 @@ class RecallJudge(Grader):
             "per_backend": per_backend,
             "mode": "multi-vendor-ensemble" if n_backends > 1 else "single-backend",
         }
+        # Surface whether the score came from per-claim recall (any active
+        # judge returned `missed`) vs the binary match-vote fallback, plus
+        # the claim count, so the show layer + downstream analysis can tell
+        # "2/3 claims" from "2/3 judges agreed". Only meaningful for
+        # positive multi-claim samples.
+        if n_claims > 0:
+            detail["n_required_claims_scored"] = n_claims
+            if per_claim_credited is not None:
+                # Per-claim majority vote ran (>=1 provider judge).
+                detail["score_basis"] = "per_claim_majority"
+                detail["per_claim_credited"] = per_claim_credited
+                detail["n_claim_providers"] = len(provider_missed_sets)
+            elif per_judge_fn:
+                detail["score_basis"] = "per_claim_recall_mean"
+            else:
+                detail["score_basis"] = "match_vote"
         # Surface per-finding counts only when judges actually reported them
         # (cleaner than carrying nulls into every JSONL).
         if ensemble_tp is not None:
