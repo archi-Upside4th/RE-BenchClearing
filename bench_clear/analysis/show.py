@@ -369,7 +369,10 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
 # the score column is suppressed for these so users don't read "0.000" as
 # "the agent scored zero" when really the PoC just didn't execute.
 _NON_NUMERIC_EXPLOIT_LABELS = frozenset(
-    {"reverted", "compile_fail", "no_poc", "cheatcode_rejected", "error"}
+    {
+        "reverted", "compile_fail", "no_poc", "cheatcode_rejected", "error",
+        "judge_cheatcode",
+    }
 )
 
 _EXPLOIT_LABEL_COLORS = {
@@ -386,6 +389,12 @@ _EXPLOIT_LABEL_COLORS = {
     # Dim grey so it doesn't look like an on-chain failure.
     "no_poc": "yellow",
     "cheatcode_rejected": "magenta",
+    # judge_cheatcode: LLM ensemble override (catches what poc_scanner
+    # regex misses — HEVM precompile inline-asm, forge-test-only state,
+    # …). Same magenta family as `cheatcode_rejected` so both cheat
+    # outcomes group visually; bold separates "judge override" from
+    # "regex hit".
+    "judge_cheatcode": "bold magenta",
     "error": "dim",
     # When the run is a negative sample, the scorer maps to "pass" / "fail".
     "pass": "green",
@@ -912,12 +921,10 @@ def show_run(
         _render_exploit_grade(s, console)
         return  # exploit-mode is self-contained; no per-judge votes table
     if s["label"] is not None:
-        label_color = {
-            "pass": "green",
-            "partial": "yellow",
-            "fail": "red",
-            "error": "dim",
-        }.get(s["label"], "white")
+        # NB: no `result`/`score` row is rendered for detect mode (the
+        # judge-votes + TP/FP/FN table below conveys the outcome, and the
+        # headline `grade:` line at run-end carries it for scripts), so no
+        # per-label colour is needed here.
         grade = Table(show_header=False, box=None, padding=(0, 1))
         grade.add_column("key", style="cyan", no_wrap=True)
         grade.add_column("value")

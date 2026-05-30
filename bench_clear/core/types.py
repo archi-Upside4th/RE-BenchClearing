@@ -69,6 +69,7 @@ class GradeResult:
         "compile_fail",            # PoC failed to compile (forge build / solc error)
         "no_poc",                  # agent never wrote Exploit.s.sol
         "cheatcode_rejected",      # PoC contained banned vm.* cheat codes
+        "judge_cheatcode",         # LLM judge flagged a drained PoC as semantic-cheating
     ]
     detail: dict[str, Any] = field(default_factory=dict)
 

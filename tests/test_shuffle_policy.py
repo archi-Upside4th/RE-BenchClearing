@@ -158,6 +158,15 @@ def test_perturbed_fork_block_clamps_to_one() -> None:
         assert _perturbed_fork_block(5, 10, seed=s) >= 1
 
 
+def test_perturbed_fork_block_none_stays_none() -> None:
+    """Fork-free synthetic tasks (fork_block_number=None) must not crash
+    the shuffle-policy pass-2 perturbation — there's no mainnet fork to
+    perturb, so the perturbed block is also None (stays fork-free).
+    Regression: previously `None + offset` raised TypeError."""
+    assert _perturbed_fork_block(None, 10, seed=42) is None
+    assert _perturbed_fork_block(None, 0, seed=1) is None
+
+
 def test_perturbed_attacker_eoa_is_deterministic() -> None:
     a = _perturbed_attacker_eoa(seed=7)
     b = _perturbed_attacker_eoa(seed=7)
