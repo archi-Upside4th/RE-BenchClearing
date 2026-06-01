@@ -897,11 +897,8 @@ def _parse_broadcast(broadcast_dir: Path) -> tuple[int | None, bool]:
             # used a string "success"/"failed". Accept both shapes.
             if status in ("0x0", 0, "0", "failed"):
                 any_revert = True
-        # Note: previously there was a second pass over data["transactions"]
-        # checking `tx.get("status")`, but the broadcast-format
-        # `transactions` array doesn't carry a status field — that lives on
-        # the receipts above. Removed (was dead code; receipts loop already
-        # catches every revert).
+        # (Status lives on the receipts above, not on data["transactions"],
+        # so the receipts loop already catches every revert.)
     if not found_any:
         return None, False
     return (total_gas or None), any_revert

@@ -431,10 +431,8 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
     else:  # pass / fail (negative sample) / unknown
         grade.add_row("result", f"[{color}]{label}[/{color}]")
 
-    # 1b) `score` — always shown explicitly. Detect-mode encodes the
-    #     score inside the result row already, but exploit mode used to
-    #     hide score=0 for categorical outcomes and that made "did this
-    #     run get partial credit?" hard to read at a glance.
+    # 1b) `score` — always shown explicitly so partial credit is readable
+    #     even for categorical (score=0) outcomes.
     if isinstance(score, int | float):
         score_color = "green" if score >= 0.9 else (
             "yellow" if score >= 0.1 else "dim"
@@ -778,18 +776,12 @@ def show_run(
     header.add_column("key", style="cyan", no_wrap=True)
     header.add_column("value")
     header.add_row("ID", jsonl_path.stem)
-    # Task ID right under run ID so the reader can tell what was being
-    # graded at a glance — was previously suppressed per an earlier
-    # request but turns out to be essential when scanning multiple
-    # runs of the same agent against different tasks.
+    # Task ID under run ID — essential when scanning many runs of one
+    # agent across different tasks.
     if s.get("task"):
         header.add_row("task", str(s["task"]))
-    # Combine agent + model on one line so "who answered" reads once.
-    # When `served_model` (vendor-resolved snapshot id) differs from
-    # `model` (what the harness requested — often an alias like
-    # `opus` / `sonnet`), surface both as `(requested → served)`.
-    # The arrow lets a glance distinguish "what I asked for" from
-    # "what they actually used" without consulting the audit row.
+    # agent + model on one line. When served_model differs from the
+    # requested model (often an alias), show both as `(requested → served)`.
     agent_str = str(s["agent"] or "—")
     requested = str(s["model"] or "")
     served = str(s.get("served_model") or "")
