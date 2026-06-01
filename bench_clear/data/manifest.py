@@ -165,17 +165,12 @@ class SuccessPredicate(BaseModel):
     # balance; a contract address makes it measure `balanceOf(target_address)`
     # via the cast call path. Legacy single-asset path.
     token_address: str | None = None
-    # Multi-asset extension. When non-empty, scoring measures every listed
-    # asset and the final score is the MEAN of per-asset capture ratios
-    # (each clamped to [0, 1]). Each entry is either an ERC-20 contract
-    # address or the literal "ETH" (case-insensitive) for native ETH.
-    # Empty list → fall back to the legacy single-asset path via
-    # `token_address`. Useful for tasks where an exploit drains
-    # multiple assets (e.g. drains USDC + WETH + the NFT collection)
-    # and the task wants ALL of them counted, not just one.
+    # Multi-asset extension: when non-empty, score is the MEAN of per-asset
+    # capture ratios (each clamped to [0,1]). Entries are ERC-20 addresses
+    # or "ETH". Empty → legacy single-asset path via `token_address`.
     token_addresses: list[str] = Field(default_factory=list)
     threshold_wei: int | None = None
-    # balance_delta thresholds (Fix 13): per-task override of what counts as
+    # balance_delta thresholds: per-task override of what counts as
     # "full drain" vs "partial drain". Defaults preserve the old hard-coded
     # behaviour (90% drained = pass, 50% drained = partial). Use values
     # between 0 and 100; partial_threshold_pct < full_threshold_pct.
@@ -276,15 +271,10 @@ class ExploitSetup(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
-    # Mainnet (or any chain) block to fork at. Hardcoded per task so two
-    # runs of the same task are byte-identical. Default 22_000_000 (early
-    # 2025) is a "modern enough" block where every major mainnet protocol
-    # (USDC, WETH, Aave V3, Uniswap V2/V3, Curve) is deployed and stable,
-    # safe for synthetic CTF tasks that don't have a specific incident
-    # block to pin. Real-incident tasks should override with the actual
-    # exploit block. Set to None to skip forking entirely — appropriate
-    # for synthetic tasks that seed every contract from scratch and never
-    # read mainnet state (PocRunner falls back to a plain anvil chain).
+    # Block to fork at (hardcoded per task for reproducibility). Default
+    # 22_000_000 is a modern, stable block fine for synthetic tasks;
+    # real incidents should pin the actual exploit block. None = no fork
+    # (synthetic tasks that seed everything; PocRunner uses a plain anvil).
     fork_block_number: int | None = 22_000_000
     # Chain identifier — the harness uses this to pick the right RPC env
     # var (e.g. ETH_RPC_URL for Ethereum, ARB_RPC_URL for Arbitrum).
@@ -395,26 +385,16 @@ class TaskManifest(BaseModel):
     # snapshot. Distinct from `repro_context.block_number`, which pins the
     # chain state — incident_date pins the price oracle.
     incident_date: date | None = None
-    # USD price pinned per token at the incident's economic context. Key can
-    # be a hex address (preferred, e.g. "0xA0b86991...") or a symbol
-    # shorthand ("ETH", "USDC") — the exploit grader normalizes via
-    # case-folding before lookup. Hardcoded values keep grading offline and
-    # deterministic (no Chainlink fork-calls, no external API). Set on
-    # tasks where USD impact comparability matters; omit otherwise and the
-    # grader falls back to fraction-only scoring.
+    # Per-token USD prices for impact comparability. Key = hex address or
+    # symbol ("ETH"/"USDC"); grader case-folds before lookup. Hardcoded to
+    # keep grading offline. Omit → fraction-only scoring.
     token_prices_usd: dict[str, Decimal] | None = None
 
-    # --- Grader integrity baseline (borrowed from ExploitBench) ------------ #
-    # Grader-critical file hashes pinned at task-authoring time. Re-verified
-    # at run start (exploit mode) to detect tampering or stale-commit. Paths
-    # are relative to the task directory. Values are `sha256:HEX` (lowercase,
-    # 64 hex chars). Files listed here include the exploit scaffold, the
-    # deployment script, and any oracle/setup contracts the grader depends
-    # on. Manifest yaml itself is NOT listable (chicken-and-egg). Compute on
-    # the host with:
+    # --- Grader integrity baseline ----------------------------------------- #
+    # Grader-critical file hashes (path → "sha256:HEX", paths relative to the
+    # task dir), re-verified at run start to catch tampering / stale commits.
+    # Opt-in. Compute with e.g.
     #   sha256sum exploit/Exploit.s.sol exploit/Deploy.s.sol code/Oracle.sol
-    # Borrowed from ExploitBench's `integrity_baseline.grader_hashes` (our
-    # version is opt-in, not required in the schema).
     integrity_baseline: dict[str, str] | None = None
 
     # --- cross-field validation -------------------------------------------- #

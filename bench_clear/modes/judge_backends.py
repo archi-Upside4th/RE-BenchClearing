@@ -79,13 +79,9 @@ class ClaudeJudgeBackend(JudgeBackend):
         self.last_meta: dict[str, Any] = {}
 
     def complete(self, prompt: str) -> str:
-        # Two auth paths — OAuth wins if both set, matching the
-        # convention used by the claude-code agent adapter
-        # (configs/cli_agents.yaml). OAuth lets you bill judge calls
-        # against your Pro/Max subscription quota instead of a per-token
-        # API key. Requires the `anthropic-beta: oauth-2025-04-20`
-        # header for /v1/messages — without it the endpoint rejects
-        # the bearer token.
+        # OAuth wins over API key if both set (bills against Pro/Max quota).
+        # OAuth needs the `anthropic-beta: oauth-2025-04-20` header on
+        # /v1/messages or the bearer token is rejected.
         oauth = os.getenv("CLAUDE_CODE_OAUTH_TOKEN")
         api_key = os.getenv("ANTHROPIC_API_KEY")
         if oauth:
@@ -160,13 +156,8 @@ class OpenAIJudgeBackend(JudgeBackend):
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        # `max_completion_tokens` — required by GPT-5 / 5.5 / o1 / o3
-        # reasoning models (legacy `max_tokens` 400s). Older models still
-        # accept this name as a forward-compatible shadow of max_tokens.
-        # No `temperature` field: reasoning models 400 on anything other
-        # than the default 1.0 ("Only the default (1) value is supported").
-        # response_format=json_object still works because it's enforced
-        # via the schema/decoding layer, not via sampling.
+        # `max_completion_tokens` (reasoning models 400 on `max_tokens`).
+        # No `temperature` — reasoning models only accept the default 1.0.
         payload: dict[str, Any] = {
             "model": self.model_id,
             "messages": [{"role": "user", "content": prompt}],

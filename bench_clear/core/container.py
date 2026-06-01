@@ -76,18 +76,10 @@ class RunNetwork:
         if not DOCKER_OK:
             raise RuntimeError("docker SDK not available — install with `uv sync`")
         self._client = docker.from_env()
-        # Bridge network with NAT — every container on it (anvil, veto,
-        # agent, squid) has direct egress. The agent is supposed to be
-        # gated by HTTPS_PROXY=http://squid:8084 (set in Container's env);
-        # squid enforces the per-domain allowlist.
-        #
-        # A previous revision tried `internal=True` to also block direct
-        # IP-based egress, but that broke anvil's --fork-url RPC: anvil
-        # itself needs the internet to fork mainnet, and the dual-home
-        # squid pattern that BlockedNetwork uses adds setup complexity
-        # for marginal extra defense. Single-network + HTTPS_PROXY is
-        # the pragmatic baseline; BlockedNetwork is still available for
-        # detect-mode runs that want the stricter dual-network setup.
+        # Bridge network with NAT — the agent is gated by
+        # HTTPS_PROXY=squid:8084 (squid enforces the allowlist). Not
+        # `internal=True`: that blocks anvil's --fork-url. BlockedNetwork
+        # offers the stricter dual-network setup when needed.
         self._network = await asyncio.to_thread(
             self._client.networks.create,
             self.network_name,

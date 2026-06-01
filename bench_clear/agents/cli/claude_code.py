@@ -210,15 +210,9 @@ class ClaudeCodeAgent(BaseCliAgent):
             if not isinstance(u, dict) or not u:
                 return {}
             usage = u
-        # Anthropic splits "input" into 3 distinct buckets, each priced
-        # differently. Surface all three so post-mortem token accounting
-        # adds up to the actual total:
-        #   - input_tokens               = uncached new tokens (1.0x)
-        #   - cache_creation_input_tokens = tokens stored to cache (1.25x)
-        #   - cache_read_input_tokens     = cache hits (0.1x)
-        # Total prompt processed = sum of all three. Showing only the
-        # uncached `input_tokens` (which is often ~30 vs 1M+ cached) is
-        # the legacy "tokens in: 30" display bug we're fixing.
+        # Anthropic splits input into 3 priced buckets; surface all so the
+        # total adds up: input_tokens (uncached 1x) + cache_creation (1.25x)
+        # + cache_read (0.1x). Using only input_tokens under-reports badly.
         return {
             "input_tokens": int(usage.get("input_tokens") or 0),
             "output_tokens": int(usage.get("output_tokens") or 0),
@@ -254,13 +248,9 @@ class ClaudeCodeAgent(BaseCliAgent):
             msg = ev.get("message") or {}
             content = msg.get("content") if isinstance(msg, dict) else None
             if isinstance(content, list):
-                # Emit ONE event per block (text / thinking / tool_use)
-                # in the order they appear in the message — Claude
-                # commonly emits `text` THEN `tool_use` in a single
-                # assistant message (the narration "I'll read X" + the
-                # actual Read call). Previously we returned only the
-                # first tool_use and dropped the text, which is why the
-                # dashboard's action log was tool-only with no reasoning.
+                # One event per block in order — a single assistant message
+                # often carries text THEN tool_use, and we want both (not
+                # just the tool call) so the action log shows reasoning too.
                 events: list[dict[str, Any]] = []
                 for blk in content:
                     if not isinstance(blk, dict):

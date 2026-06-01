@@ -113,23 +113,14 @@ class OpenAIResponsesDetectAgent(BaseDetectApiAgent):
                 os.getenv("BENCH_CLEAR_OPENAI_MAX_TOKENS", "128000")
             ),
         }
-        # reasoning_effort: gpt-5-codex defaults to "medium" server-side.
-        # The Responses API takes this nested under `reasoning.effort`
-        # (NOT top-level like chat-completions). For codex: accepted
-        # values are {low, medium, high} only — `minimal` and `xhigh`
-        # 400 with `unsupported_value`. Other Responses models may
-        # accept the wider set; we pass-through whatever the user set
-        # and let the API surface the error if it's rejected.
+        # Responses API takes reasoning effort nested under `reasoning.effort`
+        # (not top-level). Pass through whatever the user set; the API rejects
+        # unsupported values (codex only allows low/medium/high).
         effort = os.getenv("BENCH_CLEAR_OPENAI_REASONING_EFFORT")
         if effort:
             payload["reasoning"] = {"effort": effort}
-        # prompt_cache_key: stable per-task identifier that lets the
-        # Responses API serve the prompt prefix from cache on repeat
-        # invocations (multi-judge ensemble, retries, batch reruns).
-        # Cache hits surface as usage.input_tokens_details.cached_tokens
-        # and are billed at a steep discount. Key is the SHA-256 of
-        # the rendered prompt — same prompt → same key → cache hit,
-        # different prompts → different keys (no false sharing).
+        # Stable prompt_cache_key (SHA-256 of the prompt) so repeat calls
+        # (ensemble, retries) hit the prefix cache; distinct prompts don't share.
         payload["prompt_cache_key"] = hashlib.sha256(
             prompt.encode("utf-8", errors="replace")
         ).hexdigest()[:32]

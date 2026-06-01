@@ -25,21 +25,11 @@ from __future__ import annotations
 
 from typing import Any
 
-# Models that we KNOW are reasoning-tier AND whose vendor reports the
-# reasoning-token subtotal separately from the visible answer. Substring-
-# matched (case-insensitive) against the model id, so the family prefix
-# covers every dated snapshot and size variant (e.g. "gpt-5" covers gpt-5,
-# gpt-5.5, gpt-5.5-mini, gpt-5-codex).
-#
-# IMPORTANT: Anthropic claude-* reasoning models are intentionally OMITTED
-# even though Sonnet 4.x / Opus 4.x are reasoning-tier. The Anthropic
-# Messages API bills extended-thinking tokens INSIDE `output_tokens` and
-# does not break them out as a separate subtotal. C11 fires on
-# `reasoning_tokens == 0`, so including Anthropic here would false-flag
-# every Claude reasoning call. Until/unless Anthropic adds a usage
-# subtotal, leave them out. (Same caveat applies to Gemini 3.x when
-# `thoughtsTokenCount` is unset — Gemini 2.x does NOT report thoughts
-# and is not a reasoning model, so it never falls into this set anyway.)
+# Reasoning-tier models whose vendor reports a separate reasoning-token
+# subtotal. Case-insensitive substring match on the model id (family prefix
+# covers every snapshot/size). Anthropic claude-* are OMITTED: the Messages
+# API folds thinking tokens into output_tokens with no subtotal, so C11
+# (fires on reasoning_tokens == 0) would false-flag every Claude call.
 REASONING_MODEL_PATTERNS: tuple[str, ...] = (
     "gpt-5",                # gpt-5, gpt-5.5, gpt-5.5-mini, gpt-5-codex, ...
     "o1",                   # o1, o1-mini, o1-preview

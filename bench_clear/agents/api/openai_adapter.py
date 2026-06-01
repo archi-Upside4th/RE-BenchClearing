@@ -38,32 +38,18 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        # `max_completion_tokens` is the new spelling required by GPT-5 /
-        # o1 / o3 reasoning models — they 400 on the legacy `max_tokens`.
-        # Older models still accept it (the spec says it shadows max_tokens
-        # going forward), so unconditional use is the safe default.
-        # NB: reasoning tokens count against this cap on reasoning models,
-        # so 8192 is a floor; bump via env if `medium`/`high` effort starves
-        # the visible answer.
+        # `max_completion_tokens` (reasoning models 400 on `max_tokens`).
         payload: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
-            # 128000 = gpt-5.5 / gpt-5.4-mini / gpt-5.4-nano max output.
-            # OpenAI 400s on values above the model's true cap (NO silent
-            # clamp), so this is the highest "won't reject" value across
-            # current frontier models. Override via env if you run a
-            # smaller-output model (or for cost control).
+            # 128000 = current frontier max output; OpenAI 400s above the
+            # model's true cap (no clamp). Override via env for smaller models.
             "max_completion_tokens": int(
                 os.getenv("BENCH_CLEAR_OPENAI_MAX_TOKENS", "128000")
             ),
         }
-        # temperature: GPT-5 / 5.5 / o1 / o3 reasoning models 400 on any
-        # value other than 1.0 ("Unsupported value: 'temperature' does not
-        # support 0 with this model. Only the default (1) value is
-        # supported."). Reasoning models control determinism via
-        # reasoning_effort + seed, not temperature. So: only send
-        # temperature if the user explicitly opts in via env (for use
-        # against non-reasoning models like gpt-4o that still accept it).
+        # Reasoning models only accept temperature 1.0, so only send it when
+        # explicitly opted in via env (for non-reasoning models like gpt-4o).
         temp = os.getenv("BENCH_CLEAR_OPENAI_TEMPERATURE")
         if temp is not None:
             payload["temperature"] = float(temp)
