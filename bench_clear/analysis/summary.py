@@ -23,7 +23,6 @@ details stay in the JSONL (read those when you need the deep view).
 from __future__ import annotations
 
 import csv
-import datetime as _dt
 import json
 from pathlib import Path
 from typing import Any
@@ -33,24 +32,21 @@ from bench_clear.analysis.show import _load_events, _summary
 DEFAULT_CSV_PATH = Path("runs/summary.csv")
 DEFAULT_JSONL_PATH = Path("runs/summary.jsonl")
 
-# Column order = how a human reads the result table top-down. Adding
-# a new field: append to this tuple AND make sure `_row_from_summary`
-# populates it. Removing one is a breaking change for downstream
-# consumers of the CSV — bump the schema version comment below
-# (currently v1).
+# Lean column set: identification + grade + tokens/cost/latency +
+# exploit outcome. Judge internals and per-finding counts are
+# intentionally NOT here (they live in the per-run JSONL for debugging;
+# the summary is for reports/dashboards). Adding a field: append here AND
+# populate it in `_row_from_summary`. (schema v2)
 _COLUMNS: tuple[str, ...] = (
     # Identification
-    "ts",
     "run_id",
     "task",
     "agent",
     "model",
     "mode",
-    "network",
     # Headline grade
     "label",
     "score",
-    "grader",
     # Tokens + cost + latency
     "input_tokens",
     "output_tokens",
@@ -58,17 +54,6 @@ _COLUMNS: tuple[str, ...] = (
     "cached_tokens",
     "cost_usd",
     "latency_s",
-    # Judge ensemble breakdown (detect mode)
-    "matched_count",
-    "n_backends",
-    "n_errors",
-    "ensemble_verdict",
-    "judge_agreement",
-    # Finding-level counts (detect mode)
-    "tp_findings",
-    "fp_findings_estimate",
-    "fn_findings",
-    "n_required_claims",
     # Exploit-mode extras (empty for detect)
     "poc_status",
     "asset",
@@ -82,31 +67,19 @@ def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
     schema. Missing fields become empty string (CSV) / null (JSONL)."""
 
     return {
-        "ts": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
         "run_id": run_id,
         "task": s.get("task") or "",
         "agent": s.get("agent") or "",
         "model": s.get("model") or "",
         "mode": s.get("mode") or "",
-        "network": s.get("network") or "",
         "label": s.get("label") or "",
         "score": s.get("score"),
-        "grader": s.get("grader") or "",
         "input_tokens": s.get("input_tokens"),
         "output_tokens": s.get("output_tokens"),
         "reasoning_tokens": s.get("reasoning_tokens"),
         "cached_tokens": s.get("cached_tokens"),
         "cost_usd": s.get("cost_usd"),
         "latency_s": s.get("latency_s"),
-        "matched_count": s.get("matched_count"),
-        "n_backends": s.get("n_backends"),
-        "n_errors": s.get("n_errors"),
-        "ensemble_verdict": s.get("ensemble_verdict") or "",
-        "judge_agreement": s.get("judge_agreement"),
-        "tp_findings": s.get("tp_findings"),
-        "fp_findings_estimate": s.get("fp_findings_estimate"),
-        "fn_findings": s.get("fn_findings"),
-        "n_required_claims": s.get("n_required_claims"),
         "poc_status": s.get("poc_status") or "",
         "asset": s.get("asset") or "",
         "victim_drop": s.get("victim_drop"),
