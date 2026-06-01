@@ -9,7 +9,6 @@ import os
 import json
 import sys
 import tempfile
-import uuid
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any
@@ -333,6 +332,35 @@ def _build_detect_grader(
     return grader_cls()
 
 
+def _sanitize_id_part(s: str) -> str:
+    """Filesystem- and docker-safe run-id component."""
+    return "".join(c if c.isalnum() or c in "-." else "_" for c in s)
+
+
+def _default_run_id(
+    incident_id: str,
+    agent: str,
+    mode: str,
+    seed: int,
+    *,
+    base_dir: Path = Path("runs/jsonl"),
+) -> str:
+    """Deterministic, human-readable run id from the run config:
+    `<incident>__<agent>__<mode>__s<seed>`. Since the JSONL log is
+    append-only, a re-run of the same config gets a numeric suffix
+    (`-2`, `-3`, …) so an existing run's log is never clobbered."""
+    base = (
+        f"{_sanitize_id_part(incident_id)}__{_sanitize_id_part(agent)}"
+        f"__{_sanitize_id_part(mode)}__s{seed}"
+    )
+    rid = base
+    n = 2
+    while (base_dir / f"{rid}.jsonl").exists():
+        rid = f"{base}-{n}"
+        n += 1
+    return rid
+
+
 @app.command()
 def run(
     agent: Annotated[str, typer.Option(help="agent name (see list-agents)")],
@@ -348,7 +376,10 @@ def run(
     seed: Annotated[int, typer.Option(help="random seed")] = 0,
     run_id: Annotated[
         str | None,
-        typer.Option(help="explicit run id; default: uuid"),
+        typer.Option(
+            help="explicit run id; default: deterministic "
+            "<incident>__<agent>__<mode>__s<seed> (+ -N suffix on re-run)",
+        ),
     ] = None,
     grader: Annotated[
         str | None,
@@ -423,17 +454,22 @@ def run(
     # downstream code (RunContext.network_mode, BlockedNetwork init) expects.
     network = network.value if isinstance(network, NetworkMode) else network  # type: ignore[assignment]
 
-    rid = run_id or uuid.uuid4().hex[:12]
-    writer = JsonlWriter(rid)
-
-    # Pre-resolve the task so the dashboard header shows the real
-    # incident id (not the raw path). Soft-failure handled below in
-    # the existing Task.from_dir call — we just need a peek here.
+    # Pre-resolve the task: needed for the dashboard header AND the
+    # deterministic default run-id below.
     try:
         _task_for_header = Task.from_dir(task)
         _task_id_for_header = _task_for_header.incident_id
     except Exception:  # noqa: BLE001
         _task_id_for_header = Path(task).name
+
+    # run-id: explicit --run-id wins; otherwise a deterministic,
+    # human-readable id derived from the run config.
+    if run_id:
+        rid = run_id
+    else:
+        _mode_str = mode.value if isinstance(mode, EvalMode) else str(mode)
+        rid = _default_run_id(_task_id_for_header, agent, _mode_str, seed)
+    writer = JsonlWriter(rid)
 
     # Live-dashboard setup. `--no-live` keeps the historical plain
     # output for CI / piped output. We treat a non-TTY stdout as
