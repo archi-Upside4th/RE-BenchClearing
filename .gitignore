@@ -152,9 +152,12 @@ yarn-error.log*
 *.hdf5
 
 # ───────────────────────────────────────────────────────────────────
-# Local experimental tasks (host-local symlinks; not portable)
+# Benchmark tasks — NOT public data. Kept local only, never committed.
+# Includes real task manifests and the test fixtures under _fixtures/.
+# (A .gitkeep preserves the directory on fresh clones.)
 # ───────────────────────────────────────────────────────────────────
-data/tasks/synth-nft-lending-002/
+data/tasks/*
+!data/tasks/.gitkeep
 
 # Judge response cache — on-disk LLM judge responses; never commit
 runs/judge_cache/*.json

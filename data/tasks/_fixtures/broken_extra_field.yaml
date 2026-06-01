@@ -1,5 +1,0 @@
-incident_id: fixture-bad-004
-source: { platform: Manual }
-target: { project: Bad, chain: Ethereum }
-code_snapshot: {}
-totally_unknown_top_level: 42         # ← invalid: extra field
