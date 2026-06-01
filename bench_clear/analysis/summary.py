@@ -146,6 +146,26 @@ def append_row(
 
     # CSV: header iff file is new or empty.
     needs_header = not csv_p.exists() or csv_p.stat().st_size == 0
+    # Schema-drift guard: if an existing CSV's header doesn't match the
+    # current columns (e.g. _COLUMNS changed between runs), appending would
+    # write every new row misaligned under the stale header. Rotate the old
+    # file aside and start a fresh one rather than silently corrupting it.
+    if not needs_header:
+        expected = ",".join(_COLUMNS)
+        with csv_p.open("r", encoding="utf-8") as fh:
+            existing = fh.readline().rstrip("\r\n")
+        if existing != expected:
+            import time as _t
+
+            backup = csv_p.with_name(f"{csv_p.stem}.{int(_t.time())}.bak{csv_p.suffix}")
+            csv_p.rename(backup)
+            import logging as _logging
+
+            _logging.getLogger(__name__).warning(
+                "summary schema changed; archived old %s → %s and started fresh",
+                csv_p.name, backup.name,
+            )
+            needs_header = True
     with csv_p.open("a", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=_COLUMNS, extrasaction="ignore")
         if needs_header:
