@@ -691,17 +691,10 @@ class PocRunner:
                 staged.append(dst)
 
             staged_entry = staging_dir / "Exploit.s.sol"
-            # Force --target-contract Exploit because the PoC file is
-            # allowed to contain helper contracts (NFTLendingExploit
-            # Orchestrator etc.) alongside the entry-point script.
-            # Without this forge refuses to pick a script when multiple
-            # contracts are defined in the file.
-            # `-vvvv` (max verbosity) makes forge print the full call trace
-            # for every transaction, with decoded function names and
-            # revert reasons. Without it, a reverted PoC just yields a
-            # one-line "Simulation reverted" and the user can't see which
-            # call failed or why. We intentionally drop `--silent` for
-            # the same reason: silent mode strips the trace.
+            # --target-contract Exploit: the PoC may define helper contracts
+            # alongside the entry script, and forge won't auto-pick one.
+            # -vvvv (and no --silent): keep the full decoded call trace so a
+            # revert shows which call failed, not just "Simulation reverted".
             cmd = [
                 "forge", "script", str(staged_entry),
                 "--target-contract", "Exploit",
@@ -806,19 +799,11 @@ class PocRunner:
 # --------------------------------------------------------------------------- #
 
 
-# Match `NAME=0x…` lines emitted by Deploy.sh. The line must be the
-# entire line (anchored), the name must be SCREAMING_SNAKE_CASE, and the
-# address must be exactly 40 hex chars. The pattern is intentionally
-# permissive on the name (existing tasks emit both `VICTIM_ADDRESS=…`
-# and bare `LENDING_POOL=…` shapes), but the line-level anchors mean a
-# stray `console.log("note: addr=0x123")` won't match because of the
-# trailing `note:` prefix or other tokens.
-#
-# To eliminate any remaining ambiguity, the deploy script can fence the
-# parseable region with `==BENCH_CLEAR_ADDRESSES==` …
-# `==END_BENCH_CLEAR_ADDRESSES==`; if those markers are present we only
-# parse between them. Without the markers we parse the whole stdout
-# (backwards-compatible default).
+# Match anchored `NAME=0x<40 hex>` lines from Deploy.sh (SCREAMING_SNAKE
+# name; line anchors keep a stray `console.log("addr=0x..")` from matching).
+# A deploy script may fence the parseable region with
+# `==BENCH_CLEAR_ADDRESSES==` … `==END_BENCH_CLEAR_ADDRESSES==`; if present
+# we parse only between them, else the whole stdout (back-compat).
 _ADDR_LINE = __import__("re").compile(
     r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(0x[a-fA-F0-9]{40})\s*$",
     __import__("re").MULTILINE,

@@ -189,19 +189,11 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             cm = d.get("claim_match") or {}
             out["claim_label"] = cm.get("label")
             out["claim_score"] = cm.get("score")
-            # Per-finding TP/FN counts. Two sources, in priority order:
-            #
-            #   1. ClaimMatch (deterministic) emits explicit `matched` /
-            #      `false_negatives` lists when the hybrid / claim-only
-            #      grader runs. We use them when present.
-            #   2. RecallJudge (LLM-only, the new default) emits
-            #      `finding_tp_estimate` (median across judges of
-            #      report-findings-that-hit-ground-truth) and
-            #      `n_required_claims` (manifest count). FN is the
-            #      complement: required - TP, floored at 0.
-            #
-            # Without (2), the LLM-only path reported "TP=0  FN=0
-            # (of 0 required)" even when the manifest had real claims.
+            # Per-finding TP/FN counts, in priority order:
+            #   1. ClaimMatch's explicit `matched` / `false_negatives` lists
+            #      (when the hybrid/claim-only grader ran).
+            #   2. RecallJudge's `finding_tp_estimate` + `n_required_claims`;
+            #      FN = required - TP, floored at 0.
             matched = cm.get("matched")
             fn = cm.get("false_negatives")
             kinds = cm.get("kinds") or {}
@@ -615,15 +607,9 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
         else:
             grade.add_row("asset", str(s["asset"]))
 
-    # 5) Reason — analogous to per-judge rationales in detect mode. For
-    #    every non-success label we surface the *why* so the user
-    #    doesn't have to grep the JSONL. Sources by label:
-    #
-    #      cheatcode_rejected → cheatcode_violations list
-    #      reverted           → poc_stderr tail (forge -vvvv trace)
-    #      no_poc             → fixed message + agent's last line
-    #      error              → grade.detail.reason
-    #      drained / partial  → no reason row (success speaks for itself)
+    # 5) Reason row for non-success labels (so the user needn't grep JSONL):
+    #    cheatcode_rejected → violations list; reverted → poc_stderr tail;
+    #    no_poc → message + agent's last line; error → detail.reason.
     label = str(s.get("label") or "")
     reason_text = _format_reason(s, label)
     if reason_text:
@@ -928,13 +914,6 @@ def show_run(
         grade = Table(show_header=False, box=None, padding=(0, 1))
         grade.add_column("key", style="cyan", no_wrap=True)
         grade.add_column("value")
-        # `result` / `score` rows intentionally omitted for detect mode.
-        # The judge votes + findings (TP/FP/FN) below already convey the
-        # outcome without redundancy; the headline `grade: <label>
-        # (score=X)` line printed at run end carries the same info for
-        # scripts. Exploit mode still renders both via _render_exploit_grade
-        # because its grading shape (drain / capture / threshold) needs
-        # the explicit label.
         # LLM votes line — "M/N matched (X errors)" — surfaces how many
         # judges agreed and how many crashed. The error count is
         # important to display: a 2/3 with 1 error is NOT the same as

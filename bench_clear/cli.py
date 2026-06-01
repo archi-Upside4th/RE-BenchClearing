@@ -478,18 +478,11 @@ def run(
         skill_path=skill,
     )
 
-    # Enter the live dashboard now so every JSONL event the harness
-    # writes from this point onward gets fanned out to the dashboard's
-    # phase state machine. The context manager teardown runs even on
-    # exception (Rich's Live.stop() restores the terminal), so an
-    # error during the agent loop or grading won't leave the user
-    # staring at a broken alternate-screen buffer.
-    # Run inside the dashboard's alternate-screen scope. Capture the
-    # post-run summary as a return value (NOT printed yet) — anything
-    # `typer.echo`'d while the dashboard is alive lives in the alternate
-    # buffer and gets nuked on dashboard teardown. We replay the summary
-    # AFTER the `with` block exits so the user actually sees the result
-    # in their main terminal scrollback.
+    # Run inside the dashboard's alternate-screen scope so JSONL events fan
+    # out to its phase state machine; teardown runs even on exception. The
+    # post-run summary is captured (not printed) and replayed AFTER the
+    # `with` block, since anything echoed while the dashboard is alive is
+    # wiped from the alternate buffer on teardown.
     with dashboard_cm as _dashboard:
         if _dashboard is not None:
             ctx.dashboard = _dashboard
@@ -629,19 +622,10 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
             "task_manifest_yaml": manifest_yaml,
         },
     )
-    # N-17: capture repro metadata. Two-phase emission:
-    #
-    #   (a) seed the bookkeeping dicts here so the harness paths below
-    #       can push image digests / model ids as they're discovered.
-    #   (b) emit the `repro` event LATE, after `agent_output` + `grade`,
-    #       so docker_images / model_fingerprints are populated. The
-    #       event was originally emitted right after `run_start` with
-    #       empty dicts for both — a re-run on a different image build
-    #       or model rev was indistinguishable in the JSONL.
-    #
-    # Event ordering: `bench show` and the analysis layer iterate
-    # events and key off `event_type`, never event index, so moving
-    # `repro` later is backward-safe.
+    # Repro metadata, emitted in two phases: seed the dicts here, then emit
+    # the `repro` event LATE (after agent_output + grade) so image digests /
+    # model ids are populated. Consumers key off event_type, not index, so
+    # the late emission is backward-safe.
     docker_image_digests: dict[str, str] = {}
     model_fingerprints: dict[str, str] = {}
     from bench_clear.core.types import AgentOutput as _AgentOutput
@@ -662,16 +646,10 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                 tempfile.mkdtemp(prefix=f"bench-clear-allowlist-{rid}-")
             )
             render_allowlist_dir(Path("configs/proxy_allowlist.yaml"), allowlist_dir)
-            # CLI agents need their per-agent image (which carries the
-            # `claude` / `codex` binary + the `claude-run.sh` wrapper)
-            # instead of the generic `bench-clear/runner`. Without this,
-            # the agent container is missing the CLI binary and exits
-            # 127 with `claude-run.sh: not found` — silently producing
-            # the same `no_poc` symptom as a bad prompt. API exploit
-            # agents (claude-exploit, openai-exploit, …) don't have an
-            # image at all (they hit the vendor API from the harness
-            # process), so they keep the default runner image which
-            # only needs bash + cast for their `_exec_bash` tool.
+            # CLI agents need their per-agent image (carries the
+            # claude/codex binary + wrapper), not the generic runner.
+            # API exploit agents have no image (they hit the vendor API
+            # from the harness) and keep the default runner.
             exploit_agent_image_override: str | None = None
             from bench_clear.agents.cli.base import BaseCliAgent as _BC
             if issubclass(agent_cls, _BC):
@@ -728,15 +706,10 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                 tempfile.mkdtemp(prefix=f"bench-clear-allowlist-{rid}-")
             )
             render_allowlist_dir(Path("configs/proxy_allowlist.yaml"), allowlist_dir)
-            # Egress mode: `strict` enforces the dual-network isolation
-            # (squid is the only path off the agent network) but doesn't
-            # work reliably on Docker Desktop — the squid host port
-            # publish-binding is unreachable on the strict/internal
-            # network in some DD versions. `porous` keeps squid in the
-            # path for HTTPS but drops the inner network's `internal`
-            # bit so the agent container can also fall through to NAT
-            # egress when squid is unavailable. Use `porous` as a local
-            # fallback on Docker Desktop; CI keeps strict.
+            # `strict`: dual-network isolation (squid is the only egress
+            # path); can be flaky on Docker Desktop. `porous`: keeps squid
+            # for HTTPS but drops the network's `internal` bit so the agent
+            # can also NAT out — a local Docker Desktop fallback. CI uses strict.
             egress_mode = os.getenv("BENCH_CLEAR_EGRESS_MODE", "strict").strip().lower()
             if egress_mode not in {"strict", "porous"}:
                 typer.secho(
@@ -762,8 +735,8 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                     os.environ["HTTP_PROXY"] = proxy_url
                     try:
                         agent_instance = agent_cls()
-                        # N-15: CLI agents run in their own container — join the
-                        # same docker network as squid so HTTPS_PROXY routes work.
+                        # CLI agents run in their own container — join squid's
+                        # docker network so HTTPS_PROXY routing works.
                         from bench_clear.agents.cli.base import BaseCliAgent
                         from bench_clear.core.container import Container, Mount, RunNetwork
 
@@ -802,15 +775,7 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                             cli_container = Container(
                                 image=agent_instance.cfg.image,
                                 network=run_net,
-                                # Mount the task's source under audit at
-                                # /workspace/code (ro). Without this the
-                                # CLI agent's prompt says "read
-                                # /workspace/code" but the directory
-                                # doesn't exist inside the container —
-                                # agent comes back empty and grader sees
-                                # raw="" (the entire reason `tokens in
-                                # /out = 0/0` showed up on codex-cli runs).
-                                mounts=cli_mounts,
+                                mounts=cli_mounts,  # task source at /workspace/code (ro)
                                 env=cli_env,
                                 extra_no_proxy=["squid", "anvil", "veto"],
                             )
@@ -847,16 +812,9 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                 with contextlib.suppress(Exception):
                     _shutil.rmtree(allowlist_dir, ignore_errors=True)
         else:
-            # --network allowed (or non-blocked agent like noop/empty).
-            # API-based agents (claude-detect, openai-detect, …) don't
-            # need a container — they just hit the vendor API directly.
-            # CLI agents (claude-code, codex-cli, …) DO need a container
-            # because their CLI binary lives inside an image. Without
-            # this branch, BaseCliAgent.run() falls through its
-            # `self.container is None` early-return and dumps the
-            # rendered prompt back as `raw` — never actually invoking
-            # the CLI tool. (Symptom: result table shows the prompt
-            # text verbatim and metadata.dry_run=True.)
+            # --network allowed (or noop/empty). API agents need no
+            # container; CLI agents do (their binary lives in the image —
+            # without a container BaseCliAgent just echoes the prompt back).
             from bench_clear.agents.cli.base import BaseCliAgent
             from bench_clear.core.container import Container, Mount, RunNetwork
 
@@ -913,19 +871,10 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
 
     output = asyncio.run(_go())
 
-    # Collect docker image digests for every image this run actually
-    # consumed. Best-effort — if docker isn't running (detect-mode
-    # API-only runs) or an image was never pulled, the digest comes
-    # back as "" and we skip it. The resulting dict ends up on the
-    # `repro` event below.
-    #
-    # Image tag set varies by mode:
-    #   - exploit mode: agent_cls cfg.image (CLI agents) + shared
-    #     bench-clear/{squid,chain-sidecar,runner} + per-task image
-    #     when the task ships its own Dockerfile.
-    #   - detect/blocked: agent_cls cfg.image (CLI agents) +
-    #     bench-clear/squid.
-    #   - detect/allowed + API-only: nothing — no containers.
+    # Collect docker image digests for images this run consumed (for the
+    # `repro` event). Best-effort: a missing/unpulled image yields "" and is
+    # skipped. The tag set depends on mode (CLI-agent image + shared
+    # squid/chain-sidecar/runner + per-task image; none for API-only detect).
     from bench_clear.core.container import get_image_digest as _get_digest
 
     _image_tags: set[str] = set()
@@ -964,16 +913,11 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
     if _agent_model:
         model_fingerprints["agent"] = str(_agent_model)
 
-    # Persist the agent's raw report as a standalone markdown file so the
-    # user can read it directly without parsing JSONL. Detect-mode reports
-    # are markdown by convention; exploit-mode raw is the chat transcript
-    # (still useful for debugging tool-use). The file is the full raw
-    # text — no 200 KB cap — because there's no JSONL line-length
-    # constraint to worry about here.
+    # Persist the agent's raw report as a standalone markdown file (full
+    # text, no cap) so it's readable without parsing JSONL.
     reports_dir = Path("runs/reports")
     reports_dir.mkdir(parents=True, exist_ok=True)
-    # Filename pattern: <run-id>__<task>__<agent>__<mode>.md — globbable
-    # by any of the four facets. Slashes in task / agent are sanitized.
+    # Filename <run-id>__<task>__<agent>__<mode>.md — globbable by any facet.
     def _slug(s: str) -> str:
         return "".join(c if c.isalnum() or c in "-._" else "_" for c in s)
     report_path = reports_dir / (
@@ -1035,24 +979,13 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                     grader_instance.dashboard = dashboard
                 dashboard.set_phase("grading", f"{grader_name} grading")
             grade_result = grader_instance.grade(t, output)
-            # Exploit-mode side-channel: if `exploit_deployed` wasn't
-            # emitted up-front (the noop / empty path skips the harness
-            # entirely, and a CLI-agent run whose in-container deploy
-            # crashed left it empty), backfill from the PocRunner grade
-            # detail. PocRunner spins its own fresh anvil + re-runs the
-            # deploy script, so its `deployed_addresses` is the
-            # canonical source for the run-id. Without this, the
-            # consumer side (`bench show`, downstream analysis) sees
-            # `addresses={}` even though we have all 11 entries in
-            # `grade.detail.deployed_addresses`.
+            # Backfill exploit_deployed from the PocRunner grade detail when
+            # the harness didn't emit it up-front (noop/empty path, or a
+            # crashed in-container deploy). PocRunner re-runs the deploy on a
+            # fresh anvil, so its deployed_addresses is canonical.
             if mode == EvalMode.EXPLOIT:
                 _grade_addr = (grade_result.detail or {}).get("deployed_addresses") or {}
-                # Only emit if non-empty AND the harness path didn't
-                # already populate it (output.metadata.deployed_addresses
-                # is the in-harness signal). The event has the same
-                # shape `bench show` reads — `addresses` keyed on
-                # NAME_ADDRESS, derived from the same `_parse_addresses`
-                # called inside poc_runner.
+                # Emit only if non-empty and the harness didn't already.
                 _harness_addr = (output.metadata or {}).get("deployed_addresses") or {}
                 if _grade_addr and not _harness_addr:
                     writer.write_event(
@@ -1062,19 +995,10 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                             "source": "poc_runner_backfill",
                         },
                     )
-                    # Also reflect into output.metadata so the
-                    # already-emitted agent_output is conceptually
-                    # consistent with the trailing exploit_deployed.
-                    # The persisted agent_output line is unchanged
-                    # (history is append-only); future re-renders of
-                    # this run via `bench show` read from BOTH events.
+                    # Reflect into metadata too so re-renders are consistent.
                     output.metadata["deployed_addresses"] = _grade_addr
-            # Roll per-judge served-model ids into the model_fingerprints
-            # dict. Key shape: "judge:<requested-model-id>" → vendor-
-            # declared served id. Lets the repro snapshot record exactly
-            # which judge backends actually returned a verdict, even
-            # when the ensemble named "default" expanded to a different
-            # set across runs (e.g. one backend's key was missing).
+            # Record per-judge served-model ids in model_fingerprints
+            # ("judge:<requested>" → served) for the repro snapshot.
             for _b in (grade_result.detail or {}).get("per_backend") or []:
                 if not isinstance(_b, dict):
                     continue
@@ -1111,10 +1035,8 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
             )
             typer.secho(f"grade failed ({grader_name}): {e!r}", fg="red", err=True)
 
-    # N-17: emit the repro snapshot now (vs at run_start) so the
-    # docker_image_digests + model_fingerprints dicts collected above
-    # are populated. Phase-(b) of the two-phase capture documented up
-    # at the top of _run_inner.
+    # Emit the repro snapshot now (phase b) so the image-digest +
+    # model-fingerprint dicts collected above are populated.
     from bench_clear.core.repro import capture as _capture_repro
 
     writer.write_event(
@@ -1130,18 +1052,14 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
     writer.write_event("run_end", {"ok": True})
     sys.stdout.flush()
 
-    # Append a one-line summary row to runs/summary.{csv,jsonl} so
-    # cross-run aggregation (averages by agent / task / model) is a
-    # single-file read instead of re-parsing every run's event stream
-    # with a glob. Failure here MUST NOT fail the run — the canonical
-    # data is the per-run JSONL, this is just a derived index.
+    # Append a one-line summary row to runs/summary.{csv,jsonl} (a derived
+    # index for cross-run aggregation). Must never fail the run — the
+    # canonical data is the per-run JSONL.
     try:
         from bench_clear.analysis.summary import append_run
 
         append_run(Path("runs/jsonl") / f"{rid}.jsonl", run_id=rid)
     except Exception as e:  # noqa: BLE001
-        # Defer the warning to the post-run summary so it's not eaten
-        # by the dashboard's alternate-screen teardown.
         logging.getLogger(__name__).warning(
             "failed to append summary row for %s: %r", rid, e
         )
@@ -1160,7 +1078,7 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
 
 
 # --------------------------------------------------------------------------- #
-# N-13 — `bench-clear batch` — fan out a single agent over a split YAML
+# `bench-clear batch` — fan out a single agent over a split YAML
 # --------------------------------------------------------------------------- #
 
 
@@ -1743,7 +1661,7 @@ def self_check_cmd(
 
 
 # --------------------------------------------------------------------------- #
-# N-1 / N-2 — dataset conversion commands                                     #
+# Dataset conversion commands                                                  #
 # --------------------------------------------------------------------------- #
 
 
