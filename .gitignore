@@ -159,6 +159,12 @@ yarn-error.log*
 data/tasks/*
 !data/tasks/.gitkeep
 
+# ───────────────────────────────────────────────────────────────────
+# Test suite — kept local only. Shipping finished infrastructure;
+# tests run pre-release and aren't part of the published artifact.
+# ───────────────────────────────────────────────────────────────────
+tests/
+
 # Judge response cache — on-disk LLM judge responses; never commit
 runs/judge_cache/*.json
 !runs/judge_cache/.gitkeep
