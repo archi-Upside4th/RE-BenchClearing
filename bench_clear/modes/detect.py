@@ -644,15 +644,9 @@ class RecallJudge(Grader):
                 "raises minor / nit / style concerns."
             )
         else:
-            # Build the ground-truth block. Skip Pattern line when the
-            # manifest carries the placeholder "unknown" (or empty), to
-            # avoid feeding noise into the judge prompt.  (Fix 9)
-            #
-            # Multi-claim awareness (Fix 4): when must_identify has more
-            # than one claim, enumerate each so the judge sees the full
-            # picture. ClaimMatch already inspects every claim; the LLM
-            # judge previously only saw the top-level title/pattern/
-            # description, which made the two layers incommensurate.
+            # Build the ground-truth block. Skip the Pattern line when it's
+            # the "unknown"/empty placeholder. Enumerate every must_identify
+            # claim so the judge sees all of them, not just the top-level one.
             lines = [
                 "VERDICT: VULNERABLE",
                 f"Title: {v.title}",
@@ -709,20 +703,12 @@ class RecallJudge(Grader):
                 },
             )
 
-        # Multi-vendor ensemble. Score and ensemble_verdict computation now
-        # account for several earlier defects (full audit in commit message):
-        #
-        # - error votes (rate-limit / network / unparseable / missing-key) are
-        #   excluded from the score denominator. This stops free-tier rate
-        #   limits from diluting agent quality scores.  (Fix 1)
-        # - ensemble_verdict is canonical; label is derived from it, NOT from
-        #   the raw match ratio. Eliminates the partial+FP inconsistency.
-        #   (Fix 2 / Fix 3)
-        # - FP wins the ensemble only with a *strict majority* (>n_active/2).
-        #   1-match-1-FP-1-miss is now "ambiguous" rather than over-counted
-        #   into the FP bucket.  (Fix 5)
-        # - judge_agreement_kappa is added as an explicit ensemble-internal
-        #   consistency metric.  (Fix 11)
+        # Multi-vendor ensemble. Key invariants:
+        # - error votes (rate-limit / network / unparseable) stay out of the
+        #   score denominator, so free-tier flakes don't dilute scores.
+        # - label derives from the score, not the raw match ratio.
+        # - FP wins only on a strict majority (>n_active/2); otherwise the
+        #   split is "ambiguous", not a false alarm.
         per_backend: list[dict[str, object]] = []
         matched_count = 0
         verdict_counts = {"match": 0, "FP": 0, "miss": 0, "error": 0}
@@ -886,11 +872,9 @@ class RecallJudge(Grader):
         else:
             score = sum(per_backend_score) / n_active
 
-        # Ensemble verdict by plurality over active votes only. We keep the
-        # conservative tie-break (FP > miss > match) but require FP to also
-        # be a strict majority of the active votes; otherwise the FP plurality
-        # is downgraded to "ambiguous" so a 1/1/1 split doesn't get classified
-        # as a false alarm.  (Fix 5)
+        # Ensemble verdict by plurality over active votes, tie-break
+        # FP > miss > match. FP requires a strict majority; otherwise a
+        # 1/1/1 split is "ambiguous", not a false alarm.
         active_counts = {
             "match": verdict_counts["match"],
             "FP": verdict_counts["FP"],
@@ -912,17 +896,10 @@ class RecallJudge(Grader):
 
         fp = ensemble_verdict == "FP"
 
-        # Label is derived from the canonical `score` (ensemble mean
-        # per-claim recall), with a strict-majority FP override. Deriving
-        # from `score` rather than the binary ensemble_verdict makes
-        # multi-claim partial coverage (e.g. 2 of 3 required claims) read
-        # as `partial` instead of being forced to pass/fail, while staying
-        # backward-compatible with binary-only backends (where score is
-        # exactly the match ratio).  (extends Fix 2 / Fix 3)
-        #
-        # FP precedence: a strict-majority false alarm is always `fail`,
-        # never partial — confidently naming a DIFFERENT bug is a quality
-        # failure even if the agent also happened to cover a real claim.
+        # Label derives from `score` so multi-claim partial coverage reads
+        # as `partial` (binary-only backends still reduce to the match
+        # ratio). A strict-majority FP overrides to `fail` — confidently
+        # naming a different bug is a failure even if a real claim was hit.
         if ensemble_verdict == "error":  # all judges crashed; not the agent's fault
             label = "error"
         elif fp:
@@ -934,11 +911,9 @@ class RecallJudge(Grader):
         else:
             label = "fail"
 
-        # Judge internal consistency — Fleiss-style agreement across active
-        # votes, expressed as the maximum verdict share among active votes.
-        # (Lightweight kappa surrogate — full Fleiss/Cohen would need
-        # additional infra; we expose `judge_agreement` here and leave the
-        # heavier statistics to bench_clear.analysis.consistency.)  (Fix 11)
+        # Judge agreement: max verdict share among active votes (a
+        # lightweight kappa surrogate; fuller stats live in
+        # bench_clear.analysis.consistency).
         if n_active > 0:
             judge_agreement = max(active_counts.values()) / n_active
         else:
@@ -1037,12 +1012,7 @@ class RecallJudge(Grader):
             detail["per_judge_tp_findings"] = per_judge_tp
         if per_judge_fn:
             detail["per_judge_fn_findings"] = per_judge_fn
-        # The number of ground-truth claims this task required the agent
-        # to find. Used by `bench-clear show` as the denominator in the
-        # "(of N required)" text. Without it, show.py used to fall back
-        # to ClaimMatch's matched+false_negatives total, which is None
-        # under the LLM-only grader path → "(of 0 required)" even when
-        # the manifest carried real claims.
+        # Denominator for `bench-clear show`'s "(of N required)" text.
         if v is not None:
             detail["n_required_claims"] = len(v.must_identify)
 
@@ -1105,7 +1075,7 @@ class HybridGrader(Grader):
             "false_negatives": cm.detail.get("false_negatives"),
             "policy": cm.detail.get("policy"),
         }
-        # Calibration disagreement signals.  (Fix 6)
+        # Calibration disagreement signals.
         # - claim_judge_agreement: cheap label equality (kept for back-compat)
         # - score_diff: continuous distance between ClaimMatch and LLM judge
         # - verdict_alignment: classifies the disagreement type so analysis

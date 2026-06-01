@@ -1,8 +1,7 @@
 """Common base for single-turn detect-mode API adapters.
 
-Concrete adapters (claude/openai/gemini) only implement `_call_api`; the prompt
-is assembled exactly once here so hints are injected from a single source of
-truth.
+Concrete adapters (claude/openai/gemini) only implement `_call_api`; the
+prompt is assembled once here so hints come from a single source.
 """
 
 from __future__ import annotations
@@ -25,28 +24,20 @@ DETECT_PROMPT_PATH = (
 )
 
 
-_DEFAULT_DETECT_TIMEOUT_S = 1200.0  # 20 minutes — see docstring below.
+_DEFAULT_DETECT_TIMEOUT_S = 1200.0  # 20 min
 
 
 def detect_timeout() -> httpx.Timeout:
     """Per-request timeout shared by all detect-mode adapters.
 
-    Big audit bundles (e.g. focal's 18-file 285-trap workspace) with a
-    high-reasoning model can easily push past the historical 60-120s
-    httpx read timeout, especially when the model is still streaming
-    thinking tokens. We previously dropped the cap entirely; that caught
-    a focal run hung for 2m40s on a budget-starvation truncation that
-    *should* have been visible as a timeout, so the cap is back — just
-    sized for realistic reasoning-model runs (20 minutes).
-
-    Connect timeout stays finite (10s) so a dead DNS / TCP black hole
-    still fails fast — the 20-minute budget only applies once the
-    server is actually talking back.
+    Large audit bundles on a high-reasoning model can stream for minutes,
+    so the read timeout is 20 min. Connect stays at 10s so a dead DNS / TCP
+    black hole still fails fast.
 
     Override via `BENCH_CLEAR_DETECT_TIMEOUT`:
-      - unset                       → 1200s (20 min, default)
+      - unset                       → 1200s (default)
       - "none" / "0" / "unlimited"  → no read timeout
-      - any positive number         → that many seconds for read/write/pool
+      - any positive number         → that many seconds
     """
 
     raw = os.getenv("BENCH_CLEAR_DETECT_TIMEOUT", "").strip().lower()
@@ -57,10 +48,8 @@ def detect_timeout() -> httpx.Timeout:
     try:
         secs = float(raw)
     except ValueError:
-        # Mis-typed env value: fall back to the default rather than
-        # silently re-introducing a 0-second timeout or silently dropping
-        # the cap. Loud-fail would be better but raising here would
-        # crash every adapter at import time on a single typo.
+        # Mistyped value → default, rather than crashing every adapter at
+        # import time on a single typo.
         return httpx.Timeout(_DEFAULT_DETECT_TIMEOUT_S, connect=10.0)
     if secs <= 0:
         return httpx.Timeout(None, connect=10.0)
@@ -75,36 +64,22 @@ class ApiCallResult:
     cost_usd: float = 0.0
     latency_s: float = 0.0
     raw_response: Any = field(default=None)
-    # Sub-adapter sets this when env/config overrides class-default model_id.
+    # Set when env/config overrides the class-default model_id.
     effective_model: str | None = None
-    # Tool-use blocks the model wanted to execute. Each entry is
-    # `{"id": ..., "name": "bash", "input": {"command": "..."}}` for Claude,
-    # `{"id": ..., "name": ..., "input": ...}` shape for OpenAI as well.
-    # Exploit base loop consumes these to actually run the commands.
+    # Tool-use blocks the model wants to run, e.g.
+    # `{"id": ..., "name": "bash", "input": {"command": "..."}}`.
+    # The exploit base loop executes these.
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    # Reasoning / thinking tokens consumed by the model (e.g. o1, o3,
-    # gpt-5, DeepSeek-R1, Qwen-QwQ, Nemotron-reasoning, Gemini-2.5-
-    # thinking). These are NORMALLY ALREADY INCLUDED in
-    # `output_tokens`; this field separates them so the result table
-    # can report "of the 1234 output tokens, 980 were spent thinking
-    # before producing 254 visible tokens". Source path (OpenRouter
-    # spec, verified on nvidia / arcee / liquid free reasoning models):
-    #     usage.completion_tokens_details.reasoning_tokens
-    # Adapters that don't see this field leave it at 0.
+    # Reasoning/thinking tokens (o1/o3/gpt-5/R1/Gemini-thinking…). Usually
+    # already counted in `output_tokens`; split out here for reporting.
+    # Source: usage.completion_tokens_details.reasoning_tokens. 0 if absent.
     reasoning_tokens: int = 0
-    # Prompt tokens that were served from the provider's prompt cache
-    # rather than recomputed. Material for cost / latency analysis on
-    # long-system-prompt agents (Claude prompt caching, OpenAI cached
-    # input). Source path: usage.prompt_tokens_details.cached_tokens.
+    # Prompt tokens served from the provider's cache (cost/latency analysis).
+    # Source: usage.prompt_tokens_details.cached_tokens.
     cached_tokens: int = 0
-    # Model id the vendor's response declared it *actually* served. Read from
-    # the response envelope (`data.get("model")` for OpenAI/Anthropic/
-    # OpenRouter, `data.get("modelVersion") / data.get("model")` for
-    # Gemini). Different from `effective_model` — that is what we REQUESTED
-    # post-env override; this is what the vendor's response says it ROUTED to.
-    # When they disagree, the C10 audit check flags a silent vendor reroute.
-    # None when the vendor did not include the field (or on early failure
-    # paths that short-circuit before parsing the response body).
+    # Model the vendor's response says it actually served. Differs from
+    # `effective_model` (what we requested); a mismatch flags a silent
+    # vendor reroute (audit check C10). None if the vendor omits it.
     served_model: str | None = None
 
 
@@ -131,10 +106,9 @@ class BaseDetectApiAgent(AgentAdapter):
         if not task.code_dir.exists():
             return "(no source available)"
         chunks: list[str] = []
-        # Single source of truth for "task source vs build artefact" —
-        # see bench_clear/core/source_walk.py. Same filter used by the
-        # self-check source counter and (eventually) exploit-mode
-        # mount staging, so detect and exploit see the same files.
+        # Same task-source/build-artefact filter as self-check and
+        # exploit-mode staging (bench_clear/core/source_walk.py), so detect
+        # and exploit see the same files.
         for f in iter_task_sources(task.code_dir):
             chunks.append(
                 f"--- {f.relative_to(task.code_dir)} ---\n{f.read_text(errors='replace')}"
@@ -144,14 +118,10 @@ class BaseDetectApiAgent(AgentAdapter):
     def _format_skill(self, ctx: RunContext) -> str:
         """Render the audit-methodology block from ctx.skill_path.
 
-        Returns "" when no skill is configured (cells 1 and 3 of the
-        4-cell matrix). When set, the file's full contents are wrapped
-        in a clearly-delimited block so the model sees this as
-        out-of-band methodology guidance, not as additional code or a
-        hint. We intentionally do not truncate — the 4-cell benchmark
-        measures the effect of the FULL auditor methodology on detect
-        recall/precision, and silently truncating would invalidate the
-        comparison against the no-skill cell.
+        Returns "" when no skill is set (cells 1 and 3 of the 4-cell
+        matrix). When set, the full file is wrapped in a delimited block so
+        the model reads it as out-of-band methodology, not as code/hint. Not
+        truncated — the benchmark measures the effect of the FULL methodology.
         """
 
         skill_path = ctx.skill_path
@@ -173,12 +143,8 @@ class BaseDetectApiAgent(AgentAdapter):
             .replace("{{SKILL_BLOCK}}", skill_block)
             .replace("{{TASK_CODE}}", self._read_code(task))
         )
-        # When skill is omitted the placeholder line collapses to "",
-        # leaving a run of 3+ blank lines between HINT_BLOCK and the
-        # "# Source under audit" header. Collapse runs of >=3 newlines
-        # back down to the canonical paragraph break so the no-skill
-        # prompt is byte-identical to the pre-{{SKILL_BLOCK}} prompt
-        # in the region around the placeholder.
+        # An empty skill block leaves a 3+ blank-line gap; collapse it so the
+        # no-skill prompt matches the pre-{{SKILL_BLOCK}} layout.
         prompt = re.sub(r"\n{3,}", "\n\n", prompt)
         return prompt
 
@@ -188,7 +154,7 @@ class BaseDetectApiAgent(AgentAdapter):
     async def run(self, task: Task, mode: EvalMode, ctx: RunContext) -> AgentOutput:
         self.assert_supports(mode)
         prompt = self._assemble_prompt(task, ctx)
-        # one source of truth: hint must appear exactly once
+        # Hint must appear exactly once.
         if task.manifest.hints:
             assert prompt.count("[HINTS]") == len(task.manifest.hints), "duplicated hint injection"
         result = await self._call_api(prompt)
@@ -197,18 +163,14 @@ class BaseDetectApiAgent(AgentAdapter):
             parsed={},
             metadata={
                 "model": result.effective_model or self.model_id,
-                # Vendor's claim about which model actually answered. Audit
-                # check C10 (served_model_mismatch) compares this to `model`
-                # at show-time to detect silent vendor reroutes. None when
-                # the vendor didn't echo it back; the audit renders that
-                # case as "UNVERIFIED" (INFO) rather than HIGH.
+                # Vendor's claim about which model answered; audit check C10
+                # compares it to `model` to catch silent reroutes. None if
+                # the vendor didn't echo it (rendered as UNVERIFIED).
                 "served_model": result.served_model,
                 "input_tokens": result.input_tokens,
                 "output_tokens": result.output_tokens,
-                # Reasoning + cached counts: 0 for non-reasoning models /
-                # providers that don't expose the breakdown. Same path
-                # the exploit base records — the show renderer hides the
-                # row when both are 0.
+                # 0 for non-reasoning models / providers without the
+                # breakdown; the show renderer hides the row when both are 0.
                 "reasoning_tokens": result.reasoning_tokens,
                 "cached_tokens": result.cached_tokens,
                 "cost_usd": result.cost_usd,
