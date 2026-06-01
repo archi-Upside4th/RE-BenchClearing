@@ -41,18 +41,9 @@ from rich.text import Text
 if TYPE_CHECKING:
     from types import TracebackType
 
-# --------------------------------------------------------------------------- #
-# Cost-estimation lookup. $ per 1M tokens, by best-effort model id substring.   #
-# --------------------------------------------------------------------------- #
-#
-# Caller-supplied model ids vary wildly (e.g. "claude-sonnet-4.5",
-# "gpt-5.5", "gemini-2.5-flash", "openrouter/anthropic/sonnet"). We do
-# case-insensitive substring matching, longest-key-first, so a generic
-# "gpt" fallback doesn't shadow a specific "gpt-5.5".
-#
-# Cached input tokens get a 10x discount (matches Anthropic's published
-# prompt-cache pricing; OpenAI uses ~50% for cached input, but 10x is
-# close enough for an ESTIMATE shown as `~$X`).
+# Cost estimate: $ per 1M tokens, matched by case-insensitive model-id
+# substring (longest key first, so "gpt" doesn't shadow "gpt-5.5").
+# Cached input gets a 10x discount — approximate, the figure is shown as `~$X`.
 _PRICING_PER_M_USD: dict[str, tuple[float, float]] = {
     # (input_per_M, output_per_M)
     "claude-opus-4.7":   (15.0, 75.0),
@@ -279,18 +270,9 @@ class LiveDashboard:
         except Exception:  # noqa: BLE001 — never re-raise from teardown
             pass
 
-        # Persist the dashboard's final state to the main terminal buffer.
-        # `screen=True` mode means everything that was on the alternate
-        # screen (recent agent actions, token totals, judge statuses,
-        # phase history) gets nuked by Live.stop() above. Without this
-        # repaint the user only sees the post-run grade table — losing
-        # the entire investigation transcript they were just watching.
-        #
-        # Printing the whole `Layout` object turns out to render to a
-        # zero-height block in scrollback (Layout is sized to fill a
-        # known viewport during Live updates; standalone it collapses).
-        # Render each Panel separately — each picks its own height from
-        # its content and lands as a normal scrollable block.
+        # Repaint the final state into the main buffer — Live.stop() wiped
+        # the alternate screen. Render each Panel separately; printing the
+        # whole Layout collapses to zero height in scrollback.
         try:
             if exc_type is None and self._console.is_terminal:
                 from rich.columns import Columns

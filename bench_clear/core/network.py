@@ -76,14 +76,11 @@ class BlockedNetwork:
     squid_image: str = "bench-clear/squid"
     host_bind: str = "127.0.0.1"
     # Egress mode:
-    # - 'strict' (default): agent network is `internal=True` so containers
-    #   on it CANNOT reach the outside world directly; the only path out is
-    #   the squid sidecar, which is dual-homed on a separate egress bridge.
-    #   This is the only mode that actually enforces the allowlist on
-    #   containerized CLI agents.
-    # - 'porous': single bridge with NAT — squid is *available* but agents
-    #   that ignore HTTPS_PROXY can bypass it. Kept for backward compat /
-    #   environments where docker-in-docker prevents `internal` networks.
+    # - 'strict' (default): agent network is internal=True; the only way out
+    #   is the dual-homed squid sidecar. The only mode that truly enforces
+    #   the allowlist on containerized CLI agents.
+    # - 'porous': single NAT bridge — squid is available but an agent that
+    #   ignores HTTPS_PROXY can bypass it. For docker-in-docker / back-compat.
     egress_mode: str = "strict"
     network_name: str = field(init=False, default="")
     egress_network_name: str = field(init=False, default="")

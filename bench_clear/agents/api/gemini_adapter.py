@@ -32,17 +32,9 @@ _BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 @agent_registry.register
 class GeminiDetectAgent(BaseDetectApiAgent):
     name: ClassVar[str] = "gemini-detect"
-    # Gemini 3.x is the current generation. The `-latest` aliases are
-    # evergreen — Google's API resolves them to the current stable
-    # snapshot, so we don't have to chase model-ID churn (the literal
-    # `gemini-3.1-flash` name doesn't exist; only `*-flash-lite`,
-    # `*-flash-preview`, and `*-latest` aliases do). Override via
-    # BENCH_CLEAR_GEMINI_MODEL — common choices:
-    #   gemini-pro-latest            (frontier — currently 3.1 Pro)
-    #   gemini-flash-latest          (current default, balanced)
-    #   gemini-flash-lite-latest     (cheapest 3.x flash)
-    #   gemini-3.1-pro-preview       (pin a specific 3.1 snapshot)
-    #   gemini-2.5-flash             (stable legacy)
+    # `-latest` aliases track Google's current stable snapshot (avoids
+    # model-ID churn). Override via BENCH_CLEAR_GEMINI_MODEL, e.g.
+    # gemini-pro-latest / gemini-flash-lite-latest / gemini-2.5-flash.
     model_id: ClassVar[str] = "gemini-flash-latest"
 
     async def _call_api(self, prompt: str) -> ApiCallResult:
@@ -106,14 +98,9 @@ class GeminiDetectAgent(BaseDetectApiAgent):
             # Gemini 3.x splits the output bill across two fields:
             #   candidatesTokenCount → visible answer
             #   thoughtsTokenCount   → internal thinking (3.x only)
-            # Both are billed at the output rate. To stay consistent with
-            # OpenAI's wire convention (where `completion_tokens` is the
-            # total and `reasoning_tokens` is a subset of it) we report
-            # output_tokens = candidates + thoughts. Renderer's
-            # "reasoning R (of N output)" phrasing then reads correctly
-            # cross-vendor: R ⊆ N for OpenAI, Anthropic, AND Gemini.
-            # 2.x models leave thoughtsTokenCount unset → sum is just
-            # candidates, no behaviour change for legacy runs.
+            # Both billed at the output rate. Report output = candidates +
+            # thoughts so reasoning ⊆ output matches the OpenAI/Anthropic
+            # convention. 2.x leaves thoughts unset (sum = candidates).
             visible_out = int(usage.get("candidatesTokenCount", 0))
             thoughts = int(usage.get("thoughtsTokenCount", 0) or 0)
             total_out = visible_out + thoughts
