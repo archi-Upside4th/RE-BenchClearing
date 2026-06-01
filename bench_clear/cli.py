@@ -1347,7 +1347,7 @@ def stats_cmd(
             "--metric",
             help="comma-separated columns to average (default covers the most useful)",
         ),
-    ] = "score,input_tokens,output_tokens,cost_usd,latency_s",
+    ] = "score,input_tokens,output_tokens,cost_usd,latency_s,tp_findings,fp_findings_estimate,fn_findings",
     csv_path: Annotated[
         Path,
         typer.Option("--csv", help="path to summary CSV produced by `bench-clear run`"),

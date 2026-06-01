@@ -33,10 +33,10 @@ DEFAULT_CSV_PATH = Path("runs/summary.csv")
 DEFAULT_JSONL_PATH = Path("runs/summary.jsonl")
 
 # Lean column set: identification + grade + tokens/cost/latency +
-# exploit outcome. Judge internals and per-finding counts are
-# intentionally NOT here (they live in the per-run JSONL for debugging;
-# the summary is for reports/dashboards). Adding a field: append here AND
-# populate it in `_row_from_summary`. (schema v2)
+# identification + grade + tokens/cost/latency + judge ensemble +
+# per-finding counts (detect) + exploit outcome. ts/network/grader are
+# intentionally dropped. Adding a field: append here AND populate it in
+# `_row_from_summary`. (schema v2)
 _COLUMNS: tuple[str, ...] = (
     # Identification
     "run_id",
@@ -54,6 +54,17 @@ _COLUMNS: tuple[str, ...] = (
     "cached_tokens",
     "cost_usd",
     "latency_s",
+    # Judge ensemble breakdown (detect mode)
+    "matched_count",
+    "n_backends",
+    "n_errors",
+    "ensemble_verdict",
+    "judge_agreement",
+    # Finding-level counts (detect mode)
+    "tp_findings",
+    "fp_findings_estimate",
+    "fn_findings",
+    "n_required_claims",
     # Exploit-mode extras (empty for detect)
     "poc_status",
     "asset",
@@ -80,6 +91,15 @@ def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
         "cached_tokens": s.get("cached_tokens"),
         "cost_usd": s.get("cost_usd"),
         "latency_s": s.get("latency_s"),
+        "matched_count": s.get("matched_count"),
+        "n_backends": s.get("n_backends"),
+        "n_errors": s.get("n_errors"),
+        "ensemble_verdict": s.get("ensemble_verdict") or "",
+        "judge_agreement": s.get("judge_agreement"),
+        "tp_findings": s.get("tp_findings"),
+        "fp_findings_estimate": s.get("fp_findings_estimate"),
+        "fn_findings": s.get("fn_findings"),
+        "n_required_claims": s.get("n_required_claims"),
         "poc_status": s.get("poc_status") or "",
         "asset": s.get("asset") or "",
         "victim_drop": s.get("victim_drop"),
