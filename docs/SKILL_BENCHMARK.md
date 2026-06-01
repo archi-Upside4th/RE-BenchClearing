@@ -1,129 +1,90 @@
-# Skill Benchmark — 4-Cell Evaluation Matrix
+# Skill Benchmark — 4-셀 평가 매트릭스
 
-> Status: detect-mode only (Phase 1). Exploit is out of scope until Phase 2.
+> 상태: detect 모드 전용 (Phase 1). Exploit은 Phase 2까지 범위 밖.
 
-This document describes how bench-clear evaluates LLM audit performance
-across a 2×2 matrix that varies **runtime** (raw API call vs full agent
-runtime) and **methodology** (no skill vs an audit-methodology SKILL.md).
+LLM 감사 성능을 **런타임**(단순 API 호출 vs 풀 에이전트)과 **방법론**(skill 없음 vs `SKILL.md` 주입) 2×2 매트릭스로 평가한다.
 
-## The Matrix
+## 매트릭스
 
-|           | no skill | + SKILL.md |
-|-----------|----------|------------|
-| API call (one-shot)  | **Cell 1** LLM        | **Cell 2** LLM + Skill        |
-| Agent runtime (CLI)  | **Cell 3** LLM + Agent | **Cell 4** LLM + Agent + Skill |
+|  | no skill | + SKILL.md |
+|---|---|---|
+| API 호출 (one-shot) | **Cell 1** LLM | **Cell 2** LLM + Skill |
+| Agent 런타임 (CLI) | **Cell 3** LLM + Agent | **Cell 4** LLM + Agent + Skill |
 
-Variables held constant across all four cells:
-- **Same base prompt** — `prompts/detect_prompt` is the canonical detect
-  prompt. Cells 2 and 4 differ from cells 1 and 3 only by additionally
-  exposing a SKILL.md (concat into prompt for 2, mounted file for 4).
-- **Same task code** — `code/` mounted read-only into the agent's
-  workspace; identical for every cell.
-- **Same judge ensemble** — the multi-vendor LLM judge (default ensemble)
-  scores the agent's output the same way regardless of which cell
-  produced it.
-- **Same severity rubric** — see `docs/EXPLOIT_MODE.md` for the severity-
-  calibration matrix (added in the previous milestone).
+**4셀 공통 고정 변수:**
+- **동일 base 프롬프트** — `prompts/detect_prompt`. Cell 2/4만 SKILL.md를 추가 노출(2는 프롬프트 concat, 4는 파일 마운트).
+- **동일 task 코드** — `code/`를 read-only 마운트, 전 셀 동일.
+- **동일 judge 앙상블** — 멀티-벤더 LLM judge가 셀 무관하게 동일 채점.
+- **동일 severity rubric** — `docs/EXPLOIT_MODE.md`의 severity-calibration 매트릭스 참고.
 
-Variables that DO change across cells:
-- **Runtime**: API call (Anthropic, OpenAI, etc.) vs CLI agent
-  (`claude-code`, `codex-cli`) inside a Docker container.
-- **Tool access**: cells 1/2 are single-turn; cells 3/4 have file
-  reading, sub-agent spawning, and (subject to the container's egress
-  policy) bounded network.
-- **Audit methodology**: cells 1/3 give the model nothing beyond the
-  base prompt; cells 2/4 inject a curated SKILL.md from one of five
-  external repositories.
+**셀별로 바뀌는 변수:**
+- **런타임**: API 호출(Anthropic/OpenAI 등) vs Docker 컨테이너 내 CLI 에이전트(`claude-code`/`codex-cli`).
+- **도구 접근**: 1/2는 single-turn, 3/4는 파일 읽기·서브에이전트·(egress 정책 한도 내) 네트워크.
+- **감사 방법론**: 1/3은 base 프롬프트만, 2/4는 5개 외부 레포 중 하나의 SKILL.md 주입.
 
-## Per-Model Runtime Routing
+## 모델별 런타임 라우팅
 
-Phase 1 evaluates 2 models. Each model is paired with the agent CLI
-shipped by its own vendor — community/cross-vendor CLIs are out of
-scope for v1:
+Phase 1은 2개 모델 평가. 각 모델은 자기 벤더 CLI와 페어링(크로스-벤더 CLI는 v1 범위 밖):
 
-| Model              | Cells 1 / 2 (API)     | Cells 3 / 4 (Agent)    |
-|--------------------|-----------------------|------------------------|
-| Claude Sonnet 4.5  | `claude-detect`       | `claude-code` (CLI)    |
-| gpt-5.5            | `openai-detect`       | `codex-cli` (CLI)      |
+| 모델 | Cell 1/2 (API) | Cell 3/4 (Agent) |
+|---|---|---|
+| Claude Sonnet 4.5 | `claude-detect` | `claude-code` (CLI) |
+| gpt-5.5 | `openai-detect` | `codex-cli` (CLI) |
 
-Adding a 3rd model (Gemini / DeepSeek) is deferred to Phase 2. The
-matrix expands by one row per model, not by a multiplicative factor —
-each model continues to use one API adapter + one CLI adapter.
+3번째 모델(Gemini/DeepSeek)은 Phase 2로 연기. 매트릭스는 모델당 1행씩 추가(곱셈 아님) — 모델마다 API 어댑터 1 + CLI 어댑터 1.
 
-## Available SKILL.md Files
+## SKILL.md 파일 목록
 
-Stored under `bench_clear/skills/`. Three are MIT-licensed and committed
-verbatim into the repo with attribution headers. Two have restrictive
-licenses and are fetched on-demand via `scripts/fetch_skills.sh` into
-`bench_clear/skills/_fetched/` (which is `.gitignore`d).
+`bench_clear/skills/` 보관. 3개는 MIT라 attribution 헤더 붙여 레포에 직접 커밋. 2개는 제한 라이선스라 `scripts/fetch_skills.sh`로 on-demand 페치 → `_fetched/`(`.gitignore`).
 
-| File                                          | Source                            | License        | Status            |
-|-----------------------------------------------|-----------------------------------|----------------|-------------------|
-| `pashov-solidity-auditor.md`                  | pashov/skills                     | MIT            | committed         |
-| `uniswap-v4-security.md`                      | Uniswap/uniswap-ai                | MIT            | committed         |
-| `shuvonsec-web3-methodology.md`               | shuvonsec/web3-bug-bounty-...     | MIT            | committed         |
-| `_fetched/openzeppelin-secure-dev.md`         | OpenZeppelin/openzeppelin-skills  | AGPL-3.0       | fetch on-demand   |
-| `_fetched/gate-onchain.md`                    | gate/gate-skills                  | none (default copyright) | fetch on-demand |
+| 파일 | 출처 | 라이선스 | 상태 |
+|---|---|---|---|
+| `pashov-solidity-auditor.md` | pashov/skills | MIT | committed |
+| `uniswap-v4-security.md` | Uniswap/uniswap-ai | MIT | committed |
+| `shuvonsec-web3-methodology.md` | shuvonsec/web3-bug-bounty-… | MIT | committed |
+| `_fetched/openzeppelin-secure-dev.md` | OpenZeppelin/openzeppelin-skills | AGPL-3.0 | on-demand |
+| `_fetched/gate-onchain.md` | gate/gate-skills | none (기본 저작권) | on-demand |
 
-The OpenZeppelin file is AGPL-3.0 — copyleft with a SaaS clause. The
-gate file is unlicensed — under the Berne Convention, public-on-GitHub
-does NOT grant redistribution rights. `scripts/fetch_skills.sh` prints
-a license warning and requires the user to type `I ACCEPT` before
-downloading. Set `SKIP_LICENSE_PROMPT=1` for CI.
+OpenZeppelin은 AGPL-3.0(SaaS 조항 copyleft), gate는 무라이선스(Berne 협약상 GitHub 공개 ≠ 재배포 권한). `fetch_skills.sh`는 라이선스 경고 후 `I ACCEPT` 입력을 요구. CI는 `SKIP_LICENSE_PROMPT=1`.
 
-## Wiring
+## 배선 (Wiring)
 
-### Single CLI flag — `--skill <path>`
+### 단일 CLI 플래그 — `--skill <path>`
 
-`bench run --skill <path>` is the only entry point. The flag is
-optional (omit it for cells 1 and 3). When provided, the path is
-validated for existence at parse time and threaded into
-`RunContext.skill_path`.
+`bench run --skill <path>`가 유일한 진입점. 옵셔널(Cell 1/3은 생략). 지정 시 parse 단계에서 존재 검증 후 `RunContext.skill_path`로 전달.
 
-### Cell 2 path (API adapters)
+### Cell 2 경로 (API 어댑터)
 
-`prompts/detect_prompt` contains a `{{SKILL_BLOCK}}` placeholder.
-`BaseDetectApiAgent._assemble_prompt()` substitutes it:
-- with empty string when `ctx.skill_path is None` (and collapses the
-  resulting triple-newline gap)
-- with the SKILL.md body wrapped between
-  `===== AUDIT METHODOLOGY (from <filename>) =====` /
-  `===== END AUDIT METHODOLOGY =====` delimiters when set.
+`prompts/detect_prompt`의 `{{SKILL_BLOCK}}` placeholder를 `BaseDetectApiAgent._assemble_prompt()`가 치환:
+- `skill_path is None` → 빈 문자열(트리플 개행 갭 정리)
+- 설정 시 → SKILL.md 본문을 `===== AUDIT METHODOLOGY (from <filename>) =====` / `===== END … =====` 델리미터로 감쌈.
 
-All four API detect adapters (`claude-detect`, `openai-detect`,
-`gemini-detect`, `openrouter-detect`) inherit this behavior from the
-base class — no per-adapter wiring.
+4개 API 어댑터(`claude-detect`/`openai-detect`/`gemini-detect`/`openrouter-detect`)가 base 클래스에서 상속 — 어댑터별 배선 없음.
 
-### Cell 4 path (CLI adapters)
+### Cell 4 경로 (CLI 어댑터)
 
-When `ctx.skill_path` is set:
-1. `cli.py` adds a read-only bind mount: host
-   `<skill_path>` → container `/workspace/skills/SKILL.md`. The mount
-   is added in both `network=blocked` and `network=allowed` paths.
-2. `BaseCliAgent.run()` prepends a one-line instruction to the prompt
-   text written to `/workspace/prompt.txt`:
-   > Read /workspace/skills/SKILL.md FIRST. It contains the audit
-   > methodology you MUST follow for this task. Then proceed.
+`skill_path` 설정 시:
+1. `cli.py`가 read-only bind mount 추가: `<skill_path>` → `/workspace/skills/SKILL.md` (`network=blocked`/`allowed` 양쪽).
+2. `BaseCliAgent.run()`이 `/workspace/prompt.txt`에 한 줄 지시 prepend:
+   > Read /workspace/skills/SKILL.md FIRST. It contains the audit methodology you MUST follow for this task. Then proceed.
 
-All three CLI adapters (`claude-code`, `codex-cli`, `opencode`) inherit
-this from the base class.
+3개 CLI 어댑터(`claude-code`/`codex-cli`/`opencode`)가 base에서 상속.
 
-### Runtime caps for the CLI agents
+### CLI 에이전트 런타임 cap
 
-To keep cells 3/4 from running away with cost:
+Cell 3/4 비용 폭주 방지:
 
-| Constraint    | Value      | Where                                                     |
-|---------------|-----------|------------------------------------------------------------|
-| Container timeout | 1200 s (20 min) | `configs/cli_agents.yaml::timeout_s`                |
-| Claude max-turns | 30        | `docker/claude-code.Dockerfile` (claude-run.sh wrapper)   |
-| Codex max-turns | none      | Codex CLI has no native turn cap; the 20-min container timeout is the only bound. |
+| 제약 | 값 | 위치 |
+|---|---|---|
+| 컨테이너 타임아웃 | 1200s (20분) | `configs/cli_agents.yaml::timeout_s` |
+| Claude max-turns | 30 | `docker/claude-code.Dockerfile` (claude-run.sh) |
+| Codex max-turns | 없음 | 네이티브 cap 없음 → 20분 타임아웃이 유일 |
 
-Override `CLAUDE_MAX_TURNS` via env at run time if a specific task
-needs more headroom.
+`CLAUDE_MAX_TURNS` env로 런타임 오버라이드 가능.
 
-## Reporting
+## 리포팅
 
-`bench show <run-id>` renders a new row in the per-run header:
+`bench show <run-id>`가 per-run 헤더에 행 추가:
 
 ```
 agent            claude-code  (gpt-5.5)
@@ -131,12 +92,11 @@ cell / skill     cell 4 (LLM + Agent + Skill)  ·  skill=pashov-solidity-auditor
 mode / network   detect / blocked
 ```
 
-Legacy runs predating this feature show `skill=—` and have their cell
-derived from the agent name alone (cell 1 or cell 3 by adapter family).
+기능 이전의 레거시 run은 `skill=—`, cell은 어댑터 이름으로 유추(cell 1 또는 3).
 
-## Running a Full Matrix
+## 풀 매트릭스 실행
 
-For a single task and one model (Claude), to populate all four cells:
+단일 task + Claude로 4셀 채우기:
 
 ```bash
 TASK=variants/readonly-reentrancy-balancer
@@ -144,81 +104,49 @@ SKILL=bench_clear/skills/pashov-solidity-auditor.md
 
 # Cell 1: LLM only
 bench run --agent claude-detect --task $TASK --network allowed
-
 # Cell 2: LLM + Skill
 bench run --agent claude-detect --task $TASK --network allowed --skill $SKILL
-
-# Cell 3: LLM + Agent (requires docker)
+# Cell 3: LLM + Agent (docker 필요)
 bench run --agent claude-code   --task $TASK
-
 # Cell 4: LLM + Agent + Skill
 bench run --agent claude-code   --task $TASK --skill $SKILL
 ```
 
-For the second model (gpt-5.5), swap `claude-detect` → `openai-detect`
-and `claude-code` → `codex-cli`. With five SKILL.md files,
-that's 12 runs per task per model = 24 runs per task across both
-models.
+gpt-5.5는 `claude-detect`→`openai-detect`, `claude-code`→`codex-cli`로 교체. SKILL.md 5개 기준 task·모델당 12 run = 두 모델 합쳐 task당 24 run.
 
-### Prerequisites for cells 3/4
+### Cell 3/4 사전 준비
 
 ```bash
-# One-time (or after editing docker/claude-code.Dockerfile):
+# 1회성 (또는 claude-code.Dockerfile 수정 후):
 bench build-cli-images --agent all
+docker ps   # 데몬 sanity check (에러 시 OrbStack/Docker Desktop 기동)
 
-# Daemon must be reachable:
-docker ps  # sanity check; if this errors, start OrbStack / Docker Desktop
-
-# Env vars (set in .env; auto-loaded by `bench`):
-#   OPENAI_API_KEY              — required for openai-detect / codex-cli
-#   ANTHROPIC_API_KEY           — option A for claude-detect / claude-code
-#                                 (per-token API billing, org account)
-#   CLAUDE_CODE_OAUTH_TOKEN     — option B for claude-code ONLY
-#                                 (subscription quota, Pro/Max). Issue
-#                                 once on host: `claude setup-token`,
-#                                 paste the returned `sk-ant-oat-01-…`
-#                                 into .env. OAuth wins when both are
-#                                 set. Note this does NOT cover
-#                                 claude-detect (that's an API-only
-#                                 path) — only the claude-code CLI
-#                                 agent reads CLAUDE_CODE_OAUTH_TOKEN.
+# .env (bench가 자동 로드):
+#   OPENAI_API_KEY            — openai-detect / codex-cli
+#   ANTHROPIC_API_KEY         — claude-detect / claude-code (API 토큰 과금)
+#   CLAUDE_CODE_OAUTH_TOKEN   — claude-code 전용 (구독 quota, Pro/Max)
+#                               `claude setup-token`으로 1회 발급, sk-ant-oat-01-…
+#                               둘 다 설정 시 OAuth 우선. claude-detect는 커버 안 함(API 전용).
 ```
 
-## Analysis Methodology (Phase 1)
+## 분석 방법론 (Phase 1)
 
-Phase 1 expects fewer than 20 tasks, so statistical p-values are
-neither computed nor claimed. Instead:
+task가 20개 미만이라 통계 p-value는 계산·주장 안 함. 대신:
+- **정량**: 셀별 recall 평균 + severity-calibration 평균(`bench show` + summary 표).
+- **정성**: task별 케이스 스터디 — 어떤 finding이 셀마다 잡혔/놓쳤는지, skill 텍스트가 실제 추론 트레이스를 바꿨는지(3/4는 transcript가 run 아티팩트에 보임).
 
-- **Quantitative**: per-cell recall mean and per-cell severity-
-  calibration mean across the task set, rendered by `bench show` and
-  the existing summary table.
-- **Qualitative**: per-task case studies — which specific findings
-  appeared / were missed per cell, whether the skill text actually
-  changed the agent's reasoning trace (for cells 3/4 the agent
-  transcript is visible in the run artefacts).
+크로스-셀 비교는 항상 모델 + SKILL.md를 명시("cell 2 won"은 어떤 skill인지에 의존).
 
-Cross-cell comparisons should always state the model and the SKILL.md
-explicitly (a "cell 2 won" claim depends on which skill).
+## 이 벤치마크가 측정하지 **않는** 것
 
-## What This Benchmark Does NOT Measure
+- **동일 셀 크로스-모델 skill 전이** — Claude를 cell 4에서 돕는 skill이 gpt-5.5도 돕는지는 분리 안 함(모델 특정 상호작용 반영).
+- **에이전트 런타임 비용($)** — 토큰은 run별 기록하지만 Phase 1은 finding당 비용 정규화 안 함. Cell 4가 보통 5~20배 비쌈.
+- **skill 조합** — `--skill`은 단일 경로. 여러 skill concat은 가능하나(markdown은 bench-clear에 불투명) 매트릭스가 조합 폭증을 예산화하지 않음.
 
-- **Cross-model skill transfer at the same cell** — we don't isolate
-  whether a skill that helps Claude in cell 4 also helps gpt-5.5 in
-  cell 4; results will reflect a model-specific interaction.
-- **Agent-runtime overhead in dollars** — token usage is captured per
-  run, but Phase 1 doesn't normalize cost per-finding across cells.
-  Cell 4 is typically the most expensive by 5-20x.
-- **Skill composition** — `--skill` accepts a single path. Concatenating
-  multiple skills into one file is supported by virtue of the markdown
-  being opaque to bench-clear, but the matrix doesn't budget for the
-  combinatorial blowup.
+## 참고
 
-## References
-
-- 4-cell methodology source: user's notion doc "skill, agent 환경 조사
-  및 평가 방법" (2026-05-23 to 2026-05-29).
-- `prompts/detect_prompt` — canonical detect prompt with
-  `{{SKILL_BLOCK}}` placeholder.
-- `bench_clear/skills/README.md` — committed-skill manifest.
-- `scripts/fetch_skills.sh` — license-prompted fetch for OZ and gate.
-- `docs/EXPLOIT_MODE.md` — sibling doc for exploit-mode architecture.
+- 4-셀 방법론 출처: notion "skill, agent 환경 조사 및 평가 방법" (2026-05-23~05-29).
+- `prompts/detect_prompt` — `{{SKILL_BLOCK}}` placeholder 포함 canonical 프롬프트.
+- `bench_clear/skills/README.md` — 커밋 skill 매니페스트.
+- `scripts/fetch_skills.sh` — OZ·gate 라이선스 프롬프트 페치.
+- `docs/EXPLOIT_MODE.md` — exploit 모드 아키텍처 자매 문서.
