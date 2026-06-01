@@ -172,6 +172,9 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             # this is the break-out for "of N output, R were thinking".
             out["reasoning_tokens"] = md.get("reasoning_tokens")
             out["cached_tokens"] = md.get("cached_tokens")
+            # Vendor reasoning-effort knob in play this run (low/medium/high
+            # for OpenAI, budget=N for Claude, level for Gemini; "" if unset).
+            out["reasoning_effort"] = md.get("reasoning_effort")
             # Anthropic-only cache_creation bucket; absent on other vendors.
             out["cache_creation_tokens"] = md.get("cache_creation_tokens")
             out["latency_s"] = md.get("latency_s")

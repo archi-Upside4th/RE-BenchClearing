@@ -44,6 +44,8 @@ _COLUMNS: tuple[str, ...] = (
     "agent",
     "model",
     "mode",
+    # Reasoning-effort knob (vendor-specific; "" when unset)
+    "reasoning_effort",
     # Headline grade
     "label",
     "score",
@@ -83,6 +85,7 @@ def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
         "agent": s.get("agent") or "",
         "model": s.get("model") or "",
         "mode": s.get("mode") or "",
+        "reasoning_effort": s.get("reasoning_effort") or "",
         "label": s.get("label") or "",
         "score": s.get("score"),
         "input_tokens": s.get("input_tokens"),

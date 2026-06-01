@@ -332,6 +332,24 @@ def _build_detect_grader(
     return grader_cls()
 
 
+def _resolve_reasoning_effort(agent: str) -> str:
+    """The reasoning-effort knob for this agent's vendor, as a display
+    string ("" when unset). Each vendor exposes a different control:
+      - OpenAI/Codex : BENCH_CLEAR_OPENAI_REASONING_EFFORT (low/medium/high)
+      - Anthropic    : BENCH_CLEAR_CLAUDE_THINKING_BUDGET (token budget)
+      - Gemini       : BENCH_CLEAR_GEMINI_THINKING_LEVEL
+    """
+    a = agent.lower()
+    if "gemini" in a:
+        return os.getenv("BENCH_CLEAR_GEMINI_THINKING_LEVEL", "").strip()
+    if "claude" in a:
+        b = os.getenv("BENCH_CLEAR_CLAUDE_THINKING_BUDGET", "").strip()
+        return f"budget={b}" if b else ""
+    if "openai" in a or "codex" in a:
+        return os.getenv("BENCH_CLEAR_OPENAI_REASONING_EFFORT", "").strip()
+    return ""
+
+
 def _sanitize_id_part(s: str) -> str:
     """Filesystem- and docker-safe run-id component."""
     return "".join(c if c.isalnum() or c in "-." else "_" for c in s)
@@ -906,6 +924,12 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                         await cli_net.teardown()
 
     output = asyncio.run(_go())
+
+    # Record the reasoning-effort knob actually in play for this run (the
+    # vendor-specific env the adapter reads), so summaries can compare
+    # frontier models at a fixed effort level. Adapter-set value wins.
+    if not (output.metadata or {}).get("reasoning_effort"):
+        output.metadata["reasoning_effort"] = _resolve_reasoning_effort(agent)
 
     # Collect docker image digests for images this run consumed (for the
     # `repro` event). Best-effort: a missing/unpulled image yields "" and is
