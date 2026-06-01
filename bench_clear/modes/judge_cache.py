@@ -36,18 +36,16 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-_CACHE_DIR = Path("runs/judge_cache")
-_CACHE_DIR_ENV = "BENCH_CLEAR_JUDGE_CACHE_DIR"
 _DISABLE_ENV = "BENCH_CLEAR_NO_JUDGE_CACHE"
 
 
 def _cache_root() -> Path:
-    """Return the cache dir, honouring the env override.
+    """Cache dir, looked up per-call (so tests can monkeypatch the env).
+    `BENCH_CLEAR_JUDGE_CACHE_DIR` wins, else `<BENCH_CLEAR_RUNS_DIR>/judge_cache`."""
 
-    Looked up per-call so tests can monkeypatch the env without restarting.
-    """
+    from bench_clear.core.paths import judge_cache_dir
 
-    return Path(os.environ.get(_CACHE_DIR_ENV, str(_CACHE_DIR)))
+    return judge_cache_dir()
 
 
 def _enabled() -> bool:

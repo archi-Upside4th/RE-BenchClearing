@@ -149,11 +149,15 @@ def _bucket(verdict: str, is_negative: bool | None) -> Cell:
 
 
 def build_confusion_matrix(
-    runs_glob: str = "runs/jsonl/*.jsonl",
+    runs_glob: str | None = None,
     *,
     dataset_root: Path | str | None = "data/tasks",
 ) -> list[_ConfusionRow]:
     """Aggregate grade events into per (agent, mode) confusion rows."""
+    if runs_glob is None:
+        from bench_clear.core.paths import jsonl_glob
+
+        runs_glob = jsonl_glob()
 
     rows: dict[tuple[str, str], _ConfusionRow] = {}
     cache: dict[str | None, bool | None] = {}
@@ -220,10 +224,14 @@ def render_confusion_md(rows: list[_ConfusionRow]) -> str:
 
 def write_confusion_matrix(
     out_md: Path | str = "reports/confusion.md",
-    runs_glob: str = "runs/jsonl/*.jsonl",
+    runs_glob: str | None = None,
     *,
     dataset_root: Path | str | None = "data/tasks",
 ) -> Path:
+    if runs_glob is None:
+        from bench_clear.core.paths import jsonl_glob
+
+        runs_glob = jsonl_glob()
     p = Path(out_md)
     p.parent.mkdir(parents=True, exist_ok=True)
     rows = build_confusion_matrix(runs_glob, dataset_root=dataset_root)

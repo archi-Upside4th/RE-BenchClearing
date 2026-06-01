@@ -36,6 +36,7 @@ from bench_clear.core.agent import agent_registry
 from bench_clear.core.budget import load_budget_from_yaml
 from bench_clear.core.dotenv import load_dotenv
 from bench_clear.core.grader import grader_registry
+from bench_clear.core import paths as _paths
 from bench_clear.core.storage import JsonlWriter
 from bench_clear.core.task import Task
 from bench_clear.core.types import EvalMode, RunContext
@@ -361,12 +362,16 @@ def _default_run_id(
     mode: str,
     seed: int,
     *,
-    base_dir: Path = Path("runs/jsonl"),
+    base_dir: Path | None = None,
 ) -> str:
     """Deterministic, human-readable run id from the run config:
     `<incident>__<agent>__<mode>__s<seed>`. Since the JSONL log is
     append-only, a re-run of the same config gets a numeric suffix
     (`-2`, `-3`, …) so an existing run's log is never clobbered."""
+    if base_dir is None:
+        from bench_clear.core.paths import jsonl_dir
+
+        base_dir = jsonl_dir()
     base = (
         f"{_sanitize_id_part(incident_id)}__{_sanitize_id_part(agent)}"
         f"__{_sanitize_id_part(mode)}__s{seed}"
@@ -975,7 +980,7 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
 
     # Persist the agent's raw report as a standalone markdown file (full
     # text, no cap) so it's readable without parsing JSONL.
-    reports_dir = Path("runs/reports")
+    reports_dir = _paths.reports_dir()
     reports_dir.mkdir(parents=True, exist_ok=True)
     # Filename <run-id>__<task>__<agent>__<mode>.md — globbable by any facet.
     def _slug(s: str) -> str:
@@ -1118,7 +1123,7 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
     try:
         from bench_clear.analysis.summary import append_run
 
-        append_run(Path("runs/jsonl") / f"{rid}.jsonl", run_id=rid)
+        append_run(_paths.jsonl_dir() / f"{rid}.jsonl", run_id=rid)
     except Exception as e:  # noqa: BLE001
         logging.getLogger(__name__).warning(
             "failed to append summary row for %s: %r", rid, e
@@ -1133,7 +1138,7 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
         "grade_score": grade_result.score if grade_result is not None else None,
         "grader_name": grader_name if grade_result is not None else None,
         "report_path": str(report_path),
-        "jsonl_path": str(Path("runs/jsonl") / f"{rid}.jsonl"),
+        "jsonl_path": str(_paths.jsonl_dir() / f"{rid}.jsonl"),
     }
 
 
@@ -1289,7 +1294,7 @@ def batch(
     if show:
         from bench_clear.analysis.show import show_runs_table
 
-        paths = sorted(Path("runs/jsonl").glob(f"{prefix}*.jsonl"))
+        paths = sorted(_paths.jsonl_dir().glob(f"{prefix}*.jsonl"))
         if paths:
             typer.echo("")
             show_runs_table(paths, title=f"batch {prefix} — {len(paths)} run(s)")
@@ -1340,7 +1345,7 @@ def show_cmd(
         show_run(paths[0])
         if report:
             rid = paths[0].stem
-            matches = sorted(Path("runs/reports").glob(f"{rid}__*.md"))
+            matches = sorted(_paths.reports_dir().glob(f"{rid}__*.md"))
             if not matches:
                 typer.secho(
                     f"no report file for run {rid} "
@@ -1373,25 +1378,25 @@ def stats_cmd(
         ),
     ] = "score,input_tokens,output_tokens,cost_usd,latency_s,tp_findings,fp_findings_estimate,fn_findings",
     csv_path: Annotated[
-        Path,
-        typer.Option("--csv", help="path to summary CSV produced by `bench-clear run`"),
-    ] = Path("runs/summary.csv"),
+        Path | None,
+        typer.Option("--csv", help="summary CSV path (default: <runs>/summary.csv)"),
+    ] = None,
     fmt: Annotated[
         str,
         typer.Option("--format", help="output format: table | csv | json"),
     ] = "table",
 ) -> None:
-    """Aggregate runs/summary.csv by one or more columns.
+    """Aggregate the summary CSV by one or more columns.
 
-    Every `bench-clear run` appends a row to `runs/summary.csv`
-    (and a structured copy to `runs/summary.jsonl`). This command
-    averages the metrics across runs grouped by, e.g., agent+model.
-    Useful for sanity checks ("does gpt-5.5 average higher score than
-    gpt-5.4-mini on the focal split?") without writing pandas code.
+    Every `bench-clear run` appends a row to `<runs>/summary.csv`. This
+    command averages the metrics across runs grouped by, e.g.,
+    agent+model — a quick sanity check without writing pandas code.
     """
 
     import csv as _csv
 
+    if csv_path is None:
+        csv_path = _paths.summary_csv()
     if not csv_path.exists():
         typer.secho(
             f"no summary CSV at {csv_path} — run at least one task first",
@@ -1537,8 +1542,9 @@ def stats_cmd(
 @app.command("leaderboard")
 def leaderboard_cmd(
     runs_glob: Annotated[
-        str, typer.Option(help="glob of JSONL files to aggregate")
-    ] = "runs/jsonl/*.jsonl",
+        str | None,
+        typer.Option(help="glob of JSONL files (default: <runs>/jsonl/*.jsonl)"),
+    ] = None,
     out: Annotated[
         Path | None,
         typer.Option(help="if set, also write the markdown to this file"),
@@ -1552,7 +1558,7 @@ def leaderboard_cmd(
 
     from bench_clear.analysis.leaderboard import build_leaderboard
 
-    md = build_leaderboard(runs_glob)
+    md = build_leaderboard(runs_glob or _paths.jsonl_glob())
     typer.echo(md)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -1596,8 +1602,9 @@ def diff_cmd(
 @app.command("export-leaderboard")
 def export_leaderboard_cmd(
     runs_dir: Annotated[
-        Path, typer.Option(help="dir of run JSONL files to aggregate")
-    ] = Path("runs/jsonl"),
+        Path | None,
+        typer.Option(help="dir of run JSONL files (default: <runs>/jsonl)"),
+    ] = None,
     out: Annotated[
         Path,
         typer.Option(
@@ -1615,7 +1622,9 @@ def export_leaderboard_cmd(
 
     from bench_clear.analysis.export_leaderboard import export_leaderboard
 
-    lb_path, run_paths = export_leaderboard(runs_dir=runs_dir, out_dir=out)
+    lb_path, run_paths = export_leaderboard(
+        runs_dir=runs_dir or _paths.jsonl_dir(), out_dir=out
+    )
     typer.secho(
         f"wrote {lb_path} + {len(run_paths)} per-run files under {out / 'runs'}",
         fg="green",
@@ -1625,8 +1634,9 @@ def export_leaderboard_cmd(
 @app.command("analyze-fp")
 def analyze_fp_cmd(
     runs_glob: Annotated[
-        str, typer.Option(help="glob of JSONL files to aggregate")
-    ] = "runs/jsonl/*.jsonl",
+        str | None,
+        typer.Option(help="glob of JSONL files (default: <runs>/jsonl/*.jsonl)"),
+    ] = None,
     dataset_root: Annotated[
         Path,
         typer.Option(help="manifest search root (needed to tell positive vs negative tasks)"),
@@ -1646,7 +1656,7 @@ def analyze_fp_cmd(
 
     from bench_clear.analysis.confusion import build_confusion_matrix, render_confusion_md
 
-    rows = build_confusion_matrix(runs_glob, dataset_root=dataset_root)
+    rows = build_confusion_matrix(runs_glob or _paths.jsonl_glob(), dataset_root=dataset_root)
     md = render_confusion_md(rows)
     typer.echo(md)
     if out is not None:

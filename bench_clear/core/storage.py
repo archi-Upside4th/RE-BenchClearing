@@ -15,7 +15,7 @@ from typing import Any
 
 from filelock import FileLock
 
-_DEFAULT_BASE = Path("runs/jsonl")
+from bench_clear.core.paths import jsonl_dir
 
 
 def _json_default(obj: Any) -> Any:
@@ -44,7 +44,7 @@ class JsonlWriter:
     """Process- and thread-safe append-only writer for a single run_id."""
 
     def __init__(self, run_id: str, *, base_dir: Path | str | None = None) -> None:
-        base = Path(base_dir) if base_dir else _DEFAULT_BASE
+        base = Path(base_dir) if base_dir else jsonl_dir()
         base.mkdir(parents=True, exist_ok=True)
         self.run_id = run_id
         self.path = base / f"{run_id}.jsonl"
@@ -116,7 +116,7 @@ def read_run(run_id: str, *, base_dir: Path | str | None = None) -> Iterator[dic
 
     import sys
 
-    base = Path(base_dir) if base_dir else _DEFAULT_BASE
+    base = Path(base_dir) if base_dir else jsonl_dir()
     p = base / f"{run_id}.jsonl"
     if not p.exists():
         return
@@ -139,7 +139,7 @@ def load_runs_as_df(run_ids_or_glob: Iterable[str] | str, *, base_dir: Path | st
 
     import pandas as pd  # lazy
 
-    base = Path(base_dir) if base_dir else _DEFAULT_BASE
+    base = Path(base_dir) if base_dir else jsonl_dir()
     paths: list[Path] = []
     if isinstance(run_ids_or_glob, str):
         paths.extend(base.glob(run_ids_or_glob))

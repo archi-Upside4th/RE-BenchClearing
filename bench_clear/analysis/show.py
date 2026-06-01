@@ -1199,16 +1199,22 @@ def show_runs_table(
 # --------------------------------------------------------------------------- #
 
 
-def resolve_run_paths(arg: str, runs_dir: Path = Path("runs/jsonl")) -> list[Path]:
+def resolve_run_paths(arg: str, runs_dir: Path | None = None) -> list[Path]:
     """Map a CLI argument to one or more JSONL files.
 
     Accepts:
-    - exact run id → `runs/jsonl/<id>.jsonl`
-    - prefix → every `runs/jsonl/<prefix>*.jsonl`
+    - exact run id → `<runs>/jsonl/<id>.jsonl`
+    - prefix → every `<runs>/jsonl/<prefix>*.jsonl`
     - a literal path → returned as-is
-    - "all" → every `runs/jsonl/*.jsonl`
+    - "all" → every `<runs>/jsonl/*.jsonl`
+
+    `runs_dir` defaults to `<BENCH_CLEAR_RUNS_DIR>/jsonl`.
     """
 
+    if runs_dir is None:
+        from bench_clear.core.paths import jsonl_dir
+
+        runs_dir = jsonl_dir()
     p = Path(arg)
     if p.is_file():
         return [p]

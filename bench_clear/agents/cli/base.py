@@ -394,8 +394,8 @@ class BaseCliAgent(AgentAdapter):
         thinking_path: str | None = None
         if thinking_log:
             try:
-                from pathlib import Path as _P
-                _td = _P("runs/thinking_process")
+                from bench_clear.core.paths import thinking_dir
+                _td = thinking_dir()
                 _td.mkdir(parents=True, exist_ok=True)
                 _safe = lambda s: "".join(c if c.isalnum() or c in "-._" else "_" for c in str(s))
                 _fname = (

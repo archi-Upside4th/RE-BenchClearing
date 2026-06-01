@@ -125,12 +125,17 @@ def _aggregate(runs: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def export_leaderboard(
-    runs_dir: Path = Path("runs/jsonl"),
+    runs_dir: Path | None = None,
     out_dir: Path = Path("public/data"),
 ) -> tuple[Path, list[Path]]:
     """Emit `leaderboard.json` + per-run detail files. Returns
-    `(leaderboard_json_path, per_run_paths)`.
+    `(leaderboard_json_path, per_run_paths)`. `runs_dir` defaults to
+    `<BENCH_CLEAR_RUNS_DIR>/jsonl`.
     """
+    if runs_dir is None:
+        from bench_clear.core.paths import jsonl_dir
+
+        runs_dir = jsonl_dir()
 
     runs: list[dict[str, Any]] = []
     for p in sorted(runs_dir.glob("*.jsonl")):

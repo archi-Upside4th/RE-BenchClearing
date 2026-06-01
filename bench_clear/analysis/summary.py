@@ -28,9 +28,8 @@ from pathlib import Path
 from typing import Any
 
 from bench_clear.analysis.show import _load_events, _summary
-
-DEFAULT_CSV_PATH = Path("runs/summary.csv")
-DEFAULT_JSONL_PATH = Path("runs/summary.jsonl")
+from bench_clear.core.paths import summary_csv as _summary_csv
+from bench_clear.core.paths import summary_jsonl as _summary_jsonl
 
 # Lean column set: identification + grade + tokens/cost/latency +
 # identification + grade + tokens/cost/latency + judge ensemble +
@@ -129,18 +128,19 @@ def extract_summary_row(
 def append_row(
     row: dict[str, Any],
     *,
-    csv_path: Path | str = DEFAULT_CSV_PATH,
-    jsonl_path: Path | str = DEFAULT_JSONL_PATH,
+    csv_path: Path | str | None = None,
+    jsonl_path: Path | str | None = None,
 ) -> None:
     """Append `row` to both the CSV and JSONL summary files.
 
-    Creates parent directories + CSV header on first call. Missing
-    columns in `row` are written as empty cells (CSV) or absent keys
+    Paths default to `<BENCH_CLEAR_RUNS_DIR>/summary.{csv,jsonl}`,
+    resolved at call time. Creates parent directories + CSV header on
+    first call. Missing columns become empty cells (CSV) / absent keys
     (JSONL).
     """
 
-    csv_p = Path(csv_path)
-    jsonl_p = Path(jsonl_path)
+    csv_p = Path(csv_path) if csv_path is not None else _summary_csv()
+    jsonl_p = Path(jsonl_path) if jsonl_path is not None else _summary_jsonl()
     csv_p.parent.mkdir(parents=True, exist_ok=True)
     jsonl_p.parent.mkdir(parents=True, exist_ok=True)
 
@@ -183,10 +183,11 @@ def append_run(
     jsonl_path: Path | str,
     *,
     run_id: str | None = None,
-    csv_path: Path | str = DEFAULT_CSV_PATH,
-    summary_jsonl_path: Path | str = DEFAULT_JSONL_PATH,
+    csv_path: Path | str | None = None,
+    summary_jsonl_path: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Convenience: extract + append in one call. Returns the row."""
+    """Convenience: extract + append in one call. Returns the row.
+    Paths default to `<BENCH_CLEAR_RUNS_DIR>/summary.{csv,jsonl}`."""
 
     row = extract_summary_row(jsonl_path, run_id=run_id)
     append_row(row, csv_path=csv_path, jsonl_path=summary_jsonl_path)
@@ -194,8 +195,6 @@ def append_run(
 
 
 __all__ = [
-    "DEFAULT_CSV_PATH",
-    "DEFAULT_JSONL_PATH",
     "append_row",
     "append_run",
     "extract_summary_row",

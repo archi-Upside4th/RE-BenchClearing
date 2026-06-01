@@ -87,7 +87,11 @@ def aggregate_rows(rows: list[dict]) -> list[dict]:
     return out
 
 
-def build_leaderboard(runs_glob: str = "runs/jsonl/*.jsonl") -> str:
+def build_leaderboard(runs_glob: str | None = None) -> str:
+    if runs_glob is None:
+        from bench_clear.core.paths import jsonl_glob
+
+        runs_glob = jsonl_glob()
     df = load_runs_as_df(runs_glob, base_dir=Path("."))
     if df.empty:
         return "# Leaderboard\n\n(no run data)\n"
