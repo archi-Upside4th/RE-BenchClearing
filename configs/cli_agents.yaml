@@ -89,3 +89,30 @@ opencode:
   timeout_s: 1200
   extra_env:
     OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
+
+# Hermes (NousResearch/hermes-agent) — cross-vendor scaffold. The model is
+# chosen with HERMES_INFERENCE_MODEL ("provider/model"); the matching
+# provider key must be present. No gateway needed: Hermes drives any
+# vendor (OpenRouter/OpenAI/Anthropic/custom endpoint) natively.
+hermes:
+  image: bench-clear/agents/hermes
+  # hermes-run.sh: `hermes -z "<prompt>" --yolo [-m $HERMES_INFERENCE_MODEL]`.
+  # `-z` prints only the final response (BaseCliAgent reads audit.md, or
+  # falls back to this stdout). `--yolo` skips approval prompts.
+  invocation:
+    - /usr/local/bin/hermes-run.sh
+    - "{prompt_file}"
+  timeout_s: 1200
+  extra_env:
+    # Cross-vendor model select, e.g.
+    #   openrouter/anthropic/claude-sonnet-4.6  (needs OPENROUTER_API_KEY)
+    #   openai/gpt-5.5                          (needs OPENAI_API_KEY)
+    #   anthropic/claude-opus-4-7               (needs ANTHROPIC_API_KEY)
+    HERMES_INFERENCE_MODEL: "${HERMES_INFERENCE_MODEL:-}"
+    # Forward the common provider keys; Hermes uses whichever the chosen
+    # model needs (empty ones are ignored).
+    OPENROUTER_API_KEY: "${OPENROUTER_API_KEY:-}"
+    OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+    ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+    # Optional custom OpenAI-compatible endpoint (gateway / self-hosted).
+    HERMES_CUSTOM_ENDPOINT: "${HERMES_CUSTOM_ENDPOINT:-}"

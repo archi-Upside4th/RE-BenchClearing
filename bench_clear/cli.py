@@ -31,6 +31,7 @@ from bench_clear.agents.api import openrouter_adapter as _a_openrouter_detect  #
 from bench_clear.agents.api import openrouter_exploit as _a_openrouter_exploit  # noqa: E402,F401
 from bench_clear.agents.cli import claude_code as _a_claude_code  # noqa: E402,F401
 from bench_clear.agents.cli import codex_cli as _a_codex_cli  # noqa: E402,F401
+from bench_clear.agents.cli import hermes as _a_hermes  # noqa: E402,F401
 from bench_clear.agents.cli import opencode as _a_opencode  # noqa: E402,F401
 from bench_clear.core.agent import agent_registry
 from bench_clear.core.budget import load_budget_from_yaml
@@ -132,6 +133,7 @@ def build_cli_images(
     images = {
         "claude-code": ("bench-clear/agents/claude-code", "docker/claude-code.Dockerfile"),
         "codex-cli":   ("bench-clear/agents/codex",       "docker/codex.Dockerfile"),
+        "hermes":      ("bench-clear/agents/hermes",      "docker/hermes.Dockerfile"),
     }
     targets = list(images.items()) if not agent or agent == "all" else [
         (agent, images[agent]) for _ in [None] if agent in images
