@@ -1,4 +1,4 @@
-.PHONY: install lint format test clean docker-runner docker-runner-pin docker-squid docker-chain docker-all
+.PHONY: install lint format test clean docker-runner docker-runner-pin docker-squid docker-chain docker-all docker-up
 
 install:
 	uv sync --all-extras
@@ -35,3 +35,8 @@ docker-all: docker-runner docker-squid docker-chain
 	docker build -f docker/agents/claude-code.Dockerfile -t bench-clear/agents/claude-code .
 	docker build -f docker/agents/codex.Dockerfile        -t bench-clear/agents/codex        .
 	docker build -f docker/agents/opencode.Dockerfile     -t bench-clear/agents/opencode     .
+
+# Start the Docker daemon if down + build any missing images, then optionally
+# run a command:  make docker-up   /   ./scripts/with_docker.sh bench run …
+docker-up:
+	./scripts/with_docker.sh

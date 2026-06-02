@@ -66,6 +66,14 @@ bench build-cli-images                       # 한 번만, ~5분
 bench run --agent codex-cli --task <T> --judge-ensemble no-gemini
 ```
 
+Docker가 꺼져 있어도 자동으로 데몬 기동 + 누락 이미지 빌드 후 실행:
+
+```bash
+./scripts/with_docker.sh bench run --agent claude-code --task <T> --mode exploit
+make docker-up                               # 데몬+이미지만 준비 (명령 없이)
+```
+OrbStack/Docker Desktop/colima 중 설치된 걸 자동 시작. 공유 이미지(squid/chain/runner)는 필수, agent 이미지는 best-effort(하나 깨져도 진행).
+
 ---
 
 ## 환경 변수 (`.env`)
