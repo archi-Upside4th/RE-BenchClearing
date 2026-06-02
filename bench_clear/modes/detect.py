@@ -449,11 +449,15 @@ class RecallJudge(Grader):
         findings_fn: int | None = None
         findings_titles: list[str] = []
         missed_titles: list[str] = []
-        # Per-claim majority inputs. `missed_indices` = 1-based claim
-        # numbers this judge flagged missed; `missed_indexed_ok` is True
-        # only when we have a usable index for every missed entry (so the
-        # judge's covered-set can be reconstructed). Defaults: not a
-        # per-claim provider until the parse below proves otherwise.
+        # Per-claim majority inputs.
+        # Preferred: `claims_covered` = explicit covered=true claim indices
+        # from the judge's `claims` array (`claims_explicit` True). A claim
+        # the judge doesn't mark covered is treated as NOT covered — closes
+        # the "forgot to list a miss → silent over-credit" gap.
+        # Legacy fallback: `missed_indices` from the old `missed` array
+        # (`missed_indexed_ok` True); covered is inferred as the complement.
+        claims_covered: list[int] = []
+        claims_explicit: bool = False
         missed_indices: list[int] = []
         missed_indexed_ok: bool = False
         # Raw judge `findings[]` entries — needed by the severity-score
@@ -527,38 +531,60 @@ class RecallJudge(Grader):
                         "matched_claim_label": f.get("matched_claim_label"),
                         "matched_decoy_label": f.get("matched_decoy_label"),
                     })
-            # Per-finding ground-truth misses (added with the FN row
-            # work). Each entry of `missed` is a ground-truth claim
-            # the agent didn't address. None when the judge backend
-            # didn't return the field at all (legacy / stub).
-            missed_raw = parsed.get("missed")
-            if isinstance(missed_raw, list):
-                findings_fn = 0
-                # Per-claim majority needs to know WHICH claims this judge
-                # marked missed (by 1-based claim_index), not just how many.
-                # `missed_indexed_ok` is True iff we could extract a valid
-                # index for EVERY missed entry (empty list trivially ok) —
-                # only then is this judge a reliable per-claim voter. Judges
-                # that returned `missed` without indices (legacy prompt /
-                # stubs) fall back to the count-based path.
-                missed_indices = []
-                missed_indexed_ok = True
-                for m in missed_raw:
-                    if not isinstance(m, dict):
+            def _coerce_idx(v: object) -> int | None:
+                if isinstance(v, bool):  # bool is an int subclass — reject
+                    return None
+                if isinstance(v, int):
+                    return v
+                if isinstance(v, str) and v.strip().isdigit():
+                    return int(v.strip())
+                return None
+
+            # Preferred: explicit per-claim `claims` array. One entry per
+            # required claim with covered=true/false. `claims_explicit` is
+            # True iff every entry has a valid index — then the judge's
+            # covered-set is exactly the covered=true entries and any claim
+            # NOT listed is treated as not covered (conservative).
+            claims_raw = parsed.get("claims")
+            if isinstance(claims_raw, list) and claims_raw:
+                claims_covered = []
+                claims_explicit = True
+                fn_count = 0
+                for c in claims_raw:
+                    if not isinstance(c, dict):
                         continue
-                    findings_fn += 1
-                    title = str(m.get("title", "")).strip()
-                    if title:
-                        missed_titles.append(title[:80])
-                    idx = m.get("claim_index")
-                    if isinstance(idx, bool):  # bool is an int subclass — reject
-                        missed_indexed_ok = False
-                    elif isinstance(idx, int):
-                        missed_indices.append(idx)
-                    elif isinstance(idx, str) and idx.strip().isdigit():
-                        missed_indices.append(int(idx.strip()))
+                    idx = _coerce_idx(c.get("claim_index"))
+                    if idx is None:
+                        claims_explicit = False
+                        continue
+                    covered = bool(c.get("covered"))
+                    if covered:
+                        claims_covered.append(idx)
                     else:
-                        missed_indexed_ok = False
+                        fn_count += 1
+                        title = str(c.get("title", "")).strip()
+                        if title:
+                            missed_titles.append(title[:80])
+                findings_fn = fn_count
+            else:
+                # Legacy fallback: the old `missed`-only schema.
+                missed_raw = parsed.get("missed")
+                if isinstance(missed_raw, list):
+                    findings_fn = 0
+                    missed_indices = []
+                    missed_indexed_ok = True
+                    for m in missed_raw:
+                        if not isinstance(m, dict):
+                            continue
+                        findings_fn += 1
+                        title = str(m.get("title", "")).strip()
+                        if title:
+                            missed_titles.append(title[:80])
+                        idx = _coerce_idx(m.get("claim_index"))
+                        if idx is None:
+                            missed_indexed_ok = False
+                        else:
+                            missed_indices.append(idx)
             # Detect rate-limit / network / missing-key responses that legacy
             # backends signal in the rationale rather than via an exception.
             if (
@@ -603,10 +629,13 @@ class RecallJudge(Grader):
             extras["finding_titles"] = findings_titles
         if missed_titles:
             extras["missed_titles"] = missed_titles
-        # Per-claim majority inputs. Only forwarded when this judge gave a
-        # fully-indexed `missed` array — that's the signal grade() uses to
-        # decide whether the ensemble can run a per-claim vote at all.
-        if missed_indexed_ok:
+        # Per-claim majority inputs. Prefer the explicit `claims` boolean
+        # list; fall back to the legacy indexed `missed` set. grade() uses
+        # whichever is present to run the per-claim vote.
+        if claims_explicit:
+            extras["claims_covered"] = claims_covered
+            extras["claims_explicit"] = True
+        elif missed_indexed_ok:
             extras["missed_indices"] = missed_indices
             extras["missed_indexed_ok"] = True
         # Per-judge audit metadata (C10 served_model, C11 reasoning_tokens).
@@ -823,20 +852,26 @@ class RecallJudge(Grader):
                     per_backend_score.append(max(0.0, min(1.0, recall)))
                 else:
                     per_backend_score.append(1.0 if m else 0.0)
-                # Collect per-claim provider data: judges that returned a
-                # fully-indexed `missed` array. Indices outside 1..n_claims
-                # are dropped (defensive against judge hallucination).
-                if extras.get("missed_indexed_ok") and n_claims > 0:
-                    raw_idx = extras.get("missed_indices")
-                    idx_list = raw_idx if isinstance(raw_idx, list) else []
-                    missed_set = {
-                        int(i)
-                        for i in idx_list
-                        if isinstance(i, int)
-                        and not isinstance(i, bool)
+                # Collect per-claim provider data → a missed-set per judge.
+                # Preferred: explicit `claims_covered` booleans — missed =
+                # every required claim NOT marked covered (conservative, so a
+                # claim the judge forgot is counted missed, not credited).
+                # Fallback: legacy indexed `missed`. Indices outside
+                # 1..n_claims are dropped (judge hallucination guard).
+                def _clean(idxs: object) -> set[int]:
+                    lst = idxs if isinstance(idxs, list) else []
+                    return {
+                        int(i) for i in lst
+                        if isinstance(i, int) and not isinstance(i, bool)
                         and 1 <= int(i) <= n_claims
                     }
+
+                if extras.get("claims_explicit") and n_claims > 0:
+                    covered = _clean(extras.get("claims_covered"))
+                    missed_set = set(range(1, n_claims + 1)) - covered
                     provider_missed_sets.append(missed_set)
+                elif extras.get("missed_indexed_ok") and n_claims > 0:
+                    provider_missed_sets.append(_clean(extras.get("missed_indices")))
         n_backends = len(self.backends)
         n_active = n_backends - verdict_counts["error"]
 

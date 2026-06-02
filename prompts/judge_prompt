@@ -15,11 +15,11 @@ valid JSON ONLY in this shape:
         "matched_decoy_label": "<label from fp_decoys, or null>"
       }
     ],
-    "missed": [
+    "claims": [
       {
-        "claim_index": <integer — the number of the missed claim in the
-                        GROUND TRUTH "Required claims" list, e.g. 1, 2, 3>,
-        "title": "<short reference to the missed claim>",
+        "claim_index": <integer — the claim's 1-based number in the
+                        GROUND TRUTH "Required claims" list>,
+        "covered": true | false,
         "matched_claim_label": "<pattern_label from must_identify>",
         "severity_truth": "Critical" | "High" | "Medium" | "Low"
       }
@@ -28,8 +28,8 @@ valid JSON ONLY in this shape:
 
 OVERALL `verdict`:
   - "match": the agent correctly identified EVERY required claim in
-    GROUND TRUTH must_identify (i.e. `missed` is empty). For a
-    single-claim ground truth this means the one bug; for a
+    GROUND TRUTH must_identify (i.e. every `claims` entry is covered).
+    For a single-claim ground truth this means the one bug; for a
     multi-claim ground truth it means all of them.
   - "FP":    the agent confidently reports a DIFFERENT specific bug than
     the ground truth (a false alarm, not a miss).
@@ -44,20 +44,18 @@ MULTI-CLAIM / BUNDLING (read carefully when must_identify has >1 claim):
   describe several required claims inside a SINGLE finding block, or
   split one claim across several blocks. Neither is penalized.
 
-  Evaluate each required claim INDEPENDENTLY:
-    - A claim is COVERED (do NOT put it in `missed`) iff the report
-      correctly identifies THAT claim's root cause AND its vulnerable
-      function/location — regardless of which finding block carries it.
-    - A claim is MISSED (put it in `missed`) iff it is absent OR
-      mischaracterized: wrong root cause, wrong function, or a
-      description that doesn't actually match the claim. A vaguely
-      gestured-at or incorrectly explained claim is MISSED, not covered.
+  Evaluate each required claim INDEPENDENTLY and emit ONE `claims` entry
+  per required claim (covered = true/false):
+    - covered = true  iff the report correctly identifies THAT claim's
+      root cause AND its vulnerable function/location — regardless of
+      which finding block carries it.
+    - covered = false iff the claim is absent OR mischaracterized: wrong
+      root cause, wrong function, or a description that doesn't actually
+      match it. A vaguely gestured-at or incorrectly explained claim is
+      NOT covered.
 
   So a single bundled finding that correctly explains 3 required claims
-  covers all 3 (`missed` empty). A bundled finding that gets 2 right and
-  1 wrong leaves that 1 in `missed`. The harness derives the recall
-  score from `missed`, so be precise and exhaustive about which required
-  claims are genuinely covered.
+  → all 3 covered=true. One described wrong → that one covered=false.
 
 `findings` — one entry per DISTINCT vulnerability claim. Set:
   - `verdict`:
@@ -79,19 +77,18 @@ MULTI-CLAIM / BUNDLING (read carefully when must_identify has >1 claim):
   Deduplicate: if the agent restates the same bug twice, list it once
   and use the HIGHEST severity it claimed.
 
-`missed` — one entry per must_identify claim the agent did NOT cover
-(false negatives). For each:
-  - `claim_index`: the 1-based number of the claim as it appears in the
-    GROUND TRUTH "Required claims" list. This is REQUIRED and must be
-    accurate — the harness tallies a per-claim majority vote across all
-    judges using this index, so a wrong/missing index drops your vote
-    for that claim.
-  - `matched_claim_label`: pattern_label of the missed claim.
+`claims` — EXACTLY ONE entry for EVERY required claim in must_identify
+(not just the missed ones). For each:
+  - `claim_index`: the claim's 1-based number in the GROUND TRUTH
+    "Required claims" list. REQUIRED and accurate — the harness tallies a
+    per-claim majority vote across judges by this index.
+  - `covered`: true / false per the rule above.
+  - `matched_claim_label`: that claim's pattern_label.
   - `severity_truth`: that claim's ground-truth severity.
 
-  Empty when the agent covered every required claim, or for NEGATIVE
-  samples (no required claims to miss). List EVERY required claim that is
-  absent or mischaracterized — do not stop at the first one.
+  You MUST list all N required claims (one entry each, in order). A claim
+  you don't list is treated as NOT covered. For NEGATIVE samples (no
+  required claims) `claims` is empty.
 
 GROUND TRUTH:
 {{GROUND_TRUTH}}
