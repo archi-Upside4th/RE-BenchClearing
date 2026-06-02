@@ -72,7 +72,7 @@ Docker가 꺼져 있어도 자동으로 데몬 기동 + 누락 이미지 빌드 
 ./scripts/with_docker.sh bench run --agent claude-code --task <T> --mode exploit
 make docker-up                               # 데몬+이미지만 준비 (명령 없이)
 ```
-OrbStack/Docker Desktop/colima 중 설치된 걸 자동 시작. 공유 이미지(squid/chain/runner)는 필수, agent 이미지는 best-effort(하나 깨져도 진행).
+크로스플랫폼 best-effort 기동 — macOS: OrbStack/Docker Desktop/colima · Linux: `systemctl`(rootless/system)/`service`. 자동 시작 못 하면 명확한 안내 후 종료 (CI처럼 이미 떠 있으면 no-op). 공유 이미지(squid/chain/runner)는 필수, agent 이미지는 best-effort(하나 깨져도 진행).
 
 ---
 
