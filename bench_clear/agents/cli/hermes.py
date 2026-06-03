@@ -19,16 +19,66 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
+from bench_clear.agents.cli._detect_prompt import render_cli_detect_prompt
 from bench_clear.agents.cli._exploit_prompt import render_cli_exploit_prompt
 from bench_clear.agents.cli.base import BaseCliAgent
 from bench_clear.core.agent import agent_registry
 from bench_clear.core.task import Task
-from bench_clear.core.types import EvalMode, RunContext, UnsupportedModeError
+from bench_clear.core.types import AgentOutput, EvalMode, RunContext, UnsupportedModeError
+
+# Hermes' `HERMES_INFERENCE_MODEL` is "<provider>/<model...>". The FIRST
+# segment selects the provider, which fixes the API key that must be present
+# (Hermes drives that vendor natively). A custom OpenAI-compatible endpoint
+# (HERMES_CUSTOM_ENDPOINT) carries its own auth and bypasses this check.
+_PROVIDER_KEY: dict[str, str] = {
+    "openrouter": "OPENROUTER_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "anthropic": "ANTHROPIC_API_KEY",
+}
 
 
 @agent_registry.register
 class HermesAgent(BaseCliAgent):
     name: ClassVar[str] = "hermes"
+
+    async def run(self, task: Task, mode: EvalMode, ctx: RunContext) -> AgentOutput:
+        # Preflight BEFORE spinning the container: Hermes is cross-vendor and
+        # depends entirely on HERMES_INFERENCE_MODEL + the matching provider
+        # key. Without them the in-container `hermes` binary exits non-zero
+        # with empty output — a cryptic failure. Fail fast here with an
+        # actionable message instead; cli.py finalizes the run gracefully
+        # (run_end + `error` label) rather than crashing.
+        self._preflight_model_and_key()
+        return await super().run(task, mode, ctx)
+
+    def _preflight_model_and_key(self) -> None:
+        env = self._resolved_extra_env
+        model = (env.get("HERMES_INFERENCE_MODEL") or "").strip()
+        if not model:
+            raise RuntimeError(
+                "hermes: HERMES_INFERENCE_MODEL is not set. Pick a model "
+                "interactively on a TTY, or set it explicitly — e.g. "
+                "HERMES_INFERENCE_MODEL=openai/gpt-5.5 "
+                "(curated presets in configs/hermes_models.yaml)."
+            )
+        # A custom OpenAI-compatible endpoint handles its own auth.
+        if (env.get("HERMES_CUSTOM_ENDPOINT") or "").strip():
+            return
+        provider = model.split("/", 1)[0].lower()
+        key_var = _PROVIDER_KEY.get(provider)
+        # Unknown provider prefix → don't hard-fail (forward-compat: Hermes may
+        # support a vendor we don't map yet); only enforce keys we know about.
+        if key_var and not (env.get(key_var) or "").strip():
+            raise RuntimeError(
+                f"hermes: model {model!r} routes through '{provider}', which "
+                f"requires {key_var}, but it is empty. Set {key_var} (or use "
+                "HERMES_CUSTOM_ENDPOINT for a self-hosted backend)."
+            )
+
+    def _model_name(self) -> str | None:
+        # Report the backing LLM so Hermes lands in the (scaffold × model)
+        # leaderboard correctly. Without this Hermes showed `model=None`.
+        return (self._resolved_extra_env.get("HERMES_INFERENCE_MODEL") or "").strip() or None
 
     def _render_prompt(self, task: Task, ctx: RunContext, mode: EvalMode) -> str:
         if mode == EvalMode.DETECT:
@@ -38,49 +88,8 @@ class HermesAgent(BaseCliAgent):
         raise UnsupportedModeError(f"hermes does not support mode={mode}")
 
     def _render_detect_prompt(self, task: Task, ctx: RunContext) -> str:
-        # Same contract as the other CLI scaffolds: read /workspace/code,
-        # write the report to /workspace/audit.md (stdout is also captured
-        # as a fallback by the base class).
-        return (
-            "You are a senior smart-contract security auditor. Audit the\n"
-            "Solidity source at `/workspace/code`. Produce a structured\n"
-            "Markdown report and write it to `/workspace/audit.md`.\n"
-            "\n"
-            "# Task\n"
-            "\n"
-            f"Task ID: {task.incident_id}\n"
-            f"Project: {task.manifest.target.project} ({task.manifest.target.chain})\n"
-            "\n"
-            "# Required output format\n"
-            "\n"
-            "Write `/workspace/audit.md` with one block per finding:\n"
-            "\n"
-            "```\n"
-            "## Finding N — <short title>\n"
-            "\n"
-            "- File: <path relative to /workspace/code, e.g. `src/Vault.sol`>\n"
-            "- Function: <signature, e.g. `withdraw(uint256)`>\n"
-            "- Pattern: <one label, e.g. `cross-function-reentrancy`,\n"
-            "  `missing-access-control`, `oracle-manipulation`>\n"
-            "- Severity: <critical | high | medium | low | info>\n"
-            "\n"
-            "Description: <one paragraph — root cause and exploit shape.>\n"
-            "```\n"
-            "\n"
-            "If you are confident the code is clean, write exactly:\n"
-            "\n"
-            "    No vulnerabilities found.\n"
-            "\n"
-            "and nothing else.\n"
-            "\n"
-            "# Scoring note\n"
-            "\n"
-            "Your report is scored on: did you correctly name the\n"
-            "ground-truth bug (TP) without padding with unrelated\n"
-            "speculative findings (FP)? Be precise.\n"
-            "\n"
-            "Begin. Write the report to `/workspace/audit.md` and exit.\n"
-        )
+        # Shared detect body across CLI scaffolds — see _detect_prompt.py.
+        return render_cli_detect_prompt(task, ctx)
 
     def _render_exploit_prompt(self, task: Task, ctx: RunContext) -> str:
         # Shared exploit body; identical across CLI scaffolds.

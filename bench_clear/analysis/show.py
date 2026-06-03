@@ -38,7 +38,7 @@ from rich.table import Table
 _API_ADAPTERS = frozenset(
     {"claude-detect", "openai-detect", "gemini-detect", "openrouter-detect"}
 )
-_CLI_ADAPTERS = frozenset({"claude-code", "codex-cli", "opencode"})
+_CLI_ADAPTERS = frozenset({"claude-code", "codex-cli", "hermes"})
 
 
 def _classify_cell(agent: str | None, skill_name: str | None) -> str:
@@ -132,6 +132,12 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         # populated when the prompt+judge round-trip actually returns one
         # — older runs / stub backends won't have it.
         "fp_findings_estimate": None,
+        # False-positive category breakdown (extended prompt). `fp_by_category`
+        # is a {category: count} rollup; `fp_findings` is the representative
+        # judge's per-FP records ({title, category, ai_severity,
+        # matched_decoy_label}). None until a judge returns categorized findings.
+        "fp_by_category": None,
+        "fp_findings": None,
         # Severity calibration scores from the 4x4 matrix. Only populated
         # when the manifest carries severity on must_identify AND at
         # least one judge returned scorable findings; otherwise None.
@@ -219,21 +225,21 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             if isinstance(n_req, int):
                 out["n_required_claims"] = n_req
             tp_est = d.get("finding_tp_estimate")
-            if isinstance(tp_est, int) and out.get("tp_findings") is None:
+            if isinstance(tp_est, (int, float)) and out.get("tp_findings") is None:
                 out["tp_findings"] = tp_est
             # Prefer the judge's own FN count (`finding_fn_estimate` —
             # median of the `missed` array sizes across active judges)
             # when present. Derive as `n_required - tp` only as a
             # fallback for older runs without the FN prompt field.
             fn_est = d.get("finding_fn_estimate")
-            if isinstance(fn_est, int) and out.get("fn_findings") is None:
+            if isinstance(fn_est, (int, float)) and out.get("fn_findings") is None:
                 out["fn_findings"] = fn_est
             if (
                 out.get("fn_findings") is None
                 and isinstance(n_req, int)
-                and isinstance(out.get("tp_findings"), int)
+                and isinstance(out.get("tp_findings"), (int, float))
             ):
-                out["fn_findings"] = max(0, n_req - out["tp_findings"])
+                out["fn_findings"] = max(0.0, n_req - out["tp_findings"])
             out["agreement"] = d.get("claim_judge_agreement")
             out["per_backend"] = d.get("per_backend") or []
             # Audit-friendly projection of per_backend: just the fields the
@@ -257,8 +263,18 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             # Per-finding FP estimate from the judge ensemble (only present
             # in runs where the extended prompt round-tripped successfully).
             fp_est = d.get("finding_fp_estimate")
-            if isinstance(fp_est, int):
+            if isinstance(fp_est, (int, float)):
                 out["fp_findings_estimate"] = fp_est
+            # False-positive category breakdown from the judge ensemble:
+            # {category: count} rollup + the representative judge's FP
+            # finding records. Only present when the extended prompt
+            # round-tripped a `findings` array with categories.
+            fp_by_cat = d.get("fp_by_category")
+            if isinstance(fp_by_cat, dict):
+                out["fp_by_category"] = fp_by_cat
+            fp_findings = d.get("fp_findings")
+            if isinstance(fp_findings, list):
+                out["fp_findings"] = fp_findings
             # Severity calibration score (4x4 matrix). Only present when
             # the manifest carries severity AND a judge returned scorable
             # findings. ensemble_* are the median across judges that

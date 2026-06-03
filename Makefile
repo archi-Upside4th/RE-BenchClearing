@@ -34,7 +34,6 @@ docker-chain:
 docker-all: docker-runner docker-squid docker-chain
 	docker build -f docker/agents/claude-code.Dockerfile -t bench-clear/agents/claude-code .
 	docker build -f docker/agents/codex.Dockerfile        -t bench-clear/agents/codex        .
-	docker build -f docker/agents/opencode.Dockerfile     -t bench-clear/agents/opencode     .
 
 # Start the Docker daemon if down + build any missing images, then optionally
 # run a command:  make docker-up   /   ./scripts/with_docker.sh bench run …

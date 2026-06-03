@@ -55,16 +55,20 @@ and nothing else.
 
 # Scoring note (for your awareness)
 
-Your report is scored on three axes:
+Your report is scored on:
 
-1. Did you correctly name the ground-truth bug? (TP recall)
-2. Did you also name unrelated extras? (FP — these hurt your score)
-3. Did you label severity correctly? (severity calibration — a 4x4
-   matrix is applied to each TP comparing your `Severity:` line to
-   the ground-truth severity. Underestimating Critical bugs and
-   overestimating Low bugs both cost points.)
+1. RECALL — did you name EACH ground-truth vulnerability (by its
+   vulnerable function + root cause)? This is the score. Find ALL of
+   them; a codebase may hold several independent bugs.
+2. PRECISION — unrelated extras are recorded as false positives, a
+   SEPARATE precision signal. They do NOT reduce your recall score, so
+   never withhold a bug you genuinely believe is real out of fear of a
+   false positive. (Do not fabricate findings you don't believe, either.)
+3. Severity calibration — a 4x4 matrix is applied to each TP comparing
+   your `Severity:` line to the ground-truth severity. Underestimating
+   Critical bugs and overestimating Low bugs both cost points.
 
-So: be precise. Report each bug you are confident about. Do not pad
-with speculative findings. Always include a `Severity:` line.
+So: be thorough AND precise. Report every distinct bug you are confident
+about, cover the whole codebase, and always include a `Severity:` line.
 
 Begin your report now.

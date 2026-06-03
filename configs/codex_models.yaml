@@ -1,0 +1,21 @@
+# Curated model presets for the `codex-cli` agent.
+#
+# codex-cli reads its model from CODEX_MODEL (the container falls back to
+# gpt-5.5 when it's unset). Auth via OPENAI_API_KEY.
+#
+# `bench run --agent codex-cli` shows this as a menu when CODEX_MODEL is unset
+# and you're on a TTY. Add/change models by editing this file only — no code
+# change needed.
+presets:
+  - label: "GPT-5.5"
+    model: gpt-5.5
+    requires_key: OPENAI_API_KEY
+  - label: "GPT-5.5 Pro  (stronger / pricier)"
+    model: gpt-5.5-pro
+    requires_key: OPENAI_API_KEY
+  - label: "GPT-5.4 mini  (cheaper / faster)"
+    model: gpt-5.4-mini
+    requires_key: OPENAI_API_KEY
+  - label: "GPT-5.4 nano  (cheapest)"
+    model: gpt-5.4-nano
+    requires_key: OPENAI_API_KEY

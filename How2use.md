@@ -74,6 +74,27 @@ make docker-up                               # 데몬+이미지만 준비 (명�
 ```
 크로스플랫폼 best-effort 기동 — macOS: OrbStack/Docker Desktop/colima · Linux: `systemctl`(rootless/system)/`service`. 자동 시작 못 하면 명확한 안내 후 종료 (CI처럼 이미 떠 있으면 no-op). 공유 이미지(squid/chain/runner)는 필수, agent 이미지는 best-effort(하나 깨져도 진행).
 
+### CLI agent 모델 선택 (메뉴)
+
+`hermes` / `claude-code` / `codex-cli`는 LLM을 환경변수로 고름. 해당 변수가 **미지정 + 터미널(TTY)**이면 `bench run`이 프리셋 메뉴를 띄워 번호로 선택하게 함. 모델 추가/수정은 YAML만 편집(코드 수정 불필요).
+
+| agent | 모델 환경변수 | 프리셋 파일 | auth 키 |
+|---|---|---|---|
+| `hermes` | `HERMES_INFERENCE_MODEL` (`provider/model`) | `configs/hermes_models.yaml` | 모델별(OPENROUTER/OPENAI/ANTHROPIC) |
+| `claude-code` | `ANTHROPIC_MODEL` (빈 값=구독 기본) | `configs/claude_code_models.yaml` | `ANTHROPIC_API_KEY` 또는 `CLAUDE_CODE_OAUTH_TOKEN` |
+| `codex-cli` | `CODEX_MODEL` | `configs/codex_models.yaml` | `OPENAI_API_KEY` |
+
+```bash
+bench run --agent claude-code --task <T>     # 메뉴에서 모델 선택
+ANTHROPIC_MODEL=claude-opus-4-7-latest \
+  bench run --agent claude-code --task <T>    # 환경변수 고정 시 메뉴 생략
+```
+
+- 메뉴 마지막 항목 `custom`으로 임의 모델 문자열 입력 가능.
+- `claude-code`는 첫 항목(빈 모델)을 고르면 구독 기본 모델 사용(`ANTHROPIC_MODEL` 미설정 유지).
+- 선택한 모델의 auth 키가 없으면 경고만 표시하고 계속 진행.
+- `batch`는 첫 trial에서 agent별 한 번만 묻고 이후 재사용. non-TTY(CI·파이프)·환경변수 선설정 시 메뉴 없이 그대로 진행.
+
 ---
 
 ## 환경 변수 (`.env`)

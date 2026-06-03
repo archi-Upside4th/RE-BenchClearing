@@ -37,7 +37,7 @@ bench_clear/
 ├── core/       # AgentAdapter / Grader ABC, JsonlWriter, container/network 헬퍼
 ├── modes/      # detect / exploit / poc_runner / judge backends
 ├── agents/api/ # API adapter (claude / openai / gemini / openrouter)
-├── agents/cli/ # 컨테이너 agent (claude-code / codex-cli / opencode)
+├── agents/cli/ # 컨테이너 agent (claude-code / codex-cli / hermes)
 ├── analysis/   # leaderboard, show, stats, live_dashboard, diff
 ├── skills/     # 감사 방법론 SKILL.md (4-cell 벤치용)
 └── cli.py

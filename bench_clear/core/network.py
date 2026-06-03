@@ -10,7 +10,7 @@ honor `HTTPS_PROXY`, and the agent — being a Python adapter inside the
 harness — cannot bypass it because the only HTTP client available is the
 shared httpx session.
 
-For CLI agents (claude-code / codex / opencode) that run as separate
+For CLI agents (claude-code / codex / hermes) that run as separate
 processes inside their own container, the same squid sidecar is shared:
 those containers join the same docker network and use `http://squid:8084`.
 """

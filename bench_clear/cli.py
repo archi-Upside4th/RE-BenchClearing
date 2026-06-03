@@ -32,7 +32,6 @@ from bench_clear.agents.api import openrouter_exploit as _a_openrouter_exploit  
 from bench_clear.agents.cli import claude_code as _a_claude_code  # noqa: E402,F401
 from bench_clear.agents.cli import codex_cli as _a_codex_cli  # noqa: E402,F401
 from bench_clear.agents.cli import hermes as _a_hermes  # noqa: E402,F401
-from bench_clear.agents.cli import opencode as _a_opencode  # noqa: E402,F401
 from bench_clear.core.agent import agent_registry
 from bench_clear.core.budget import load_budget_from_yaml
 from bench_clear.core.dotenv import load_dotenv
@@ -465,6 +464,15 @@ def run(
     ] = True,
 ) -> None:
     """Run a single (agent, task, mode) trial."""
+
+    # CLI scaffolds (hermes / claude-code / codex-cli) pick their LLM from an
+    # env var. If it isn't pinned and we're on a TTY, offer a menu of curated
+    # presets (configs/<agent>_models.yaml) rather than making the user
+    # hand-set the env var each run. No-op for other agents / non-TTY / env
+    # already set.
+    from bench_clear.agents.cli.cli_model_picker import maybe_prompt_cli_model
+
+    maybe_prompt_cli_model(agent)
 
     if skill is not None:
         skill = Path(skill).resolve()
@@ -930,7 +938,23 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
                     with contextlib.suppress(Exception):
                         await cli_net.teardown()
 
-    output = asyncio.run(_go())
+    try:
+        output = asyncio.run(_go())
+    except Exception as e:  # noqa: BLE001 — agent/container setup or run failure
+        # Finalize the run gracefully instead of crashing with a traceback and
+        # a truncated JSONL (no run_end). Common cause: a CLI-agent image not
+        # built locally (ImageNotFound → clear RuntimeError from Container).
+        writer.write_event("run_end", {"ok": False, "reason": f"agent run failed: {e}"})
+        sys.stdout.flush()
+        typer.secho(f"run {rid} failed: {e}", fg="red", err=True)
+        return {
+            "rid": rid,
+            "grade_label": "error",
+            "grade_score": None,
+            "grader_name": None,
+            "report_path": "",
+            "jsonl_path": str(_paths.jsonl_dir() / f"{rid}.jsonl"),
+        }
 
     # Record the reasoning-effort knob actually in play for this run (the
     # vendor-specific env the adapter reads), so summaries can compare
@@ -1014,8 +1038,47 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
     grade_result: Any = None
     grader_name: str | None = None
 
+    # Detect an AGENT infra-failure (produced no output AND exited non-zero /
+    # timed out) so we can label it `error` — same standing as a judge error,
+    # excluded from quality aggregates — instead of grading empty output as a
+    # `fail` 0.0 (which would unfairly drag the agent's average down for what
+    # is an infrastructure problem, e.g. hermes with no model pinned).
+    _agent_exit = _agent_md.get("exit_code")
+    _agent_errored = (not output.raw.strip()) and (
+        (isinstance(_agent_exit, int) and _agent_exit != 0)
+        or bool(_agent_md.get("timed_out"))
+    )
+
     # Grading hook. Default grader per mode; skippable via --no-grade.
-    if not no_grade:
+    if not no_grade and _agent_errored:
+        grader_name = grader or _DEFAULT_GRADER[mode]
+        from bench_clear.core.types import GradeResult as _GradeResult
+
+        grade_result = _GradeResult(
+            mode=mode,
+            score=0.0,
+            label="error",
+            detail={
+                "reason": (
+                    f"agent produced no output (exit_code={_agent_exit}, "
+                    f"timed_out={bool(_agent_md.get('timed_out'))}) — infrastructure "
+                    "error, not a wrong answer"
+                )
+            },
+        )
+        writer.write_event(
+            "grade",
+            {
+                "agent": agent,
+                "mode": mode.value,
+                "task": t.incident_id,
+                "grader": grader_name,
+                "score": 0.0,
+                "label": "error",
+                "detail": grade_result.detail,
+            },
+        )
+    elif not no_grade:
         grader_name = grader or _DEFAULT_GRADER[mode]
         try:
             grader_cls = grader_registry.get(grader_name)

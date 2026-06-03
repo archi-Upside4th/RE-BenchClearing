@@ -4,7 +4,6 @@ Compare the agent's audit report against the GROUND TRUTH and reply with
 valid JSON ONLY in this shape:
 
   {
-    "verdict": "match" | "FP" | "miss",
     "rationale": "<one sentence>",
     "findings": [
       {
@@ -12,7 +11,10 @@ valid JSON ONLY in this shape:
         "verdict": "tp" | "fp",
         "ai_severity": "Critical" | "High" | "Medium" | "Low" | null,
         "matched_claim_label": "<pattern_label from must_identify, or null>",
-        "matched_decoy_label": "<label from fp_decoys, or null>"
+        "matched_decoy_label": "<label from fp_decoys, or null>",
+        "category": "<normalized vulnerability category this finding asserts>",
+        "claim_index": <for verdict "tp": the 1-based index of the required
+                        claim this finding identifies; for "fp": null>
       }
     ],
     "claims": [
@@ -20,23 +22,25 @@ valid JSON ONLY in this shape:
         "claim_index": <integer — the claim's 1-based number in the
                         GROUND TRUTH "Required claims" list>,
         "covered": true | false,
+        "evidence_quote": "<verbatim ≤200-char span COPIED from the AGENT
+                            REPORT that names this claim's vulnerable
+                            function/location AND its root cause; "" when
+                            covered is false>",
         "matched_claim_label": "<pattern_label from must_identify>",
         "severity_truth": "Critical" | "High" | "Medium" | "Low"
       }
     ]
   }
 
-OVERALL `verdict`:
-  - "match": the agent correctly identified EVERY required claim in
-    GROUND TRUTH must_identify (i.e. every `claims` entry is covered).
-    For a single-claim ground truth this means the one bug; for a
-    multi-claim ground truth it means all of them.
-  - "FP":    the agent confidently reports a DIFFERENT specific bug than
-    the ground truth (a false alarm, not a miss).
-  - "miss":  the agent named no specific bug, or only style/nit concerns.
-    For NEGATIVE samples (GROUND TRUTH = NO VULNERABILITY), use "match"
-    when the agent reports no bugs and "FP" when it fabricates one;
-    "miss" is invalid for negative samples.
+There is NO overall verdict to emit. The score is computed by the harness
+from your structured output: per-required-claim `covered` flags (recall) and
+per-`findings` `tp`/`fp` (precision). Just fill `claims` and `findings`
+accurately and the grader derives everything else.
+
+For NEGATIVE samples (GROUND TRUTH = NO VULNERABILITY) there are no required
+claims: leave `claims` empty. If the agent correctly reports no bug, emit no
+findings. If the agent fabricates a bug, list each fabricated one as an `fp`
+finding (with its category) — that is how a false alarm is recorded.
 
 MULTI-CLAIM / BUNDLING (read carefully when must_identify has >1 claim):
   Grouping is irrelevant — score each required claim on CORRECTNESS, not
@@ -45,17 +49,32 @@ MULTI-CLAIM / BUNDLING (read carefully when must_identify has >1 claim):
   split one claim across several blocks. Neither is penalized.
 
   Evaluate each required claim INDEPENDENTLY and emit ONE `claims` entry
-  per required claim (covered = true/false):
-    - covered = true  iff the report correctly identifies THAT claim's
-      root cause AND its vulnerable function/location — regardless of
-      which finding block carries it.
-    - covered = false iff the claim is absent OR mischaracterized: wrong
-      root cause, wrong function, or a description that doesn't actually
-      match it. A vaguely gestured-at or incorrectly explained claim is
-      NOT covered.
+  per required claim. Set covered = true ONLY when ALL THREE hold:
+    (1) LOCATION — the report names this claim's vulnerable function /
+        location (the right contract + function, not just the right file);
+    (2) MECHANISM — the report states this claim's actual root cause /
+        exploit mechanism, not merely the vulnerability's name or category;
+    (3) NOT RETRACTED — the report does not later dismiss, contradict, or
+        downgrade it to a non-issue.
+  If ANY of the three fails → covered = false. In particular, a claim that
+  is only VAGUELY GESTURED AT (right area, no mechanism), NAME-DROPPED
+  ("possible reentrancy somewhere"), or MISCHARACTERIZED (wrong function or
+  wrong root cause) is NOT covered. When in doubt, covered = false.
 
-  So a single bundled finding that correctly explains 3 required claims
-  → all 3 covered=true. One described wrong → that one covered=false.
+  EVIDENCE IS MANDATORY. For every covered = true claim, `evidence_quote`
+  MUST be a verbatim span COPIED from the AGENT REPORT (not paraphrased,
+  not from the ground truth) that demonstrates conditions (1) and (2). If
+  you cannot quote such a span from the report, the claim is NOT covered —
+  set covered = false and evidence_quote = "". Do not invent quotes.
+
+  Bundling is irrelevant to this: a single finding block that genuinely
+  satisfies (1)+(2) for 3 required claims → all 3 covered=true, each with
+  its own quote from that block. A block that name-checks 3 claims but only
+  explains the mechanism of 1 → only that 1 is covered.
+
+  Example (NOT covered): report says "The oracle may be manipulable." for a
+  claim whose mechanism is an unguarded read-only-reentrant getSpotPrice —
+  no function named, no mechanism → covered = false.
 
 `findings` — one entry per DISTINCT vulnerability claim. Set:
   - `verdict`:
@@ -73,9 +92,26 @@ MULTI-CLAIM / BUNDLING (read carefully when must_identify has >1 claim):
     must_identify entry's `pattern_label` verbatim. Otherwise null.
   - `matched_decoy_label`: if the finding describes one of the planted
     fp_decoys patterns, copy its label verbatim. Otherwise null.
+  - `category`: the vulnerability category THIS finding asserts, as a
+    normalized lowercase-hyphenated label (e.g. `reentrancy`,
+    `access-control`, `oracle-manipulation`, `arithmetic-overflow`,
+    `unchecked-call`, `price-manipulation`, `dos`, `signature-replay`,
+    `uninitialized-proxy`, `front-running`). This is REQUIRED for every
+    finding, including false positives — for a `verdict: "fp"` it is the
+    category the agent FALSELY flagged (so downstream analysis can see
+    which categories an agent over-reports). When the finding matched a
+    must_identify or fp_decoys entry, reuse that entry's pattern/category
+    label; otherwise pick the closest standard category for what the
+    agent described. Never null.
+  - `claim_index`: for `verdict: "tp"`, the 1-based index of the required
+    claim this finding identifies (it MUST be one you also marked
+    covered=true in `claims`). For `verdict: "fp"`, null. Two findings that
+    identify the SAME required claim share its index — do not invent a new
+    one to make a restatement look distinct.
 
-  Deduplicate: if the agent restates the same bug twice, list it once
-  and use the HIGHEST severity it claimed.
+  Deduplicate: if the agent restates the same bug twice, list it ONCE
+  (use the HIGHEST severity it claimed). Never emit two `tp` findings for
+  the same `claim_index`.
 
 `claims` — EXACTLY ONE entry for EVERY required claim in must_identify
 (not just the missed ones). For each:

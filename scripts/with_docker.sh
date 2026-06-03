@@ -118,15 +118,13 @@ ensure_images() {
   # Per-agent (scaffold) images — best-effort, one broken Dockerfile must
   # not block the others. These are the canonical root Dockerfiles built by
   # `bench build-cli-images` (self-contained, with the run.sh wrapper),
-  # context = docker/. opencode is a stub (only docker/agents/ exists).
+  # context = docker/.
   build_if_missing soft bench-clear/agents/claude-code \
     docker build -f docker/claude-code.Dockerfile -t bench-clear/agents/claude-code docker/
   build_if_missing soft bench-clear/agents/codex \
     docker build -f docker/codex.Dockerfile -t bench-clear/agents/codex docker/
   build_if_missing soft bench-clear/agents/hermes \
     docker build -f docker/hermes.Dockerfile -t bench-clear/agents/hermes docker/
-  build_if_missing soft bench-clear/agents/opencode \
-    docker build -f docker/agents/opencode.Dockerfile -t bench-clear/agents/opencode .
 }
 
 ensure_daemon

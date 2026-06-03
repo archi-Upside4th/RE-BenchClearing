@@ -68,7 +68,7 @@ OpenZeppelin은 AGPL-3.0(SaaS 조항 copyleft), gate는 무라이선스(Berne �
 2. `BaseCliAgent.run()`이 `/workspace/prompt.txt`에 한 줄 지시 prepend:
    > Read /workspace/skills/SKILL.md FIRST. It contains the audit methodology you MUST follow for this task. Then proceed.
 
-3개 CLI 어댑터(`claude-code`/`codex-cli`/`opencode`)가 base에서 상속.
+3개 CLI 어댑터(`claude-code`/`codex-cli`/`hermes`)가 base에서 상속.
 
 ### CLI 에이전트 런타임 cap
 

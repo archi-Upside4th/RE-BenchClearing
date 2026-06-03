@@ -80,16 +80,6 @@ codex-cli:
   tool_restrictions:
     web: false
 
-opencode:
-  image: bench-clear/agents/opencode
-  invocation:
-    - opencode
-    - --prompt
-    - "{prompt_file}"
-  timeout_s: 1200
-  extra_env:
-    OPENROUTER_API_KEY: "${OPENROUTER_API_KEY}"
-
 # Hermes (NousResearch/hermes-agent) — cross-vendor scaffold. The model is
 # chosen with HERMES_INFERENCE_MODEL ("provider/model"); the matching
 # provider key must be present. No gateway needed: Hermes drives any

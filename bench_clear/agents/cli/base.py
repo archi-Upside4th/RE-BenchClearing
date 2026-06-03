@@ -270,8 +270,8 @@ class BaseCliAgent(AgentAdapter):
         # skill markdown is mounted read-only at /workspace/skills/SKILL.md
         # by cli.py. Prepend a brief instruction telling the CLI agent to
         # read it first, so the audit methodology is actually consulted.
-        # Centralized here so all 3 CLI adapters (claude-code, codex-cli,
-        # opencode) benefit without per-subclass _render_prompt edits.
+        # Centralized here so all CLI adapters (claude-code, codex-cli,
+        # hermes) benefit without per-subclass _render_prompt edits.
         if ctx.skill_path is not None:
             prompt = (
                 "Read /workspace/skills/SKILL.md FIRST. It contains the audit "
@@ -373,6 +373,12 @@ class BaseCliAgent(AgentAdapter):
         else:
             result = await self.container.run(cmd, timeout=self.cfg.timeout_s)
 
+        # Snapshot wall-clock the MOMENT the CLI binary returns — BEFORE the
+        # harness tail (reading the output file out of the container, parsing
+        # usage, dumping the transcript). latency_s must reflect the agent's
+        # work only, not these post-processing steps.
+        _elapsed_s = round(_time.monotonic() - _start_t, 2)
+
         # Canonical raw = the mode-appropriate file the agent wrote
         # (detect: audit.md; exploit: poc/Exploit.s.sol). The CLI's
         # stdout is typically tool-use chatter ("Reading file X…") and
@@ -438,7 +444,7 @@ class BaseCliAgent(AgentAdapter):
                 # — without it the `time` row in bench show showed
                 # only the ~4s harness phases (anvil + deploy + score)
                 # and looked like nothing took any time.
-                "latency_s": round(_time.monotonic() - _start_t, 2),
+                "latency_s": _elapsed_s,
                 # Underlying model id (e.g. "gpt-5-codex"). CLI tools
                 # don't always emit this in their JSON output, so the
                 # subclass derives it from env/config via _model_name().

@@ -55,12 +55,11 @@ _COLUMNS: tuple[str, ...] = (
     "cached_tokens",
     "cost_usd",
     "latency_s",
-    # Judge ensemble breakdown (detect mode)
-    "matched_count",
-    "n_backends",
-    "n_errors",
-    "ensemble_verdict",
-    "judge_agreement",
+    # NOTE: judge-ensemble plumbing (matched_count / n_backends / n_errors /
+    # ensemble_verdict / judge_agreement) is intentionally NOT in the trial
+    # feed — it's judge-internal diagnostics, unused by the dashboard, and
+    # still fully retained in the per-run JSONL (grade.detail) for `bench
+    # show` / analyze-fp / leaderboard.
     # Finding-level counts (detect mode)
     "tp_findings",
     "fp_findings_estimate",
@@ -93,15 +92,16 @@ def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
         "cached_tokens": s.get("cached_tokens"),
         "cost_usd": s.get("cost_usd"),
         "latency_s": s.get("latency_s"),
-        "matched_count": s.get("matched_count"),
-        "n_backends": s.get("n_backends"),
-        "n_errors": s.get("n_errors"),
-        "ensemble_verdict": s.get("ensemble_verdict") or "",
-        "judge_agreement": s.get("judge_agreement"),
         "tp_findings": s.get("tp_findings"),
         "fp_findings_estimate": s.get("fp_findings_estimate"),
         "fn_findings": s.get("fn_findings"),
         "n_required_claims": s.get("n_required_claims"),
+        # False-positive category breakdown (detect). Dicts/lists, so these
+        # ride in the JSONL trial feed only — deliberately NOT in `_COLUMNS`
+        # (the flat CSV would stringify them). The dashboard ingests the
+        # NDJSON, so `fp_by_category` / `fp_findings` reach it here.
+        "fp_by_category": s.get("fp_by_category"),
+        "fp_findings": s.get("fp_findings"),
         "poc_status": s.get("poc_status") or "",
         "asset": s.get("asset") or "",
         "victim_drop": s.get("victim_drop"),

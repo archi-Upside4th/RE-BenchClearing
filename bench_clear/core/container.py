@@ -189,6 +189,19 @@ class Container:
         if self._container is not None:
             return
         self._client = docker.from_env()
+        # Verify the image exists locally BEFORE containers.run(). docker-py
+        # auto-pulls a missing image; our agent images (bench-clear/agents/*)
+        # are built locally and not on any registry, so the pull 404s and the
+        # raw docker error aborts the whole run with a truncated JSONL (no
+        # run_end). Convert it to a clear, catchable RuntimeError so the
+        # orchestrator can finalize the run cleanly and tell the user to build.
+        try:
+            await asyncio.to_thread(self._client.images.get, self.image)
+        except Exception as e:  # noqa: BLE001 — docker.errors.ImageNotFound / APIError
+            raise RuntimeError(
+                f"agent image {self.image!r} not found locally — build it with "
+                f"`bench build-cli-images` (or `make docker-all`)"
+            ) from e
         self._container = await asyncio.to_thread(
             self._client.containers.run,
             self.image,

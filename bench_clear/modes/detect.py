@@ -407,7 +407,7 @@ class RecallJudge(Grader):
         )
 
     def _single_vote(
-        self, backend: JudgeBackend, prompt: str
+        self, backend: JudgeBackend, prompt: str, *, agent_report: str = ""
     ) -> tuple[bool, str, str, str, dict[str, object]]:
         """Returns (matched, rationale, backend_label, verdict, extras).
 
@@ -460,6 +460,10 @@ class RecallJudge(Grader):
         claims_explicit: bool = False
         missed_indices: list[int] = []
         missed_indexed_ok: bool = False
+        # Per-claim evidence quotes (L2 grounding): claim_index → the verbatim
+        # span the judge copied from the agent report to justify covered=true.
+        # Used after parsing to verify the quote actually occurs in the report.
+        claims_quotes: dict[int, str] = {}
         # Raw judge `findings[]` entries — needed by the severity-score
         # grader downstream of this call. Filled inside the try-block when
         # the judge returns the new prompt's per-finding fields.
@@ -479,25 +483,39 @@ class RecallJudge(Grader):
                 raw = backend.complete(prompt)
                 judge_cache.put(prompt, model_for_cache, raw)
             parsed = json.loads(raw)
+            # The judge no longer votes a match/FP/miss verdict — the grader
+            # DERIVES the classification from `claims` (coverage) + `findings`
+            # (tp/fp). We still accept a legacy `verdict`/`matched` field from
+            # old prompts / cached responses and fold it into a synthesized
+            # coverage signal in grade(). `verdict` here is an INTERNAL status:
+            #   "legacy_match" / "legacy_miss"  → legacy coverage hint
+            #   "ok"                            → structured response, derive
+            #   "error"                         → infra failure (parse/HTTP)
             v = parsed.get("verdict")
-            if v in ("match", "FP", "miss"):
-                verdict = v
-                matched = verdict == "match"
-            elif v == "over_credit":
-                # Migration aid — judges that haven't picked up the new
-                # prompt yet still get classified correctly.
-                verdict = "FP"
-                matched = False
+            if v in ("match", "miss", "FP") or v == "over_credit":
+                # Legacy LLM verdict. match → full coverage hint; anything
+                # else (miss/FP/over_credit) → no coverage hint.
+                matched = v == "match"
+                verdict = "legacy_match" if matched else "legacy_miss"
             elif "matched" in parsed:
                 # Legacy boolean-only response.
                 matched = bool(parsed["matched"])
-                verdict = "match" if matched else "miss"
+                verdict = "legacy_match" if matched else "legacy_miss"
             else:
-                # No recognised field at all — treat as a parse error so we
-                # don't silently bias the ensemble toward "miss".
-                verdict = "error"
+                # Structured (claims/findings) response — no legacy verdict.
+                # Resolved to "ok" or "error" after parsing below.
+                verdict = "ok"
                 matched = False
             rationale = str(parsed.get("rationale", ""))
+            def _coerce_idx(v: object) -> int | None:
+                if isinstance(v, bool):  # bool is an int subclass — reject
+                    return None
+                if isinstance(v, int):
+                    return v
+                if isinstance(v, str) and v.strip().isdigit():
+                    return int(v.strip())
+                return None
+
             # Per-finding enumeration (new in the extended prompt). Skip
             # silently if the judge returned no `findings` field — the
             # caller will treat the absence as "this judge didn't report".
@@ -530,15 +548,17 @@ class RecallJudge(Grader):
                         "ai_severity": f.get("ai_severity"),
                         "matched_claim_label": f.get("matched_claim_label"),
                         "matched_decoy_label": f.get("matched_decoy_label"),
+                        # Normalized vulnerability category this finding
+                        # asserts (new in the extended prompt). For an `fp`
+                        # this is the category the agent falsely flagged, so
+                        # downstream analysis can break FPs down by category.
+                        # None when the judge omitted it (legacy prompt).
+                        "category": (str(f.get("category") or "").strip() or None),
+                        # 1-based required-claim index this tp finding maps to
+                        # (None for fp / legacy). Used for TP dedup + the
+                        # findings↔claims cross-check below.
+                        "claim_index": _coerce_idx(f.get("claim_index")),
                     })
-            def _coerce_idx(v: object) -> int | None:
-                if isinstance(v, bool):  # bool is an int subclass — reject
-                    return None
-                if isinstance(v, int):
-                    return v
-                if isinstance(v, str) and v.strip().isdigit():
-                    return int(v.strip())
-                return None
 
             # Preferred: explicit per-claim `claims` array. One entry per
             # required claim with covered=true/false. `claims_explicit` is
@@ -560,6 +580,9 @@ class RecallJudge(Grader):
                     covered = bool(c.get("covered"))
                     if covered:
                         claims_covered.append(idx)
+                        q = str(c.get("evidence_quote") or "").strip()
+                        if q:
+                            claims_quotes[idx] = q
                     else:
                         fn_count += 1
                         title = str(c.get("title", "")).strip()
@@ -585,18 +608,116 @@ class RecallJudge(Grader):
                             missed_indexed_ok = False
                         else:
                             missed_indices.append(idx)
-            # Detect rate-limit / network / missing-key responses that legacy
+
+            # --- L2 deterministic reconciliation -------------------------
+            # Don't take the judge's word for coverage/counts; reconcile them
+            # against the evidence quote and the findings↔claims linkage.
+            def _norm(s: object) -> str:
+                return re.sub(r"\s+", " ", str(s or "")).strip().lower()
+
+            report_norm = _norm(agent_report)
+
+            # (a) Evidence grounding. A covered claim must quote a verbatim
+            # span that actually occurs in the agent report. We only enforce
+            # this on quote-aware judges (those that supplied ≥1 quote for a
+            # covered claim) so legacy/no-quote backends aren't punished for a
+            # field they never emit. An unverifiable covered claim is demoted
+            # to a miss — this kills fabricated / hallucinated coverage and
+            # vague "gestured-at" credit.
+            if claims_explicit and report_norm and claims_quotes:
+                report_tokens = set(re.findall(r"[a-z0-9_]+", report_norm))
+
+                def _grounded(q: str) -> bool:
+                    # A covered claim's quote is grounded if it occurs VERBATIM
+                    # in the report, OR — to allow a faithful PARAPHRASE (weaker
+                    # judges summarize the mechanism instead of copy-pasting) —
+                    # if a strong majority of its significant tokens (function
+                    # names / identifiers) appear in the report. A fabricated
+                    # quote that invents terms absent from the report fails both
+                    # and is demoted. This is anti-hallucination grounding that
+                    # does NOT punish paraphrase (an exact-substring-only check
+                    # rewarded copy-paste and demoted correct paraphrased
+                    # coverage, flipping true positives to misses).
+                    if len(q) >= 12 and q in report_norm:
+                        return True
+                    toks = [t for t in re.findall(r"[a-z0-9_]+", q) if len(t) >= 4]
+                    if len(toks) < 3:
+                        return False  # too little signal to corroborate
+                    hits = sum(1 for t in toks if t in report_tokens)
+                    return hits / len(toks) >= 0.6
+
+                verified = [
+                    i for i in claims_covered if _grounded(_norm(claims_quotes.get(i, "")))
+                ]
+                demoted = [i for i in claims_covered if i not in verified]
+                if demoted:
+                    claims_covered = verified
+                    findings_fn = (findings_fn or 0) + len(demoted)
+
+            # (b) TP dedup + findings↔claims cross-check. Recompute the TP
+            # count deterministically rather than trusting the judge's tally:
+            #   - tp findings carrying a claim_index count ONCE per distinct
+            #     index (kills duplicate-restatement inflation), and only when
+            #     that index is actually in the verified covered set (a tp
+            #     finding for an uncovered claim is an internal contradiction);
+            #   - tp findings without an index fall back to dedup by title.
+            # Only runs when the judge returned a findings array with indices;
+            # otherwise the original count stands (back-compat).
+            if findings_for_severity:
+                covered_set = set(claims_covered)
+                tp_indices: set[int] = set()
+                tp_untitled: set[str] = set()
+                fp_keys: set[tuple[str, str]] = set()
+                indexed_any = False
+                for f in findings_for_severity:
+                    fv = str(f.get("verdict", "")).lower()
+                    ci = f.get("claim_index")
+                    if fv == "tp":
+                        if isinstance(ci, int):
+                            indexed_any = True
+                            # cross-check: credit only verified-covered claims
+                            if not claims_explicit or ci in covered_set:
+                                tp_indices.add(ci)
+                        else:
+                            tp_untitled.add(_norm(f.get("title")))
+                    elif fv == "fp":
+                        fp_keys.add((_norm(f.get("category")), _norm(f.get("title"))))
+                tp_untitled.discard("")
+                if indexed_any:
+                    findings_tp = len(tp_indices) + len(tp_untitled)
+                if fp_keys or findings_fp == 0:
+                    findings_fp = len(fp_keys)
+
+            # Resolve a structured "ok" response with NO usable signal at all
+            # (no claims, no findings, no legacy missed array) to an error —
+            # we can neither score coverage nor classify it, so it must not
+            # count as a real vote.
+            if verdict == "ok" and not (
+                claims_explicit or findings_for_severity or missed_indexed_ok
+            ):
+                verdict = "error"
+
+            # Detect rate-limit / network / missing-key responses that
             # backends signal in the rationale rather than via an exception.
             if (
-                verdict == "miss"
+                verdict in ("legacy_miss", "legacy_match", "ok")
                 and rationale
                 and any(
                     tok in rationale.lower()
                     for tok in (
-                        "http 429",
+                        # Any HTTP 4xx/5xx the backends surface as
+                        # `http <code>: ...` is infrastructure, not a real
+                        # "miss" vote — exclude it from the score denominator.
+                        # Previously only 429/5xx were caught, so a 400/401/403
+                        # (e.g. "API key not valid") leaked through as a counted
+                        # miss and poisoned the ensemble.
+                        "http 4",
                         "http 5",
                         "rate-limit",
                         "rate_limit",
+                        "api key not valid",
+                        "invalid api key",
+                        "invalid_argument",
                         "no anthropic_api_key",
                         "no openai_api_key",
                         "no gemini_api_key",
@@ -715,7 +836,7 @@ class RecallJudge(Grader):
             votes_matched = 0
             rationales: list[str] = []
             for _ in range(self._legacy_n_votes):
-                m, why, _, _, _ = self._single_vote(backend, prompt)
+                m, why, _, _, _ = self._single_vote(backend, prompt, agent_report=output.raw)
                 votes_matched += 1 if m else 0
                 rationales.append(why)
             matched = votes_matched > self._legacy_n_votes // 2
@@ -739,8 +860,19 @@ class RecallJudge(Grader):
         # - FP wins only on a strict majority (>n_active/2); otherwise the
         #   split is "ambiguous", not a false alarm.
         per_backend: list[dict[str, object]] = []
-        matched_count = 0
+        # verdict_counts / matched_count are DERIVED post-loop from each
+        # judge's structured coverage + findings (the judge no longer votes a
+        # match/FP/miss). Only the error tally is counted live, since errors
+        # are excluded from the denominator.
         verdict_counts = {"match": 0, "FP": 0, "miss": 0, "error": 0}
+        n_error_judges = 0
+        # Per active judge: {entry, covered:set[int], jfp:int} — the record the
+        # post-loop derivation uses to classify each judge and the ensemble.
+        judge_recs: list[dict[str, object]] = []
+        # Negative-sample per-judge "clean" votes (True iff the judge saw no
+        # false-positive findings — i.e. it agrees the agent correctly reported
+        # nothing). Only populated when n_claims == 0.
+        neg_clean_votes: list[bool] = []
         # Per-judge per-finding counts. We collect the active (non-error)
         # judges' tp/fp counts separately so the ensemble-level estimate
         # uses the median (more stable than mean against a single chatty
@@ -748,6 +880,11 @@ class RecallJudge(Grader):
         per_judge_tp: list[int] = []
         per_judge_fp: list[int] = []
         per_judge_fn: list[int] = []
+        # Per-judge FALSE-POSITIVE finding records (verdict == "fp"), each
+        # carrying its asserted `category`. One inner list per active judge
+        # that returned a findings array; used after the loop to surface a
+        # category breakdown of the agent's false positives.
+        per_judge_fp_findings: list[list[dict[str, object]]] = []
         # Per-backend score for the canonical ensemble score. When a judge
         # returned a `missed` array (the post-FN-update prompt), this is
         # that judge's PER-CLAIM RECALL: (n_claims - n_missed) / n_claims.
@@ -759,7 +896,6 @@ class RecallJudge(Grader):
         # to the binary match vote (1.0 / 0.0) so the ensemble mean reduces
         # to the historical `matched_count / n_active`.
         n_claims = len(v.must_identify) if (v and v.must_identify) else 0
-        per_backend_score: list[float] = []
         # Per-claim majority inputs: each active judge that returned a
         # fully-indexed `missed` array contributes its set of missed claim
         # indices. After the loop, for each required claim we count how
@@ -786,7 +922,9 @@ class RecallJudge(Grader):
             model_id = getattr(backend, "model_id", None) or getattr(backend, "name", type(backend).__name__)
             if self.dashboard is not None:
                 self.dashboard.update_judge(str(model_id), "running")
-            m, why, name, verdict, extras = self._single_vote(backend, prompt)
+            m, why, name, verdict, extras = self._single_vote(
+                backend, prompt, agent_report=output.raw
+            )
             if self.dashboard is not None:
                 self.dashboard.update_judge(
                     str(model_id), "error" if verdict == "error" else "done"
@@ -809,6 +947,12 @@ class RecallJudge(Grader):
                 entry["finding_titles"] = extras["finding_titles"]
             if "missed_titles" in extras:
                 entry["missed_titles"] = extras["missed_titles"]
+            # Raw per-finding records (verdict + category + ai_severity +
+            # matched labels). Carried onto the per-backend entry so the
+            # JSONL preserves WHICH category each finding — especially each
+            # false positive — was, not just the tp/fp counts.
+            if "severity_findings" in extras:
+                entry["findings"] = extras["severity_findings"]
             # Per-judge audit fields. Carry the requested model id alongside
             # served / token counts so the audit at show-time can compare
             # them without parsing the `backend` label string. Only included
@@ -830,115 +974,141 @@ class RecallJudge(Grader):
                     per_backend_severity.append(sev_result)
                     entry["severity_score"] = sev_result.to_dict()
             per_backend.append(entry)
-            matched_count += 1 if m else 0
-            verdict_counts[verdict] = verdict_counts.get(verdict, 0) + 1
-            if verdict != "error":
-                tpf = extras.get("tp_findings")
-                fpf = extras.get("fp_findings")
-                fnf = extras.get("fn_findings")
-                if isinstance(tpf, int):
-                    per_judge_tp.append(tpf)
-                if isinstance(fpf, int):
-                    per_judge_fp.append(fpf)
-                if isinstance(fnf, int):
-                    per_judge_fn.append(fnf)
-                # Per-backend score for the mean-recall fallback. Prefer
-                # per-claim recall from this judge's `missed` count; fall
-                # back to the binary match vote when the judge didn't return
-                # `missed` (legacy / stub) or there are no enumerated claims
-                # (negative samples). Clamp to [0, 1].
-                if isinstance(fnf, int) and n_claims > 0:
-                    recall = (n_claims - fnf) / n_claims
-                    per_backend_score.append(max(0.0, min(1.0, recall)))
-                else:
-                    per_backend_score.append(1.0 if m else 0.0)
-                # Collect per-claim provider data → a missed-set per judge.
-                # Preferred: explicit `claims_covered` booleans — missed =
-                # every required claim NOT marked covered (conservative, so a
-                # claim the judge forgot is counted missed, not credited).
-                # Fallback: legacy indexed `missed`. Indices outside
-                # 1..n_claims are dropped (judge hallucination guard).
-                def _clean(idxs: object) -> set[int]:
-                    lst = idxs if isinstance(idxs, list) else []
-                    return {
-                        int(i) for i in lst
-                        if isinstance(i, int) and not isinstance(i, bool)
-                        and 1 <= int(i) <= n_claims
-                    }
+            if verdict == "error":
+                n_error_judges += 1
+                continue
 
-                if extras.get("claims_explicit") and n_claims > 0:
-                    covered = _clean(extras.get("claims_covered"))
-                    missed_set = set(range(1, n_claims + 1)) - covered
-                    provider_missed_sets.append(missed_set)
-                elif extras.get("missed_indexed_ok") and n_claims > 0:
-                    provider_missed_sets.append(_clean(extras.get("missed_indices")))
+            # --- active judge: collect structured signals ---
+            tpf = extras.get("tp_findings")
+            fpf = extras.get("fp_findings")
+            fnf = extras.get("fn_findings")
+            if isinstance(tpf, int):
+                # Safety net: a TP count can never exceed the number of
+                # required claims (the per-finding dedup in _single_vote
+                # already enforces this when claim_index is present).
+                per_judge_tp.append(min(tpf, n_claims) if n_claims > 0 else tpf)
+            if isinstance(fpf, int):
+                per_judge_fp.append(fpf)
+            if isinstance(fnf, int):
+                per_judge_fn.append(fnf)
+            # Stash this judge's FP finding records (with category) for the
+            # post-loop category breakdown.
+            sevf = extras.get("severity_findings")
+            if isinstance(sevf, list):
+                per_judge_fp_findings.append(
+                    [
+                        f
+                        for f in sevf
+                        if isinstance(f, dict)
+                        and str(f.get("verdict", "")).lower() == "fp"
+                    ]
+                )
+
+            def _clean(idxs: object) -> set[int]:
+                lst = idxs if isinstance(idxs, list) else []
+                return {
+                    int(i) for i in lst
+                    if isinstance(i, int) and not isinstance(i, bool)
+                    and 1 <= int(i) <= n_claims
+                }
+
+            # This judge's covered-claim set. Preferred: explicit
+            # `claims_covered` (post-L2-verification). Fallback: legacy indexed
+            # `missed`. Last resort: a legacy match/miss hint → full / no
+            # coverage. EVERY active judge becomes a per-claim provider, so the
+            # majority vote always sees the full panel (no separate match-vote
+            # path).
+            if extras.get("claims_explicit") and n_claims > 0:
+                covered = _clean(extras.get("claims_covered"))
+            elif extras.get("missed_indexed_ok") and n_claims > 0:
+                covered = set(range(1, n_claims + 1)) - _clean(extras.get("missed_indices"))
+            elif n_claims > 0:
+                covered = set(range(1, n_claims + 1)) if verdict == "legacy_match" else set()
+            else:
+                covered = set()  # negative sample — no required claims
+            if n_claims > 0:
+                provider_missed_sets.append(set(range(1, n_claims + 1)) - covered)
+
+            jfp = fpf if isinstance(fpf, int) else 0
+            # Negative samples: this judge clears the agent iff it saw no FP
+            # findings (legacy match hint counts as clean; legacy miss doesn't).
+            if n_claims == 0:
+                neg_clean_votes.append(
+                    jfp == 0 if isinstance(fpf, int) else verdict == "legacy_match"
+                )
+            judge_recs.append({"entry": entry, "covered": covered, "jfp": jfp})
         n_backends = len(self.backends)
-        n_active = n_backends - verdict_counts["error"]
+        n_active = n_backends - n_error_judges
+        verdict_counts["error"] = n_error_judges
 
-        # Canonical score.
-        #
-        # Preferred: PER-CLAIM MAJORITY VOTE. For each required claim, count
-        # how many "provider" judges (those that returned a fully-indexed
-        # `missed` array) left it covered; credit the claim iff a strict
-        # majority of providers covered it. score = credited / n_claims.
-        # This is robust to a single lenient or harsh judge — one outlier
-        # can't move a claim that the majority agrees on — and mirrors the
-        # majority philosophy already used for the overall verdict.
-        #
-        # Fallback (no provider judges, e.g. binary-only / legacy backends):
-        # mean of per-backend scores over active judges, which reduces to
-        # the historical `matched_count / n_active`.
+        # Ensemble TP/FP/FN = MEAN of the per-judge counts (averaged over the
+        # active judges that returned a findings array). Fractional by design —
+        # e.g. judges reporting 3 and 0 FPs average to 1.5 — so every judge is
+        # weighted equally. None when no judge returned a findings array. (Note:
+        # the 0–1 score is unaffected; it comes from per-claim coverage majority,
+        # not from these counts. These feed the dashboard's precision/recall/F1.)
+        def _mean(xs: list[int]) -> float | None:
+            return round(sum(xs) / len(xs), 4) if xs else None
+
+        ensemble_tp = _mean(per_judge_tp)
+        ensemble_fp = _mean(per_judge_fp)
+        ensemble_fn = _mean(per_judge_fn)
+
+        # ----- Canonical score -----
+        # Positives: PER-CLAIM MAJORITY VOTE. For each required claim, credit
+        # it iff a strict majority of the (full) provider panel covered it.
+        # score = credited / n_claims. Robust to a single lenient/harsh judge.
+        # Negatives (no required claims): the agent is correct iff it raised no
+        # false alarm — score = fraction of active judges that saw no FP.
         per_claim_credited: int | None = None
-        if provider_missed_sets and n_claims > 0:
+        per_claim_cover_votes: dict[int, int] = {}
+        if n_active == 0:
+            score = 0.0
+        elif n_claims > 0:
             n_providers = len(provider_missed_sets)
             credited = 0
-            per_claim_cover_votes: dict[int, int] = {}
             for i in range(1, n_claims + 1):
-                covered_votes = sum(
-                    1 for s in provider_missed_sets if i not in s
-                )
+                covered_votes = sum(1 for s in provider_missed_sets if i not in s)
                 per_claim_cover_votes[i] = covered_votes
-                if covered_votes * 2 > n_providers:  # strict majority covered
+                if n_providers > 0 and covered_votes * 2 > n_providers:
                     credited += 1
             per_claim_credited = credited
             score = credited / n_claims
-        elif n_active == 0:
-            score = 0.0
-        else:
-            score = sum(per_backend_score) / n_active
+        else:  # negative sample
+            score = (
+                sum(1 for c in neg_clean_votes if c) / len(neg_clean_votes)
+                if neg_clean_votes
+                else 0.0
+            )
 
-        # Ensemble verdict by plurality over active votes, tie-break
-        # FP > miss > match. FP requires a strict majority; otherwise a
-        # 1/1/1 split is "ambiguous", not a false alarm.
-        active_counts = {
-            "match": verdict_counts["match"],
-            "FP": verdict_counts["FP"],
-            "miss": verdict_counts["miss"],
-        }
+        # ----- Derived classification (no LLM match/FP/miss vote) -----
+        # The match/FP/miss labels are DERIVED from coverage + findings so the
+        # confusion matrix / FP analysis keep working without asking the judge
+        # to vote. "FP" = the agent raised a false alarm (covered nothing yet
+        # reported findings); "miss" = it found nothing relevant.
+        if n_claims > 0:
+            # ensemble_fp is now a MEAN; treat "the agent raised a false alarm"
+            # as the average rounding to >= 1 FP, so a lone stray FP from one of
+            # three judges doesn't flip a clean miss into an FP.
+            has_fp = (ensemble_fp or 0) >= 0.5
+        else:
+            has_fp = bool(neg_clean_votes) and not all(neg_clean_votes)
+
         if n_active == 0:
             ensemble_verdict = "error"
+        elif score >= 0.999:
+            ensemble_verdict = "match"
+        elif score <= 0.0:
+            ensemble_verdict = "FP" if has_fp else "miss"
         else:
-            ensemble_verdict = max(
-                ("match", "FP", "miss"),
-                key=lambda k: (
-                    active_counts[k],
-                    {"FP": 2, "miss": 1, "match": 0}[k],
-                ),
-            )
-            # Promote FP only if it is a strict majority of active votes.
-            if ensemble_verdict == "FP" and active_counts["FP"] * 2 <= n_active:
-                ensemble_verdict = "ambiguous"
-
+            ensemble_verdict = "ambiguous"  # partial coverage
         fp = ensemble_verdict == "FP"
 
-        # Label derives from `score` so multi-claim partial coverage reads
-        # as `partial` (binary-only backends still reduce to the match
-        # ratio). A strict-majority FP overrides to `fail` — confidently
-        # naming a different bug is a failure even if a real claim was hit.
-        if ensemble_verdict == "error":  # all judges crashed; not the agent's fault
+        # Label from score ONLY. A confident false alarm already shows up as
+        # low coverage; we no longer hard-fail on FP (precision is tracked
+        # separately via finding_fp_estimate / fp_by_category).
+        if n_active == 0:
             label = "error"
-        elif fp:
-            label = "fail"  # explicit false alarm — never partial credit
         elif score >= 0.999:
             label = "pass"
         elif score > 0.0:
@@ -946,30 +1116,31 @@ class RecallJudge(Grader):
         else:
             label = "fail"
 
-        # Judge agreement: max verdict share among active votes (a
-        # lightweight kappa surrogate; fuller stats live in
-        # bench_clear.analysis.consistency).
+        # ----- Per-judge verdicts + tallies (derived, for analysis/display) --
+        # Classify each active judge the same way as the ensemble, from ITS
+        # coverage + FP signal, so verdict_counts / matched_count /
+        # judge_agreement / per_backend[].verdict keep their shape.
+        def _judge_verdict(covered: set[int], jfp: int) -> str:
+            frac = (len(covered) / n_claims) if n_claims > 0 else (1.0 if jfp == 0 else 0.0)
+            if frac >= 0.999:
+                return "match"
+            if frac <= 0.0:
+                return "FP" if jfp > 0 else "miss"
+            return "match"  # partial coverage still identified a real bug
+        for rec in judge_recs:
+            jv = _judge_verdict(rec["covered"], rec["jfp"])  # type: ignore[arg-type]
+            verdict_counts[jv] += 1
+            rec["entry"]["verdict"] = jv  # type: ignore[index]
+            rec["entry"]["matched"] = jv == "match"  # type: ignore[index]
+        matched_count = verdict_counts["match"]
+
         if n_active > 0:
-            judge_agreement = max(active_counts.values()) / n_active
+            judge_agreement = (
+                max(verdict_counts["match"], verdict_counts["FP"], verdict_counts["miss"])
+                / n_active
+            )
         else:
             judge_agreement = 0.0
-
-        # Per-finding aggregation across active judges. Median is more
-        # stable than mean against a single chatty outlier judge that
-        # over-enumerates spurious findings. None when no active judge
-        # returned a `findings` array (legacy / stub backends).
-        def _median_int(xs: list[int]) -> int | None:
-            if not xs:
-                return None
-            s = sorted(xs)
-            mid = len(s) // 2
-            if len(s) % 2 == 1:
-                return s[mid]
-            return (s[mid - 1] + s[mid]) // 2  # integer median, floor
-
-        ensemble_tp = _median_int(per_judge_tp)
-        ensemble_fp = _median_int(per_judge_fp)
-        ensemble_fn = _median_int(per_judge_fn)
 
         detail: dict[str, object] = {
             "matched_count": matched_count,
@@ -1007,6 +1178,30 @@ class RecallJudge(Grader):
             detail["finding_fp_estimate"] = ensemble_fp
         if ensemble_fn is not None:
             detail["finding_fn_estimate"] = ensemble_fn
+        # False-positive category breakdown. Pick the representative active
+        # judge whose FP count is closest to the ensemble median (ties → the
+        # first), and surface its FP findings + a category rollup. Using one
+        # judge's records (rather than merging across the ensemble) keeps the
+        # per-finding list coherent and makes `fp_by_category` sum to roughly
+        # `finding_fp_estimate`. Only emitted when at least one judge returned
+        # a findings array — absent for legacy/stub backends.
+        if per_judge_fp_findings:
+            from collections import Counter as _Counter
+
+            target = ensemble_fp if ensemble_fp is not None else 0
+            rep = min(per_judge_fp_findings, key=lambda recs: abs(len(recs) - target))
+            detail["fp_findings"] = [
+                {
+                    "title": r.get("title"),
+                    "category": r.get("category"),
+                    "ai_severity": r.get("ai_severity"),
+                    "matched_decoy_label": r.get("matched_decoy_label"),
+                }
+                for r in rep
+            ]
+            detail["fp_by_category"] = dict(
+                _Counter((r.get("category") or "uncategorized") for r in rep)
+            )
         # Severity calibration ensemble. Only populated when the manifest
         # carries severity on must_identify AND at least one judge produced
         # scorable findings. Per-judge sums/avgs are surfaced for variance

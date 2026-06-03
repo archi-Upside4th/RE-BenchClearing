@@ -1,0 +1,24 @@
+# Curated model presets for the `claude-code` CLI agent.
+#
+# claude-code reads its model from ANTHROPIC_MODEL. Empty → Claude Code's own
+# default for your subscription tier (usually Sonnet). Auth is either
+# ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (OAuth wins if both are set), so
+# `requires_key` lists both — the picker warns only if NEITHER is present.
+#
+# `bench run --agent claude-code` shows this as a menu when ANTHROPIC_MODEL is
+# unset and you're on a TTY. Pick the first entry to keep the vendor default
+# (leaves ANTHROPIC_MODEL unset). Add/change models by editing this file only —
+# no code change needed.
+presets:
+  - label: "Claude Code default (subscription tier)"
+    model: ""
+    requires_key: [ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN]
+  - label: "Claude Opus 4.7"
+    model: claude-opus-4-7-latest
+    requires_key: [ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN]
+  - label: "Claude Sonnet 4.6"
+    model: claude-sonnet-4-6
+    requires_key: [ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN]
+  - label: "Claude Haiku 4.5  (cheaper / faster)"
+    model: claude-haiku-4-5
+    requires_key: [ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN]
