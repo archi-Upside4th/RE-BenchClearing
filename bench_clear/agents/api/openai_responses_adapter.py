@@ -92,7 +92,7 @@ class OpenAIResponsesDetectAgent(BaseDetectApiAgent):
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("OPENAI_API_KEY")
         if not api_key:
-            return ApiCallResult(text="(no OPENAI_API_KEY set — dry run)")
+            return ApiCallResult(text="(no OPENAI_API_KEY set — dry run)", infra_error=True)
 
         model = os.getenv("BENCH_CLEAR_OPENAI_MODEL", self.model_id)
         headers = {
@@ -109,9 +109,7 @@ class OpenAIResponsesDetectAgent(BaseDetectApiAgent):
             # `max_completion_tokens` like chat-completions). 128k is
             # gpt-5-codex's max output cap; override via env if you run
             # a smaller-output variant or want cost control.
-            "max_output_tokens": int(
-                os.getenv("BENCH_CLEAR_OPENAI_MAX_TOKENS", "128000")
-            ),
+            "max_output_tokens": int(os.getenv("BENCH_CLEAR_OPENAI_MAX_TOKENS", "128000")),
         }
         # Responses API takes reasoning effort nested under `reasoning.effort`
         # (not top-level). Pass through whatever the user set; the API rejects
@@ -136,7 +134,9 @@ class OpenAIResponsesDetectAgent(BaseDetectApiAgent):
             except httpx.RequestError as e:
                 if attempt == max_retries - 1:
                     return ApiCallResult(
-                        text=f"(network error: {e!r})", effective_model=model
+                        text=f"(network error: {e!r})",
+                        effective_model=model,
+                        infra_error=True,
                     )
                 await asyncio.sleep(2**attempt + random.random())
                 continue
@@ -150,6 +150,7 @@ class OpenAIResponsesDetectAgent(BaseDetectApiAgent):
                     text=f"(API {r.status_code}: {r.text[:400]})",
                     latency_s=elapsed,
                     effective_model=model,
+                    infra_error=True,
                 )
 
             data = r.json()
@@ -161,6 +162,7 @@ class OpenAIResponsesDetectAgent(BaseDetectApiAgent):
                     text=f"(API soft error: {str(soft_err)[:400]})",
                     latency_s=elapsed,
                     effective_model=model,
+                    infra_error=True,
                 )
 
             text = self._extract_text(data)
@@ -183,7 +185,9 @@ class OpenAIResponsesDetectAgent(BaseDetectApiAgent):
             )
 
         return ApiCallResult(
-            text="(rate-limited; retries exhausted)", effective_model=model
+            text="(rate-limited; retries exhausted)",
+            effective_model=model,
+            infra_error=True,
         )
 
     @staticmethod

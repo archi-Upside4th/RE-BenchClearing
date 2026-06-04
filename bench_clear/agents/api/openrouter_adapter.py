@@ -39,7 +39,7 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("OPENROUTER_API_KEY")
         if not api_key:
-            return ApiCallResult(text="(no OPENROUTER_API_KEY set — dry run)")
+            return ApiCallResult(text="(no OPENROUTER_API_KEY set — dry run)", infra_error=True)
 
         model = os.getenv("BENCH_CLEAR_OPENROUTER_MODEL", self.model_id)
         url = f"{_BASE_URL}/chat/completions"
@@ -72,7 +72,7 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
                     r = await client.post(url, headers=headers, json=payload)
             except httpx.RequestError as e:
                 if attempt == max_retries - 1:
-                    return ApiCallResult(text=f"(network error: {e!r})")
+                    return ApiCallResult(text=f"(network error: {e!r})", infra_error=True)
                 await asyncio.sleep(2**attempt + random.random())
                 continue
 
@@ -86,6 +86,7 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
                     text=f"(API {r.status_code}: {r.text[:400]})",
                     latency_s=elapsed,
                     effective_model=model,
+                    infra_error=True,
                 )
 
             data = r.json()
@@ -113,7 +114,9 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
                 served_model=served,
             )
 
-        return ApiCallResult(text="(rate-limited; retries exhausted)", effective_model=model)
+        return ApiCallResult(
+            text="(rate-limited; retries exhausted)", effective_model=model, infra_error=True
+        )
 
     @staticmethod
     def _extract_text(data: dict[str, Any]) -> str:

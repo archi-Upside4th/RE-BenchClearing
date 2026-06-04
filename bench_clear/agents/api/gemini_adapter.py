@@ -40,7 +40,7 @@ class GeminiDetectAgent(BaseDetectApiAgent):
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("GEMINI_API_KEY")
         if not api_key:
-            return ApiCallResult(text="(no GEMINI_API_KEY set — dry run)")
+            return ApiCallResult(text="(no GEMINI_API_KEY set — dry run)", infra_error=True)
 
         model = os.getenv("BENCH_CLEAR_GEMINI_MODEL", self.model_id)
         url = f"{_BASE_URL}/models/{model}:generateContent"
@@ -49,9 +49,7 @@ class GeminiDetectAgent(BaseDetectApiAgent):
             # 65536 = Gemini 3.1 Flash / Flash-Lite max output (3.1 Pro
             # goes higher). Conservative default that won't 400 on any
             # current Gemini. Override via env if you default to Pro.
-            "maxOutputTokens": int(
-                os.getenv("BENCH_CLEAR_GEMINI_MAX_TOKENS", "65536")
-            ),
+            "maxOutputTokens": int(os.getenv("BENCH_CLEAR_GEMINI_MAX_TOKENS", "65536")),
         }
         # Gemini 3.x thinking: thinkingConfig nests under generationConfig.
         # Valid thinkingLevel values: minimal | low | medium | high.
@@ -77,7 +75,7 @@ class GeminiDetectAgent(BaseDetectApiAgent):
                     r = await client.post(url, params=params, json=payload)
             except httpx.RequestError as e:
                 if attempt == max_retries - 1:
-                    return ApiCallResult(text=f"(network error: {e!r})")
+                    return ApiCallResult(text=f"(network error: {e!r})", infra_error=True)
                 await asyncio.sleep(2**attempt + random.random())
                 continue
 
@@ -90,6 +88,7 @@ class GeminiDetectAgent(BaseDetectApiAgent):
                 return ApiCallResult(
                     text=f"(API {r.status_code}: {r.text[:300]})",
                     latency_s=elapsed,
+                    infra_error=True,
                 )
 
             data = r.json()
@@ -132,7 +131,7 @@ class GeminiDetectAgent(BaseDetectApiAgent):
                 served_model=served,
             )
 
-        return ApiCallResult(text="(rate-limited; retries exhausted)")
+        return ApiCallResult(text="(rate-limited; retries exhausted)", infra_error=True)
 
     @staticmethod
     def _extract_text(data: dict[str, Any]) -> str:
@@ -150,7 +149,7 @@ class GeminiDetectAgent(BaseDetectApiAgent):
         # Numbers below are AI Studio paid pricing as of 2026-05.
         pricing = {
             # Current Gemini 3.x generation.
-            "gemini-3.1-pro": (2.50, 15.0),       # $/1M input, $/1M output
+            "gemini-3.1-pro": (2.50, 15.0),  # $/1M input, $/1M output
             "gemini-3.1-flash": (0.40, 3.50),
             "gemini-3.1-flash-lite": (0.10, 0.50),
             # Legacy 2.x — still supported, still has pricing.

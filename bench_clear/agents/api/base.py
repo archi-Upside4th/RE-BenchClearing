@@ -81,6 +81,13 @@ class ApiCallResult:
     # `effective_model` (what we requested); a mismatch flags a silent
     # vendor reroute (audit check C10). None if the vendor omits it.
     served_model: str | None = None
+    # True when `text` is NOT a model answer but an infrastructure failure
+    # surfaced as text: missing/invalid API key, auth/HTTP error, network
+    # error, or exhausted retries. The harness promotes these to the `error`
+    # label (excluded from quality aggregates) instead of grading them as a
+    # real `fail` 0.0 — otherwise a run launched without the right key would
+    # masquerade as "the model missed the bug" and corrupt the leaderboard.
+    infra_error: bool = False
 
 
 class BaseDetectApiAgent(AgentAdapter):
@@ -175,5 +182,9 @@ class BaseDetectApiAgent(AgentAdapter):
                 "cached_tokens": result.cached_tokens,
                 "cost_usd": result.cost_usd,
                 "latency_s": result.latency_s,
+                # Infra failure (no key / auth / network) surfaced as text.
+                # cli.py promotes this to the `error` label so it's excluded
+                # from quality aggregates rather than graded as a real fail.
+                "infra_error": result.infra_error,
             },
         )

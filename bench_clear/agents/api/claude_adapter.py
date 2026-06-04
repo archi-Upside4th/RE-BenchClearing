@@ -39,7 +39,7 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("ANTHROPIC_API_KEY")
         if not api_key:
-            return ApiCallResult(text="(no ANTHROPIC_API_KEY set — dry run)")
+            return ApiCallResult(text="(no ANTHROPIC_API_KEY set — dry run)", infra_error=True)
 
         model = os.getenv("BENCH_CLEAR_CLAUDE_MODEL", self.model_id)
         headers = {
@@ -79,7 +79,9 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
                     r = await client.post(_API_URL, headers=headers, json=payload)
             except httpx.RequestError as e:
                 if attempt == max_retries - 1:
-                    return ApiCallResult(text=f"(network error: {e!r})", effective_model=model)
+                    return ApiCallResult(
+                        text=f"(network error: {e!r})", effective_model=model, infra_error=True
+                    )
                 await asyncio.sleep(2**attempt + random.random())
                 continue
 
@@ -92,6 +94,7 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
                     text=f"(API {r.status_code}: {r.text[:400]})",
                     latency_s=elapsed,
                     effective_model=model,
+                    infra_error=True,
                 )
 
             data = r.json()
@@ -116,7 +119,9 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
             )
 
         return ApiCallResult(
-            text="(rate-limited; retries exhausted)", effective_model=model
+            text="(rate-limited; retries exhausted)",
+            effective_model=model,
+            infra_error=True,
         )
 
     @staticmethod

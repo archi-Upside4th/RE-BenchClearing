@@ -1044,9 +1044,19 @@ def _run_inner(  # noqa: PLR0913 — wraps the existing typer.run body verbatim
     # `fail` 0.0 (which would unfairly drag the agent's average down for what
     # is an infrastructure problem, e.g. hermes with no model pinned).
     _agent_exit = _agent_md.get("exit_code")
-    _agent_errored = (not output.raw.strip()) and (
-        (isinstance(_agent_exit, int) and _agent_exit != 0)
-        or bool(_agent_md.get("timed_out"))
+    _agent_errored = (
+        # API-direct adapters have no exit code; they set `infra_error` when
+        # the "output" is actually an infra failure (no/invalid key, auth /
+        # HTTP / network error, exhausted retries) rather than a model answer.
+        # Honor it regardless of whether the placeholder text is non-empty.
+        bool(_agent_md.get("infra_error"))
+        or (
+            (not output.raw.strip())
+            and (
+                (isinstance(_agent_exit, int) and _agent_exit != 0)
+                or bool(_agent_md.get("timed_out"))
+            )
+        )
     )
 
     # Grading hook. Default grader per mode; skippable via --no-grade.

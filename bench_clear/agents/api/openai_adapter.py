@@ -31,7 +31,7 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("OPENAI_API_KEY")
         if not api_key:
-            return ApiCallResult(text="(no OPENAI_API_KEY set — dry run)")
+            return ApiCallResult(text="(no OPENAI_API_KEY set — dry run)", infra_error=True)
 
         model = os.getenv("BENCH_CLEAR_OPENAI_MODEL", self.model_id)
         headers = {
@@ -44,9 +44,7 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
             "messages": [{"role": "user", "content": prompt}],
             # 128000 = current frontier max output; OpenAI 400s above the
             # model's true cap (no clamp). Override via env for smaller models.
-            "max_completion_tokens": int(
-                os.getenv("BENCH_CLEAR_OPENAI_MAX_TOKENS", "128000")
-            ),
+            "max_completion_tokens": int(os.getenv("BENCH_CLEAR_OPENAI_MAX_TOKENS", "128000")),
         }
         # Reasoning models only accept temperature 1.0, so only send it when
         # explicitly opted in via env (for non-reasoning models like gpt-4o).
@@ -70,7 +68,9 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
                     r = await client.post(_API_URL, headers=headers, json=payload)
             except httpx.RequestError as e:
                 if attempt == max_retries - 1:
-                    return ApiCallResult(text=f"(network error: {e!r})", effective_model=model)
+                    return ApiCallResult(
+                        text=f"(network error: {e!r})", effective_model=model, infra_error=True
+                    )
                 await asyncio.sleep(2**attempt + random.random())
                 continue
 
@@ -83,6 +83,7 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
                     text=f"(API {r.status_code}: {r.text[:400]})",
                     latency_s=elapsed,
                     effective_model=model,
+                    infra_error=True,
                 )
 
             data = r.json()
@@ -110,7 +111,9 @@ class OpenAIDetectAgent(BaseDetectApiAgent):
             )
 
         return ApiCallResult(
-            text="(rate-limited; retries exhausted)", effective_model=model
+            text="(rate-limited; retries exhausted)",
+            effective_model=model,
+            infra_error=True,
         )
 
     @staticmethod
