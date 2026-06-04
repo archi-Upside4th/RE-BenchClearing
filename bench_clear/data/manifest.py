@@ -6,7 +6,7 @@ import re
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -26,6 +26,9 @@ class SourceMeta(BaseModel):
     platform: str  # e.g. "audit-dataset", "ClaraHacks", "Code4rena", "Manual"
     report_link: str | None = None
     commit_sha: str | None = None  # original source SHA when imported from another repo
+    # Provenance metadata used by external datasets; harness ignores it.
+    suite: str | None = None
+    origin: str | None = None
 
 
 class CompilerSettings(BaseModel):
@@ -84,6 +87,12 @@ class Claim(BaseModel):
     pattern_label: str
     category: str
     description: str
+    # Per-claim calibration metadata used by external datasets (surface
+    # counting). Optional; harness ignores them — kept declared so the manifest
+    # still loads under extra="forbid" (which catches typos in the fields above).
+    root_cause_id: str | None = None
+    affected_surface_count: int | None = None
+    representative_surface_ids: list[str] | None = None
     # Severity is OPTIONAL for backward compat — legacy manifests without
     # severity are scored on recall only. When present, the severity-score
     # grader applies the 4x4 calibration matrix (see modes/severity_score.py).
@@ -99,6 +108,9 @@ class VulnerabilityClaim(BaseModel):
     pattern_label: str
     impact_type: str  # "fund_loss", "dos", "privilege_escalation", ...
     must_identify: list[Claim] = Field(default_factory=list)
+    # Redundant positive/negative flag used by external datasets; the harness
+    # derives that from whether the `vulnerability` block is null. Optional.
+    ground_truth_vulnerable: bool | None = None
 
 
 class CodeLocation(BaseModel):
@@ -367,6 +379,10 @@ class TaskManifest(BaseModel):
     repro_context: ReproContext | None = None
     variant_metadata: VariantMetadata | None = None
     evaluation_results: EvaluationResults | None = None
+    # Calibration metadata block used by external datasets (problem_id /
+    # surface counts / intended tp-fp). Free-form dict — the harness doesn't
+    # consume it; declared so the manifest loads under extra="forbid".
+    benchmark: dict[str, Any] | None = None
     hints: list[Hint] | None = None
     success_predicate: SuccessPredicate | None = None
     deployment: DeploymentSpec | None = None

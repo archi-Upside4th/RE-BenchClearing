@@ -217,9 +217,12 @@ def validate_dataset(
     skip_xrefs = len(parsed) <= 1
 
     for mp, m, task in parsed:
+        # Variant cross-refs (parent_incident_id / negative_of) are a WARNING,
+        # not a hard error: a variant/negative ships its own code + claims and
+        # runs standalone, so a parent that simply isn't bundled in this dataset
+        # (e.g. a private historical incident) must not block the whole task.
         if not skip_xrefs and (err := _variant_integrity(m, dataset_ids)):
-            errors.append((mp, err))
-            continue
+            warnings.append((mp, err))
         if err := _file_exists_for_locations(task):
             warnings.append((mp, err))
         if err := _code_dir_exists(task):
