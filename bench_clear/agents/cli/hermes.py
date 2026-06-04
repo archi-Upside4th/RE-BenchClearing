@@ -30,9 +30,12 @@ from bench_clear.core.types import AgentOutput, EvalMode, RunContext, Unsupporte
 # segment selects the provider, which fixes the API key that must be present
 # (Hermes drives that vendor natively). A custom OpenAI-compatible endpoint
 # (HERMES_CUSTOM_ENDPOINT) carries its own auth and bypasses this check.
+# NB: the OpenAI-direct provider in Hermes is literally `openai-api` (not
+# `openai`) — `openai` is not a routable provider and silently misroutes to
+# OpenRouter. The preset/env value must therefore be `openai-api/<model>`.
 _PROVIDER_KEY: dict[str, str] = {
     "openrouter": "OPENROUTER_API_KEY",
-    "openai": "OPENAI_API_KEY",
+    "openai-api": "OPENAI_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
 }
 
@@ -58,7 +61,7 @@ class HermesAgent(BaseCliAgent):
             raise RuntimeError(
                 "hermes: HERMES_INFERENCE_MODEL is not set. Pick a model "
                 "interactively on a TTY, or set it explicitly — e.g. "
-                "HERMES_INFERENCE_MODEL=openai/gpt-5.5 "
+                "HERMES_INFERENCE_MODEL=openai-api/gpt-5.5 "
                 "(curated presets in configs/hermes_models.yaml)."
             )
         # A custom OpenAI-compatible endpoint handles its own auth.

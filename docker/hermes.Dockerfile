@@ -45,6 +45,22 @@ ENV PATH="/root/.local/bin:${PATH}"
 # the agent write the PoC file). `--yolo` accepts all tool prompts (safe
 # per container isolation). Model comes from $HERMES_INFERENCE_MODEL.
 # Prompt is fed as an argument from the file to avoid a TTY.
+#
+# $HERMES_INFERENCE_MODEL is "<provider>/<model...>". Hermes' bare `-m`
+# auto-detect does NOT understand the `openai-api/` prefix (and treats an
+# unknown leading segment as part of the model id), so we split on the FIRST
+# slash and pass the provider EXPLICITLY via `--provider`. This is the
+# documented, unambiguous form and routes every vendor correctly:
+#   openai-api/gpt-5.5               -> --provider openai-api -m gpt-5.5
+#   anthropic/claude-opus-4-7        -> --provider anthropic  -m claude-opus-4-7
+#   openrouter/anthropic/claude-...  -> --provider openrouter -m anthropic/claude-...
+# A bare value with no slash is forwarded as-is to `-m` (auto-detect).
+#
+# NOTE: with the `openai-api` provider Hermes drives OpenAI's Responses API
+# and always sends `include=["reasoning.encrypted_content"]`, which only
+# REASONING models accept — non-reasoning models (e.g. gpt-4o) get HTTP 400
+# "Encrypted content is not supported with this model" and the run yields no
+# output. Use a reasoning model (gpt-5 / gpt-5.5) with openai-api.
 RUN cat > /usr/local/bin/hermes-run.sh <<'EOF' \
     && chmod +x /usr/local/bin/hermes-run.sh
 #!/usr/bin/env bash
@@ -53,8 +69,13 @@ set -euo pipefail
 prompt_file="$1"
 [ -r "$prompt_file" ] || { echo "prompt file missing: $prompt_file" >&2; exit 2; }
 args=( -z "$(cat "$prompt_file")" --yolo )
-if [ -n "${HERMES_INFERENCE_MODEL:-}" ]; then
-  args+=( -m "${HERMES_INFERENCE_MODEL}" )
+spec="${HERMES_INFERENCE_MODEL:-}"
+if [ -n "$spec" ]; then
+  if [[ "$spec" == */* ]]; then
+    args+=( --provider "${spec%%/*}" -m "${spec#*/}" )
+  else
+    args+=( -m "$spec" )
+  fi
 fi
 exec hermes "${args[@]}"
 EOF
