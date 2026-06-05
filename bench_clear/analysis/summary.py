@@ -38,9 +38,15 @@ from bench_clear.core.paths import summary_jsonl as _summary_jsonl
 # `_row_from_summary`. (schema v2)
 _COLUMNS: tuple[str, ...] = (
     # Identification
+    "ts",                  # ISO timestamp (trial provenance)
     "run_id",
     "task",
+    # `agent` = adapter id (provenance + internal leaderboard grouping).
+    # `scaffold` + `model` are the measured-unit dimensions: the conceptual
+    # "agent" = (scaffold, model). scaffold is the framework name for the CLI
+    # runtimes (Claude Code / Codex / Hermes) and null for LLM-direct runs.
     "agent",
+    "scaffold",
     "model",
     "mode",
     # Reasoning-effort knob (vendor-specific; "" when unset)
@@ -82,14 +88,32 @@ _COLUMNS: tuple[str, ...] = (
 )
 
 
+# CLI-runtime agents → their framework (scaffold) display name. Everything
+# else (API-direct adapters, noop/empty) has no scaffold → LLM-direct.
+_SCAFFOLD_BY_AGENT: dict[str, str] = {
+    "claude-code": "Claude Code",
+    "codex-cli": "Codex",
+    "hermes": "Hermes",
+}
+
+
+def _scaffold_of(agent: str | None) -> str | None:
+    """Framework name for a CLI-runtime agent, else None (LLM-direct)."""
+    return _SCAFFOLD_BY_AGENT.get((agent or "").lower())
+
+
 def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
     """Project the verbose `_summary(events)` dict onto our flat CSV
     schema. Missing fields become empty string (CSV) / null (JSONL)."""
 
     return {
+        "ts": s.get("ts") or "",
         "run_id": run_id,
         "task": s.get("task") or "",
         "agent": s.get("agent") or "",
+        # scaffold + model = the measured-unit pair (the conceptual "agent").
+        # null scaffold ⇒ LLM-direct (no coding-agent runtime).
+        "scaffold": _scaffold_of(s.get("agent")),
         "model": s.get("model") or "",
         "mode": s.get("mode") or "",
         "reasoning_effort": s.get("reasoning_effort") or "",

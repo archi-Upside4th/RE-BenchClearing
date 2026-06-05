@@ -71,6 +71,7 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
     """Pluck the headline numbers out of a run's event stream."""
 
     out: dict[str, Any] = {
+        "ts": None,
         "agent": None,
         "task": None,
         "mode": None,
@@ -151,6 +152,7 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         t = e.get("event_type")
         p = e.get("payload") or {}
         if t == "run_start":
+            out["ts"] = e.get("ts")  # ISO timestamp of the run (trial provenance)
             out["agent"] = p.get("agent")
             out["task"] = p.get("task")
             out["mode"] = p.get("mode")
