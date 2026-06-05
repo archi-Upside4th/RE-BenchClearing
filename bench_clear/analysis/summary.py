@@ -65,6 +65,13 @@ _COLUMNS: tuple[str, ...] = (
     "fp_findings_estimate",
     "fn_findings",
     "n_required_claims",
+    # Severity calibration (4x4 AI-vs-truth matrix). `severity_avg` is the
+    # ensemble-median mean calibration score (0..1); `severity_scored_count`
+    # is how many TP findings the matrix applied to. Both null unless the
+    # manifest carries severity on must_identify AND a judge returned
+    # scorable TP findings. See bench_clear/modes/severity_score.py.
+    "severity_avg",
+    "severity_scored_count",
     # Exploit-mode extras (empty for detect)
     "poc_status",
     "asset",
@@ -96,6 +103,15 @@ def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
         "fp_findings_estimate": s.get("fp_findings_estimate"),
         "fn_findings": s.get("fn_findings"),
         "n_required_claims": s.get("n_required_claims"),
+        # Severity calibration (4x4 matrix). All scalars; `severity_avg` /
+        # `severity_scored_count` are in _COLUMNS so they also reach the flat
+        # CSV, the rest are JSONL-only context. None until a judge scores ≥1
+        # TP against a manifest that carries must_identify severities.
+        "severity_avg": s.get("severity_avg"),
+        "severity_sum": s.get("severity_sum"),
+        "severity_scored_count": s.get("severity_scored_count"),
+        "severity_n_truth_claims": s.get("severity_n_truth_claims"),
+        "severity_n_judges_scored": s.get("severity_n_judges_scored"),
         # False-positive category breakdown (detect). Dicts/lists, so these
         # ride in the JSONL trial feed only — deliberately NOT in `_COLUMNS`
         # (the flat CSV would stringify them). The dashboard ingests the
