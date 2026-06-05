@@ -338,15 +338,30 @@ def _resolve_reasoning_effort(agent: str) -> str:
     """The reasoning-effort knob for this agent's vendor, as a display
     string ("" when unset). Each vendor exposes a different control:
       - OpenAI/Codex : BENCH_CLEAR_OPENAI_REASONING_EFFORT (low/medium/high)
+      - OpenRouter   : BENCH_CLEAR_OPENROUTER_REASONING_EFFORT (effort level)
       - Anthropic    : BENCH_CLEAR_CLAUDE_THINKING_BUDGET (token budget)
       - Gemini       : BENCH_CLEAR_GEMINI_THINKING_LEVEL
+
+    Routing policy: every agent EXCEPT the OpenAI adapters and the claude-code
+    scaffold runs on the OpenRouter key (claude-detect/exploit, gemini-*,
+    openrouter-*), so for those the OpenRouter effort wins when set.
     """
     a = agent.lower()
-    if "gemini" in a:
-        return os.getenv("BENCH_CLEAR_GEMINI_THINKING_LEVEL", "").strip()
-    if "claude" in a:
+    or_eff = os.getenv("BENCH_CLEAR_OPENROUTER_REASONING_EFFORT", "").strip()
+    # claude-code is the Anthropic-native scaffold (OAuth) — thinking budget.
+    if a == "claude-code":
         b = os.getenv("BENCH_CLEAR_CLAUDE_THINKING_BUDGET", "").strip()
         return f"budget={b}" if b else ""
+    # OpenRouter-routed agents (claude-detect/exploit, gemini-*, openrouter-*).
+    if "openrouter" in a or "claude" in a or "gemini" in a:
+        if or_eff:
+            return or_eff
+        if "gemini" in a:
+            return os.getenv("BENCH_CLEAR_GEMINI_THINKING_LEVEL", "").strip()
+        if "claude" in a:
+            b = os.getenv("BENCH_CLEAR_CLAUDE_THINKING_BUDGET", "").strip()
+            return f"budget={b}" if b else ""
+        return ""
     if "openai" in a or "codex" in a:
         return os.getenv("BENCH_CLEAR_OPENAI_REASONING_EFFORT", "").strip()
     return ""

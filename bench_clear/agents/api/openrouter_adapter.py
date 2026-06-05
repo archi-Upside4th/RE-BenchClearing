@@ -23,6 +23,7 @@ from bench_clear.agents.api.base import (
     ApiCallResult,
     BaseDetectApiAgent,
     detect_timeout,
+    openrouter_reasoning_param,
 )
 from bench_clear.core.agent import agent_registry
 
@@ -35,13 +36,17 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
     # default points at a strong free-tier OpenAI-architecture model. Override
     # via BENCH_CLEAR_OPENROUTER_MODEL in .env.
     model_id: ClassVar[str] = "openai/gpt-oss-120b:free"
+    # When another adapter (e.g. claude-detect / gemini-detect) delegates here
+    # as its "no native key → OpenRouter" fallback, it sets this to pin the
+    # routed model id, bypassing BENCH_CLEAR_OPENROUTER_MODEL. None = normal.
+    _model_override: str | None = None
 
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("OPENROUTER_API_KEY")
         if not api_key:
             return ApiCallResult(text="(no OPENROUTER_API_KEY set — dry run)", infra_error=True)
 
-        model = os.getenv("BENCH_CLEAR_OPENROUTER_MODEL", self.model_id)
+        model = self._model_override or os.getenv("BENCH_CLEAR_OPENROUTER_MODEL", self.model_id)
         url = f"{_BASE_URL}/chat/completions"
         # 32768 = safe across most free-tier routed models. OpenRouter
         # passes through to the underlying provider, so the cap is
@@ -55,6 +60,9 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
             "temperature": 0.0,
             "max_tokens": max_tok,
         }
+        reasoning = openrouter_reasoning_param()
+        if reasoning is not None:
+            payload["reasoning"] = reasoning
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",

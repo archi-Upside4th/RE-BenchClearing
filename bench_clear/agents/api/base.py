@@ -56,6 +56,22 @@ def detect_timeout() -> httpx.Timeout:
     return httpx.Timeout(secs, connect=10.0)
 
 
+def openrouter_reasoning_param() -> dict[str, Any] | None:
+    """OpenRouter unified `reasoning` param from the env, or None.
+
+    `BENCH_CLEAR_OPENROUTER_REASONING_EFFORT` = minimal|low|medium|high →
+    `{"effort": <val>}`. Unset/invalid → None (no reasoning override). Lets
+    any OpenRouter-routed model (Claude, Gemini, DeepSeek, …) have its
+    reasoning effort swept the same way OpenAI uses
+    `BENCH_CLEAR_OPENAI_REASONING_EFFORT`.
+    """
+
+    eff = os.getenv("BENCH_CLEAR_OPENROUTER_REASONING_EFFORT", "").strip().lower()
+    if eff in ("minimal", "low", "medium", "high"):
+        return {"effort": eff}
+    return None
+
+
 @dataclass(slots=True)
 class ApiCallResult:
     text: str

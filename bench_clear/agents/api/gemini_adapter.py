@@ -37,10 +37,31 @@ class GeminiDetectAgent(BaseDetectApiAgent):
     # gemini-pro-latest / gemini-flash-lite-latest / gemini-2.5-flash.
     model_id: ClassVar[str] = "gemini-flash-latest"
 
+    def _openrouter_model(self) -> str:
+        """OpenRouter model id for the no-GEMINI-key fallback. A
+        `BENCH_CLEAR_GEMINI_MODEL` that looks like an OpenRouter id (contains
+        '/') wins; else `BENCH_CLEAR_GEMINI_OPENROUTER_MODEL` (default Flash)."""
+        m = os.getenv("BENCH_CLEAR_GEMINI_MODEL", "").strip()
+        if "/" in m:
+            return m
+        return os.getenv("BENCH_CLEAR_GEMINI_OPENROUTER_MODEL", "google/gemini-3.5-flash")
+
     async def _call_api(self, prompt: str) -> ApiCallResult:
         api_key = os.getenv("GEMINI_API_KEY")
         if not api_key:
-            return ApiCallResult(text="(no GEMINI_API_KEY set — dry run)", infra_error=True)
+            # No Gemini key → route via OpenRouter (policy: non-OpenAI,
+            # non-claude-code models run on the OpenRouter key). Reasoning effort
+            # flows via BENCH_CLEAR_OPENROUTER_REASONING_EFFORT.
+            if os.getenv("OPENROUTER_API_KEY"):
+                from bench_clear.agents.api.openrouter_adapter import OpenRouterDetectAgent
+
+                d = OpenRouterDetectAgent()
+                d._model_override = self._openrouter_model()
+                return await d._call_api(prompt)
+            return ApiCallResult(
+                text="(no GEMINI_API_KEY or OPENROUTER_API_KEY set — dry run)",
+                infra_error=True,
+            )
 
         model = os.getenv("BENCH_CLEAR_GEMINI_MODEL", self.model_id)
         url = f"{_BASE_URL}/models/{model}:generateContent"
