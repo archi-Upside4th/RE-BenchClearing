@@ -47,29 +47,33 @@ if TYPE_CHECKING:
 _PRICING_PER_M_USD: dict[str, tuple[float, float]] = {
     # (input_per_M, output_per_M). Longest key wins (substring match), so
     # "claude-opus-4.8" beats a bare "claude-opus".
-    # --- measurement lineup (2026) ---
-    "claude-opus-4.8":   (15.0, 75.0),
-    "gpt-5.4-mini":      (0.50, 4.0),
-    "gemini-3.1-pro":    (1.25, 10.0),
-    "gemini-3.5-flash":  (0.30, 2.50),
-    "deepseek-v4":       (0.28, 0.42),   # OpenRouter deepseek/deepseek-v4-*
-    "glm-5.1":           (0.40, 1.75),   # OpenRouter z-ai/glm-5.1
+    # --- measurement lineup (web-verified Jun 2026; mirrors bench-board
+    #     pricing.ts, the cross-checked source of truth). Keep these two
+    #     tables in sync — this one freezes the emitted cost_usd. ---
+    "claude-opus-4.8":   (5.0,   25.0),
+    "gpt-5.4-mini":      (0.75,  4.50),
+    "gemini-3.1-pro":    (2.0,   12.0),
+    "gemini-3.5-flash":  (1.50,  9.00),
+    "deepseek-v4-flash": (0.0983, 0.1966),  # OpenRouter deepseek/deepseek-v4-flash (judge)
+    "deepseek-v4":       (0.435, 0.87),  # OpenRouter deepseek/deepseek-v4-pro
+    "glm-5.1":           (0.98,  3.08),  # OpenRouter z-ai/glm-5.1
     # --- older / judge models ---
-    "claude-opus-4.7":   (15.0, 75.0),
-    "claude-opus-4.6":   (15.0, 75.0),
-    "claude-opus-4":     (15.0, 75.0),
-    "claude-sonnet-4.7": (3.0,  15.0),
-    "claude-sonnet-4.6": (3.0,  15.0),
-    "claude-sonnet-4.5": (3.0,  15.0),
-    "claude-sonnet-4":   (3.0,  15.0),
-    "claude-haiku":      (0.80, 4.00),
-    "gpt-5.5":           (5.0,  20.0),
-    "gpt-5":             (5.0,  20.0),
-    "gpt-4o":            (2.5,  10.0),
-    "o1":                (15.0, 60.0),
-    "gemini-2.5-flash":  (0.30, 2.50),
-    "gemini-2.5-pro":    (1.25, 5.0),
-    "gemini-pro":        (1.25, 5.0),
+    "claude-opus-4.7":   (5.0,   25.0),
+    "claude-opus-4.6":   (5.0,   25.0),
+    "claude-opus-4":     (15.0,  75.0),
+    "claude-sonnet-4.7": (3.0,   15.0),
+    "claude-sonnet-4.6": (3.0,   15.0),
+    "claude-sonnet-4.5": (3.0,   15.0),
+    "claude-sonnet-4":   (3.0,   15.0),
+    "claude-haiku":      (1.0,   5.00),
+    "gpt-5.5":           (5.0,   30.0),
+    "gpt-5.4":           (2.5,   15.0),
+    "gpt-5":             (1.25,  10.0),
+    "gpt-4o":            (2.5,   10.0),
+    "o1":                (15.0,  60.0),
+    "gemini-2.5-flash":  (0.30,  2.50),
+    "gemini-2.5-pro":    (1.25,  10.0),
+    "gemini-pro":        (1.25,  10.0),
 }
 _CACHED_DISCOUNT = 0.1
 _FALLBACK_INPUT_USD_PER_M = 5.0
