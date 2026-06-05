@@ -31,6 +31,18 @@ gpt-trio:                       # three OpenAI GPT judges (single-vendor).
   - vendor: openai
     model: gpt-5.4-nano
 
+or-quad:                        # cross-vendor judges ALL routed via OpenRouter
+                                # (one OPENROUTER_API_KEY, no per-vendor keys).
+                                # Claude + Gemini + GLM + DeepSeek.
+  - vendor: openrouter
+    model: anthropic/claude-sonnet-4
+  - vendor: openrouter
+    model: google/gemini-3.1-flash-lite
+  - vendor: openrouter
+    model: z-ai/glm-4.5-air:free
+  - vendor: openrouter
+    model: deepseek/deepseek-v3.2
+
 cheap:                          # single free-ish vendor; for prototyping only
   - vendor: gemini
     model: gemini-2.0-flash

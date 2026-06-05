@@ -986,7 +986,7 @@ def show_run(
                     color = "bright_red"
                 head = f"[{color}]{sev_score:.2f}[/{color}]"
                 if isinstance(sev_total, (int, float)) and sev_total:
-                    head += f" [dim](Σweight={sev_total:g})[/dim]"
+                    head += f" [dim](of {sev_total:g} claims)[/dim]"
                 parts.append(head)
             # Raw calibration mean/sum kept as secondary context.
             if sev_avg is not None:
