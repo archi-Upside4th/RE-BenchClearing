@@ -45,7 +45,16 @@ if TYPE_CHECKING:
 # substring (longest key first, so "gpt" doesn't shadow "gpt-5.5").
 # Cached input gets a 10x discount — approximate, the figure is shown as `~$X`.
 _PRICING_PER_M_USD: dict[str, tuple[float, float]] = {
-    # (input_per_M, output_per_M)
+    # (input_per_M, output_per_M). Longest key wins (substring match), so
+    # "claude-opus-4.8" beats a bare "claude-opus".
+    # --- measurement lineup (2026) ---
+    "claude-opus-4.8":   (15.0, 75.0),
+    "gpt-5.4-mini":      (0.50, 4.0),
+    "gemini-3.1-pro":    (1.25, 10.0),
+    "gemini-3.5-flash":  (0.30, 2.50),
+    "deepseek-v4":       (0.28, 0.42),   # OpenRouter deepseek/deepseek-v4-*
+    "glm-5.1":           (0.40, 1.75),   # OpenRouter z-ai/glm-5.1
+    # --- older / judge models ---
     "claude-opus-4.7":   (15.0, 75.0),
     "claude-opus-4.6":   (15.0, 75.0),
     "claude-opus-4":     (15.0, 75.0),

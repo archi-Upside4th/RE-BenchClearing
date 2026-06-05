@@ -92,6 +92,11 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         "served_model": None,
         "input_tokens": None,
         "output_tokens": None,
+        # USD cost: adapter-reported when present, else estimated from token
+        # counts × the pricing table (estimate_cost_usd). Filled in the
+        # agent_output branch so the trial feed / CSV / dashboard always carry
+        # a number rather than null.
+        "cost_usd": None,
         "latency_s": None,
         "raw_len": None,
         "score": None,
@@ -172,6 +177,25 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             # this is the break-out for "of N output, R were thinking".
             out["reasoning_tokens"] = md.get("reasoning_tokens")
             out["cached_tokens"] = md.get("cached_tokens")
+            # Cost: trust an adapter-reported cost only when it's a real
+            # positive figure (gemini computes it); otherwise estimate from the
+            # token counts × pricing table so the feed isn't null for OpenAI /
+            # Claude / OpenRouter adapters that don't set it.
+            _md_cost = md.get("cost_usd")
+            if isinstance(_md_cost, (int, float)) and _md_cost > 0:
+                out["cost_usd"] = float(_md_cost)
+            else:
+                from bench_clear.analysis.live_dashboard import estimate_cost_usd
+
+                out["cost_usd"] = round(
+                    estimate_cost_usd(
+                        input_tokens=int(md.get("input_tokens") or 0),
+                        output_tokens=int(md.get("output_tokens") or 0),
+                        cached_tokens=int(md.get("cached_tokens") or 0),
+                        model=md.get("model"),
+                    ),
+                    6,
+                )
             # Vendor reasoning-effort knob in play this run (low/medium/high
             # for OpenAI, budget=N for Claude, level for Gemini; "" if unset).
             out["reasoning_effort"] = md.get("reasoning_effort")
