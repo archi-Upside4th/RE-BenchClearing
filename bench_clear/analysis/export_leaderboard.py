@@ -3,9 +3,10 @@
 Reads `runs/jsonl/*.jsonl` and emits two kinds of JSON files:
 
   <out_dir>/leaderboard.json       — agent × model × mode summary grid
-                                     (mean score, label breakdown, n_runs)
+                                     (mean score, micro-averaged severity
+                                     score, label breakdown, n_runs)
   <out_dir>/runs/<run-id>.json     — per-run detail (judges, PoC path,
-                                     report path, score breakdown)
+                                     report path, score + severity breakdown)
 
 Output is consumed by a static frontend (Astro / vanilla JS) — no
 backend round-trip needed at view time. Re-run the export whenever new
@@ -23,7 +24,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # v2: added severity_score (per-run ratio + micro-avg cell)
 
 
 def _load_run(path: Path) -> dict[str, Any] | None:
@@ -52,6 +53,13 @@ def _load_run(path: Path) -> dict[str, Any] | None:
         "latency_s": None,
         "report_path": None,
         "poc_path": None,
+        # Severity score (detect): the per-run weighted ratio plus its raw
+        # numerator/denominator so the aggregate can micro-average across runs
+        # (Σ sum / Σ total) rather than averaging ratios. None for runs without
+        # severity (no manifest severities / no scorable judge findings).
+        "severity_score": None,
+        "severity_sum": None,
+        "severity_total": None,
         "judges": [],
     }
 
@@ -76,6 +84,14 @@ def _load_run(path: Path) -> dict[str, Any] | None:
             out["label"] = p.get("label")
             d = p.get("detail") or {}
             out["per_backend"] = d.get("per_backend") or []
+            sev = d.get("severity_score")
+            if isinstance(sev, dict):
+                # `severity_score` = ensemble weighted ratio (≤1.0, may be
+                # negative). `ensemble_sum` / `total` are the numerator /
+                # denominator the aggregate micro-averages.
+                out["severity_score"] = sev.get("severity_score")
+                out["severity_sum"] = sev.get("ensemble_sum")
+                out["severity_total"] = sev.get("total")
             # Exploit-mode-only fields, preserved verbatim for the
             # detail page; ignored by the summary aggregation.
             for k in ("poc_status", "captured_pct", "drained_pct"):
@@ -110,10 +126,29 @@ def _aggregate(runs: list[dict[str, Any]]) -> dict[str, Any]:
                 lab = r.get("label")
                 if lab:
                     label_counts[lab] += 1
+            # Severity score: MICRO-average across this cell's runs — pool the
+            # raw numerators/denominators (Σ matrix-sum / Σ claim-count) rather
+            # than averaging per-run ratios. This dilutes a single miss /
+            # mislabel across the whole claim pool, so one slip doesn't tank
+            # the cell; only systematic miscalibration moves it (and it can go
+            # negative, exposed as-is). Runs without severity are skipped.
+            sev_num = 0.0
+            sev_den = 0.0
+            n_sev = 0
+            for r in mode_runs:
+                s, t = r.get("severity_sum"), r.get("severity_total")
+                if isinstance(s, int | float) and isinstance(t, int | float) and t:
+                    sev_num += s
+                    sev_den += t
+                    n_sev += 1
             modes[mode] = {
                 "n_runs": len(mode_runs),
                 "mean_score": (sum(scores) / len(scores)) if scores else None,
                 "label_breakdown": dict(label_counts),
+                # Micro-averaged severity score over runs that carried it.
+                # null when no run in this cell had a scorable severity.
+                "severity_score": (sev_num / sev_den) if sev_den else None,
+                "n_severity_scored": n_sev,
             }
         agents.append({"agent": agent, "model": model, "modes": modes})
     return {
