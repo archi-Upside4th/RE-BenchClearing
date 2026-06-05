@@ -6,9 +6,12 @@
 uv sync --all-extras
 uv tool install --editable .                  # 글로벌 `bench` (한 번만)
 
-bench run --agent claude-detect --task data/tasks/<incident>
+bench run --task data/tasks/<incident> --model gpt-5.5                      # LLM 직결 (scaffold 없음)
+bench run --task data/tasks/<incident> --agent codex-cli --model gpt-5.5    # scaffold + LLM
 bench show <run-id>
 ```
+
+`--agent` 생략 + `--model` → 모델 LLM-직결(벤더로 에이전트 자동 선택), `--agent` 지정 → scaffold + LLM. `--reasoning-effort`로 effort 조절. 라우팅: OpenAI는 OpenAI 키 · claude-code는 OAuth · 나머지는 OpenRouter 키.
 
 옵션·환경변수·워크플로우는 [`How2use.md`](How2use.md).
 

@@ -23,7 +23,7 @@ bench run --agent openrouter-detect --task data/tasks/code_file
 
 | 명령 | 시그니처 | 용도 |
 |---|---|---|
-| `run` | `--agent X --task Y [...]` | 단일 실행 + 채점 |
+| `run` | `--task Y [--agent X] [--model M] [...]` | 단일 실행 + 채점 (agent 생략 시 LLM-직결) |
 | `batch` | `--agent X --split <yaml> [--trials N]` | split 전체 fan-out |
 | `show` | `<run-id\|prefix\|all> [--report]` | 결과 표 |
 | `diff` | `<a> <b>` | 두 run 비교 |
@@ -45,7 +45,10 @@ bench run --agent openrouter-detect --task data/tasks/code_file
 
 | 옵션 | default | 설명 |
 |---|---|---|
-| `--agent` `--task` | — | 필수 |
+| `--task` | — | **필수** (task 디렉터리/manifest) |
+| `--agent` | — | scaffold/agent 이름. **생략 가능** — 생략하면 모델을 **LLM-직결**(scaffold 없음)로 실행하고, 있으면 **scaffold + LLM** |
+| `--model` | — | 백엔드 LLM 고정. agent별 올바른 모델 env에 자동 매핑. **`--agent` 생략 시 모델 벤더로 LLM-직결 에이전트 자동 선택** |
+| `--reasoning-effort` | 모델 기본 | effort 레벨(`none/minimal/low/medium/high/xhigh/max`). OpenAI/OpenRouter effort env에 자동 매핑 (claude-code는 thinking budget 사용) |
 | `--mode` | `detect` | `detect` / `exploit` |
 | `--network` | `blocked` | `blocked` / `allowed` |
 | `--judge` | `multi-vendor` | `multi-vendor` / `stub` / `claim-only` |
@@ -56,6 +59,30 @@ bench run --agent openrouter-detect --task data/tasks/code_file
 | `--live` / `--no-live` | live | TUI 대시보드. pipe/CI는 자동 OFF |
 | `--show` / `--no-show` | show | 종료 후 detail 표 |
 | `--keep-docker-images` | — | exploit: bench-clear/* 이미지 보존 (+3GB) |
+
+---
+
+## scaffold 유무 = 측정 셀 (`--model` / `--agent`)
+
+`--model`로 LLM을 고르고, `--agent`로 scaffold를 줄지 정한다:
+
+```bash
+# LLM 직결 (scaffold 없음). agent 자동 선택.
+bench run --task <T> --model gpt-5.5                       # → openai-detect
+bench run --task <T> --model anthropic/claude-opus-4.8 --reasoning-effort high   # → claude-detect (OpenRouter)
+bench run --task <T> --model deepseek/deepseek-v4-pro --mode exploit             # → openrouter-exploit
+
+# scaffold + LLM
+bench run --task <T> --agent codex-cli  --model gpt-5.5
+bench run --task <T> --agent hermes     --model openai-api/gpt-5.5
+bench run --task <T> --agent claude-code --model opus
+```
+
+- **`--agent` 생략 + `--model`** → 그 모델을 LLM-직결로 실행. 벤더로 API-직결 에이전트 자동 선택: bare `gpt-*`→`openai-*`, `anthropic/*`→`claude-*`, `google/*`→`gemini-*`, 그 외 `vendor/model`(deepseek·z-ai/glm·qwen…)→`openrouter-*` (mode에 따라 `-detect`/`-exploit`).
+- **`--agent` 지정** → scaffold + LLM. `--model`은 그 agent의 모델 env에 자동 매핑 (openai-*→`BENCH_CLEAR_OPENAI_MODEL`, codex-cli→`CODEX_MODEL`, claude-*→`BENCH_CLEAR_CLAUDE_MODEL`, claude-code→`ANTHROPIC_MODEL`, gemini-*→`BENCH_CLEAR_GEMINI_MODEL`, openrouter-*→`BENCH_CLEAR_OPENROUTER_MODEL`, hermes→`HERMES_INFERENCE_MODEL`).
+- **`--reasoning-effort`** → OpenAI 어댑터는 `BENCH_CLEAR_OPENAI_REASONING_EFFORT`, OpenRouter 경유(claude/gemini/openrouter)는 `BENCH_CLEAR_OPENROUTER_REASONING_EFFORT`에 매핑. 생략 시 모델 native default. claude-code는 effort 레벨 대신 `BENCH_CLEAR_CLAUDE_THINKING_BUDGET`.
+- 라우팅 정책: **OpenAI 모델은 OpenAI 키, claude-code는 Anthropic OAuth, 그 외 전부 OpenRouter 키.** (claude-*/gemini-* 어댑터는 네이티브 키가 없으면 자동으로 OpenRouter로 폴백 — 그러려면 해당 네이티브 키를 unset 상태로 둘 것.)
+- `--agent`/`--model` 둘 다 없으면 에러.
 
 ---
 
@@ -123,9 +150,11 @@ bench run --agent openrouter-detect --task <T> --judge-ensemble no-gemini
 # exploit
 bench run --agent openrouter-exploit --task <T> --mode exploit
 
-# 모델 override 일회성
-BENCH_CLEAR_OPENROUTER_MODEL=anthropic/claude-haiku-4.5 \
-  bench run --agent openrouter-exploit --task <T> --mode exploit
+# 모델 고정 (env 대신 --model)
+bench run --agent openrouter-exploit --task <T> --mode exploit --model anthropic/claude-haiku-4.5
+
+# LLM 직결 (scaffold 없이 모델만) + reasoning effort
+bench run --task <T> --model gpt-5.5 --reasoning-effort high
 
 # CI / 파이프
 bench run --agent openrouter-detect --task <T> --no-live --no-show
