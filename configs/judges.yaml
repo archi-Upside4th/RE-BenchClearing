@@ -21,6 +21,16 @@ default:                        # cross-vendor 3-judge average
                                   # bump to gemini-3.1-flash-lite if you want
                                   # newer-model agreement at slightly higher $.
 
+gpt-trio:                       # three OpenAI GPT judges (single-vendor).
+                                # Use when only OPENAI_API_KEY is available
+                                # but you still want a 3-judge majority.
+  - vendor: openai
+    model: gpt-5.5
+  - vendor: openai
+    model: gpt-5.4-mini
+  - vendor: openai
+    model: gpt-5.4-nano
+
 cheap:                          # single free-ish vendor; for prototyping only
   - vendor: gemini
     model: gemini-2.0-flash

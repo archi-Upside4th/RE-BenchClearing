@@ -130,12 +130,12 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         # matched_decoy_label}). None until a judge returns categorized findings.
         "fp_by_category": None,
         "fp_findings": None,
-        # Severity score. `severity_score` is the headline weighted ratio
-        # (Σ credit / Σ base weight, ensemble-median); the rest are context.
+        # Severity score. `severity_score` is the headline matrix ratio
+        # (Σ matrix[ai][truth] / Σ diagonal, ensemble-median); rest are context.
         # Only populated when the manifest carries severity on must_identify
         # AND ≥1 judge returned scorable findings. See modes/severity_score.py.
-        "severity_score": None,  # headline: weighted ratio (≤1.0)
-        "severity_total": None,  # denominator: Σ base weights
+        "severity_score": None,  # headline: matrix ratio (≤1.0)
+        "severity_total": None,  # denominator: Σ matrix diagonal (= claim count)
         "severity_avg": None,  # raw calibration mean (context)
         "severity_sum": None,
         "severity_scored_count": None,  # per_judge_scored_count median
@@ -974,7 +974,7 @@ def show_run(
             n_judges = s.get("severity_n_judges_scored")
             parts: list[str] = []
             if isinstance(sev_score, (int, float)):
-                # Headline weighted ratio Σcredit/Σbase_weight (≤1.0):
+                # Headline matrix ratio Σmatrix[ai][truth]/Σdiagonal (≤1.0):
                 #   ≥ 0.8 strong, 0.4–0.8 mixed, ≥ 0 weak, < 0 miscalibrated.
                 if sev_score >= 0.8:
                     color = "green"

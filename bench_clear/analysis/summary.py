@@ -65,10 +65,11 @@ _COLUMNS: tuple[str, ...] = (
     "fp_findings_estimate",
     "fn_findings",
     "n_required_claims",
-    # Severity score. `severity_score` is the headline weighted ratio
-    # (Σ credit / Σ base weight, ensemble-median; ≤1.0). `severity_total` is
-    # the denominator (Σ base weights). Both null unless the manifest carries
-    # severity on must_identify AND a judge returned scorable TP findings.
+    # Severity score. `severity_score` is the headline matrix ratio
+    # (Σ matrix[ai][truth] / Σ matrix[truth][truth], ensemble-median; ≤1.0).
+    # `severity_total` is the denominator (Σ diagonal = claim count). Both null
+    # unless the manifest carries severity on must_identify AND a judge
+    # returned scorable TP findings.
     # See bench_clear/modes/severity_score.py.
     "severity_score",
     "severity_total",

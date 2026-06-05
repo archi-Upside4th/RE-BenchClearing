@@ -1229,11 +1229,10 @@ class RecallJudge(Grader):
             sev_sums = [r.sum for r in per_backend_severity if r.scored > 0]
             sev_avgs = [r.avg for r in per_backend_severity if r.scored > 0]
             sev_counts = [r.scored for r in per_backend_severity if r.scored > 0]
-            # Severity score (weighted ratio). `total` is identical across
-            # judges (it's the manifest's max achievable), so take it from any
-            # result; the per-judge numerator/ratio vary with what each judge
+            # Severity score (matrix ratio). `total` is identical across judges
+            # (it's the manifest's max achievable = claim count), so take it
+            # from any result; the per-judge ratio varies with what each judge
             # credited. Include judges that scored ≥1 finding.
-            sev_weighted = [r.weighted_sum for r in per_backend_severity if r.scored > 0]
             sev_scores = [
                 r.score for r in per_backend_severity if r.scored > 0 and r.score is not None
             ]
@@ -1251,14 +1250,13 @@ class RecallJudge(Grader):
             sev_block: dict[str, object] = {
                 "per_judge_sum": [round(x, 4) for x in sev_sums],
                 "per_judge_avg": [round(x, 4) for x in sev_avgs],
-                "per_judge_weighted_sum": [round(x, 4) for x in sev_weighted],
                 "per_judge_score": [round(x, 4) for x in sev_scores],
                 "per_judge_scored_count": sev_counts,
                 "n_judges_scored": len(sev_sums),
                 "n_truth_claims_with_severity": len(truth_sev_map),
-                # Denominator: Σ base weight over every required claim (same
-                # for all judges). The headline `severity_score` = ensemble
-                # numerator / total.
+                # Denominator: Σ matrix diagonal over every required claim (=
+                # claim count; same for all judges). headline severity_score =
+                # ensemble numerator / total.
                 "total": round(sev_total, 4),
             }
             ens_sum = _median_float(sev_sums)
