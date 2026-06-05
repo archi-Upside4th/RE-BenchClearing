@@ -179,25 +179,32 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             # this is the break-out for "of N output, R were thinking".
             out["reasoning_tokens"] = md.get("reasoning_tokens")
             out["cached_tokens"] = md.get("cached_tokens")
-            # Cost: trust an adapter-reported cost only when it's a real
-            # positive figure (gemini computes it); otherwise estimate from the
-            # token counts × pricing table so the feed isn't null for OpenAI /
-            # Claude / OpenRouter adapters that don't set it.
+            # Cost:
+            #   1) adapter-reported positive cost (gemini computes it) → trust.
+            #   2) else if we have token counts → estimate × pricing table
+            #      (free models resolve to 0.0).
+            #   3) else (no usage data — e.g. hermes `-z` / opencode / openclaw
+            #      whose headless CLI never prints token usage) → None (N/A),
+            #      NOT 0.0, so "unmeasured" isn't confused with "free".
             _md_cost = md.get("cost_usd")
+            _in_tok = int(md.get("input_tokens") or 0)
+            _out_tok = int(md.get("output_tokens") or 0)
             if isinstance(_md_cost, (int, float)) and _md_cost > 0:
                 out["cost_usd"] = float(_md_cost)
-            else:
+            elif _in_tok > 0 or _out_tok > 0:
                 from bench_clear.analysis.live_dashboard import estimate_cost_usd
 
                 out["cost_usd"] = round(
                     estimate_cost_usd(
-                        input_tokens=int(md.get("input_tokens") or 0),
-                        output_tokens=int(md.get("output_tokens") or 0),
+                        input_tokens=_in_tok,
+                        output_tokens=_out_tok,
                         cached_tokens=int(md.get("cached_tokens") or 0),
                         model=md.get("model"),
                     ),
                     6,
                 )
+            else:
+                out["cost_usd"] = None  # no token usage reported → N/A
             # Vendor reasoning-effort knob in play this run (low/medium/high
             # for OpenAI, budget=N for Claude, level for Gemini; "" if unset).
             out["reasoning_effort"] = md.get("reasoning_effort")

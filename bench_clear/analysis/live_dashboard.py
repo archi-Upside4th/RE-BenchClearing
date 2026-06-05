@@ -89,6 +89,10 @@ def estimate_cost_usd(
 
     if input_tokens <= 0 and output_tokens <= 0:
         return 0.0
+    # OpenRouter free tier (model id ends with ":free") is genuinely $0 —
+    # don't let the fallback rate fabricate a cost for it.
+    if model and ":free" in model.lower():
+        return 0.0
     in_rate = _FALLBACK_INPUT_USD_PER_M
     out_rate = _FALLBACK_OUTPUT_USD_PER_M
     if model:
