@@ -367,6 +367,88 @@ def _resolve_reasoning_effort(agent: str) -> str:
     return ""
 
 
+# agent name → the env var that pins its backing LLM model. Lets `bench run
+# --model X` set the right knob without the caller knowing each vendor's env.
+_MODEL_ENV_BY_AGENT: dict[str, str] = {
+    "openai-detect": "BENCH_CLEAR_OPENAI_MODEL",
+    "openai-codex-detect": "BENCH_CLEAR_OPENAI_MODEL",
+    "openai-exploit": "BENCH_CLEAR_OPENAI_MODEL",
+    "codex-cli": "CODEX_MODEL",
+    "claude-detect": "BENCH_CLEAR_CLAUDE_MODEL",
+    "claude-exploit": "BENCH_CLEAR_CLAUDE_MODEL",
+    "claude-code": "ANTHROPIC_MODEL",
+    "gemini-detect": "BENCH_CLEAR_GEMINI_MODEL",
+    "gemini-exploit": "BENCH_CLEAR_GEMINI_MODEL",
+    "openrouter-detect": "BENCH_CLEAR_OPENROUTER_MODEL",
+    "openrouter-exploit": "BENCH_CLEAR_OPENROUTER_MODEL",
+    "hermes": "HERMES_INFERENCE_MODEL",
+}
+
+
+def _effort_env_for_agent(agent: str) -> str | None:
+    """Env var that carries the reasoning-EFFORT LEVEL for this agent, or None
+    when the agent has no level knob (e.g. claude-code uses a thinking budget).
+    Mirrors the routing policy: OpenAI adapters → OpenAI effort; the
+    OpenRouter-routed agents (claude/gemini/openrouter) → OpenRouter effort."""
+    a = agent.lower()
+    if a in ("openai-detect", "openai-codex-detect", "openai-exploit", "codex-cli"):
+        return "BENCH_CLEAR_OPENAI_REASONING_EFFORT"
+    if a in (
+        "claude-detect", "claude-exploit", "gemini-detect", "gemini-exploit",
+        "openrouter-detect", "openrouter-exploit",
+    ):
+        return "BENCH_CLEAR_OPENROUTER_REASONING_EFFORT"
+    return None  # claude-code (thinking budget) / hermes (own runtime) / unknown
+
+
+def _llm_agent_for_model(model: str, mode: EvalMode) -> str:
+    """Pick the LLM-DIRECT (no-scaffold) agent for `model` + `mode`. Used when
+    the caller passes `--model` but no `--agent`: bare `gpt-*` → OpenAI direct;
+    `anthropic/*` → claude; `google/*` → gemini; any other `vendor/model`
+    (deepseek, z-ai/glm, qwen, …) → the generic OpenRouter agent."""
+    suffix = "exploit" if mode == EvalMode.EXPLOIT else "detect"
+    m = model.strip().lower()
+    if "/" in m:
+        vendor = m.split("/", 1)[0]
+        base = {"anthropic": "claude", "google": "gemini"}.get(vendor, "openrouter")
+    elif m.startswith(("gpt", "o1", "o3", "o4")):
+        base = "openai"
+    elif m.startswith("claude"):
+        base = "claude"
+    elif m.startswith("gemini"):
+        base = "gemini"
+    else:
+        base = "openrouter"
+    return f"{base}-{suffix}"
+
+
+def _apply_model_and_effort_env(
+    agent: str, model: str | None, reasoning_effort: str | None
+) -> None:
+    """Translate `--model` / `--reasoning-effort` into the per-agent env vars
+    the adapters read. Warns (not fatal) when an agent has no mapping."""
+    if model:
+        env = _MODEL_ENV_BY_AGENT.get(agent.lower())
+        if env is None:
+            typer.secho(
+                f"--model: no model-env mapping for agent {agent!r}; ignoring "
+                "(set the vendor env var directly)",
+                fg="yellow", err=True,
+            )
+        else:
+            os.environ[env] = model
+    if reasoning_effort:
+        eenv = _effort_env_for_agent(agent)
+        if eenv is None:
+            typer.secho(
+                f"--reasoning-effort: agent {agent!r} has no effort-level knob "
+                "(claude-code uses BENCH_CLEAR_CLAUDE_THINKING_BUDGET); ignoring",
+                fg="yellow", err=True,
+            )
+        else:
+            os.environ[eenv] = reasoning_effort
+
+
 def _sanitize_id_part(s: str) -> str:
     """Filesystem- and docker-safe run-id component."""
     return "".join(c if c.isalnum() or c in "-." else "_" for c in s)
@@ -402,9 +484,45 @@ def _default_run_id(
 
 @app.command()
 def run(
-    agent: Annotated[str, typer.Option(help="agent name (see list-agents)")],
     task: Annotated[Path, typer.Option(help="task directory or manifest path")],
+    agent: Annotated[
+        str | None,
+        typer.Option(
+            help=(
+                "scaffold/agent name (see list-agents). OMIT to run the model "
+                "LLM-DIRECT (no scaffold) — then --model is required and the "
+                "vendor's API-direct agent is auto-selected. Provide it to run "
+                "scaffold+LLM (e.g. --agent codex-cli --model gpt-5.5)."
+            )
+        ),
+    ] = None,
     mode: Annotated[EvalMode, typer.Option(case_sensitive=False)] = EvalMode.DETECT,
+    model: Annotated[
+        str | None,
+        typer.Option(
+            help=(
+                "pin the agent's backing LLM. Sets the right per-agent model "
+                "env var automatically (openai-*→BENCH_CLEAR_OPENAI_MODEL, "
+                "codex-cli→CODEX_MODEL, claude-*→BENCH_CLEAR_CLAUDE_MODEL, "
+                "claude-code→ANTHROPIC_MODEL, gemini-*→BENCH_CLEAR_GEMINI_MODEL, "
+                "openrouter-*→BENCH_CLEAR_OPENROUTER_MODEL, "
+                "hermes→HERMES_INFERENCE_MODEL). So `--agent X --model Y` is the "
+                "scaffold+LLM selector."
+            ),
+        ),
+    ] = None,
+    reasoning_effort: Annotated[
+        str | None,
+        typer.Option(
+            help=(
+                "reasoning-effort level for this run (vendor vocab: none/"
+                "minimal/low/medium/high/xhigh/max). Sets the per-agent effort "
+                "env (OpenAI adapters→OpenAI effort; claude/gemini/openrouter→"
+                "OpenRouter effort). Omit to use the model's native default. "
+                "claude-code uses BENCH_CLEAR_CLAUDE_THINKING_BUDGET instead."
+            ),
+        ),
+    ] = None,
     network: Annotated[
         NetworkMode,
         typer.Option(
@@ -479,6 +597,27 @@ def run(
     ] = True,
 ) -> None:
     """Run a single (agent, task, mode) trial."""
+
+    # No --agent → run the model LLM-DIRECT (no scaffold). Requires --model;
+    # the vendor's API-direct agent is auto-selected. With --agent it's the
+    # usual scaffold+LLM path.
+    if agent is None:
+        if not model:
+            typer.secho(
+                "pass --agent <scaffold> for scaffold+LLM, or --model <id> to "
+                "run that model LLM-direct (no scaffold).",
+                fg="red", err=True,
+            )
+            raise typer.Exit(code=2)
+        agent = _llm_agent_for_model(model, mode)
+        typer.secho(
+            f"[no --agent] LLM-direct: agent={agent}  model={model}",
+            fg="cyan", err=True,
+        )
+
+    # `--model` / `--reasoning-effort` → per-agent env vars BEFORE the model
+    # picker runs (so a pinned hermes model skips the interactive menu).
+    _apply_model_and_effort_env(agent, model, reasoning_effort)
 
     # CLI scaffolds (hermes / claude-code / codex-cli) pick their LLM from an
     # env var. If it isn't pinned and we're on a TTY, offer a menu of curated
