@@ -1,0 +1,51 @@
+# Curated model registry for real measurement ("실전 측정").
+#
+# Routing policy (set by the user):
+#   * OpenAI models      → OpenAI API key (BENCH_CLEAR_OPENAI_*)
+#   * claude-code        → Anthropic native (CLAUDE_CODE_OAUTH_TOKEN)
+#   * EVERYTHING ELSE    → OpenRouter key (OPENROUTER_API_KEY)
+#
+# The claude-detect/claude-exploit and gemini-detect/gemini-exploit adapters
+# auto-route to OpenRouter when their native vendor key is ABSENT. So to use
+# the OpenRouter path you must LEAVE THE NATIVE KEY UNSET:
+#   * ANTHROPIC_API_KEY  → unset  (already empty) → claude-* uses OpenRouter ✓
+#   * GEMINI_API_KEY     → MUST be unset (currently set+invalid → would 400).
+#
+# All model ids below are verified to exist on OpenRouter (free GET /models).
+
+# ---- the 3 agent models under measurement (sweep reasoning effort) ---------- #
+agents:
+  gpt-5.5:                         # OpenAI direct
+    detect_agent: openai-detect
+    exploit_agent: openai-exploit
+    routing: openai
+    env:
+      BENCH_CLEAR_OPENAI_MODEL: "gpt-5.5"
+    reasoning_effort_env: BENCH_CLEAR_OPENAI_REASONING_EFFORT   # low | medium | high
+
+  claude-opus-4.8:                 # via OpenRouter (no ANTHROPIC key)
+    detect_agent: claude-detect
+    exploit_agent: claude-exploit
+    routing: openrouter
+    env:
+      BENCH_CLEAR_CLAUDE_MODEL: "anthropic/claude-opus-4.8"
+    reasoning_effort_env: BENCH_CLEAR_OPENROUTER_REASONING_EFFORT   # minimal|low|medium|high
+
+  gemini-3.5-flash:                # via OpenRouter (GEMINI_API_KEY MUST be unset)
+    detect_agent: gemini-detect
+    exploit_agent: gemini-exploit
+    routing: openrouter
+    env:
+      BENCH_CLEAR_GEMINI_MODEL: "google/gemini-3.5-flash"
+    reasoning_effort_env: BENCH_CLEAR_OPENROUTER_REASONING_EFFORT
+
+# ---- judge panel (fixed; no reasoning-effort sweep) ------------------------- #
+# Defined in configs/judges.yaml as the `prod-trio` ensemble:
+#   anthropic/claude-sonnet-4.6  (OpenRouter)
+#   gpt-5                        (OpenAI)
+#   deepseek/deepseek-v4-flash   (OpenRouter)
+judge_ensemble: prod-trio
+
+# ---- claude-code scaffold (Anthropic native, separate from claude-detect) --- #
+# Uses CLAUDE_CODE_OAUTH_TOKEN; pin model via ANTHROPIC_MODEL. Reasoning =
+# thinking budget (BENCH_CLEAR_CLAUDE_THINKING_BUDGET); NOT the OpenRouter path.

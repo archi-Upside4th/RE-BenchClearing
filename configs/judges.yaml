@@ -11,6 +11,17 @@
 # Use the `default` ensemble unless you have a reason. The two specialty
 # ensembles exist for cost / CI corner cases.
 
+prod-trio:                      # CANONICAL real-measurement judge panel.
+                                # Sonnet 4.6 + GPT-5 + DeepSeek v4-flash.
+                                # GPT-5 on the OpenAI key; the other two on the
+                                # OpenRouter key. (No Gemini — per user.)
+  - vendor: openrouter
+    model: anthropic/claude-sonnet-4.6
+  - vendor: openai
+    model: gpt-5
+  - vendor: openrouter
+    model: deepseek/deepseek-v4-flash
+
 default:                        # cross-vendor 3-judge average
   - vendor: claude
     model: claude-sonnet-4-6      # current Sonnet (2026-02-17)
