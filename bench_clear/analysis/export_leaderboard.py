@@ -2,9 +2,12 @@
 
 Reads `runs/jsonl/*.jsonl` and emits two kinds of JSON files:
 
-  <out_dir>/leaderboard.json       — agent × model × mode summary grid
-                                     (mean score, micro-averaged severity
-                                     score, label breakdown, n_runs)
+  <out_dir>/leaderboard.json       — agent × model × mode summary grid. Cell
+                                     headline metrics (mean_score, severity)
+                                     are over DEFAULT-effort runs only (the LLM
+                                     ranking); `reasoning_breakdown` holds the
+                                     same metrics per effort level (the
+                                     reasoning-effort chart).
   <out_dir>/runs/<run-id>.json     — per-run detail (judges, PoC path,
                                      report path, score + severity breakdown)
 
@@ -24,7 +27,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 2  # v2: added severity_score (per-run ratio + micro-avg cell)
+SCHEMA_VERSION = 3  # v3: ranking = default-effort only + reasoning_breakdown
 
 
 def _load_run(path: Path) -> dict[str, Any] | None:
@@ -53,6 +56,11 @@ def _load_run(path: Path) -> dict[str, Any] | None:
         "latency_s": None,
         "report_path": None,
         "poc_path": None,
+        # Reasoning-effort knob for this run ("" = model's native default, i.e.
+        # no override). Drives the dashboard split: default-effort runs feed the
+        # LLM ranking; every run (default + overridden) feeds the reasoning
+        # chart. See DEFAULT_EFFORT below.
+        "reasoning_effort": "",
         # Severity score (detect): the per-run weighted ratio plus its raw
         # numerator/denominator so the aggregate can micro-average across runs
         # (Σ sum / Σ total) rather than averaging ratios. None for runs without
@@ -76,6 +84,7 @@ def _load_run(path: Path) -> dict[str, Any] | None:
             out["input_tokens"] = md.get("input_tokens")
             out["output_tokens"] = md.get("output_tokens")
             out["reasoning_tokens"] = md.get("reasoning_tokens")
+            out["reasoning_effort"] = (md.get("reasoning_effort") or "").strip()
             out["latency_s"] = md.get("latency_s")
             out["report_path"] = p.get("report_path")
             out["poc_path"] = md.get("poc_archive_path")
@@ -100,8 +109,49 @@ def _load_run(path: Path) -> dict[str, Any] | None:
     return out
 
 
+# A run with NO reasoning-effort override runs at the model's NATIVE default;
+# that is the baseline the LLM ranking uses. Explicit-effort runs (low/high/…)
+# are excluded from the ranking and only feed the reasoning-effort chart.
+DEFAULT_EFFORT_BUCKET = "default"
+
+
+def _effort_bucket(r: dict[str, Any]) -> str:
+    return (r.get("reasoning_effort") or "").strip() or DEFAULT_EFFORT_BUCKET
+
+
+def _cell_metrics(rs: list[dict[str, Any]]) -> dict[str, Any]:
+    """mean_score + micro-averaged severity + label breakdown over `rs`."""
+    scores = [r["score"] for r in rs if isinstance(r.get("score"), int | float)]
+    labels: dict[str, int] = defaultdict(int)
+    for r in rs:
+        if r.get("label"):
+            labels[r["label"]] += 1
+    sev_num = sev_den = 0.0
+    n_sev = 0
+    for r in rs:
+        s, t = r.get("severity_sum"), r.get("severity_total")
+        if isinstance(s, int | float) and isinstance(t, int | float) and t:
+            sev_num += s
+            sev_den += t
+            n_sev += 1
+    return {
+        "n_runs": len(rs),
+        "mean_score": (sum(scores) / len(scores)) if scores else None,
+        "label_breakdown": dict(labels),
+        "severity_score": (sev_num / sev_den) if sev_den else None,
+        "n_severity_scored": n_sev,
+    }
+
+
 def _aggregate(runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Group runs by (agent, model) → per-mode mean score + counts."""
+    """Group runs by (agent, model) → per-mode metrics.
+
+    Each mode cell's headline metrics (mean_score, severity_score, …) are over
+    DEFAULT-effort runs only — that's the LLM ranking. `reasoning_breakdown`
+    holds the same metrics per effort bucket ("default" + each overridden
+    level) for the reasoning-effort chart. A default-effort run thus feeds
+    both; an overridden-effort run feeds only the breakdown.
+    """
 
     bucket: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = defaultdict(
         lambda: defaultdict(list)
@@ -120,36 +170,23 @@ def _aggregate(runs: list[dict[str, Any]]) -> dict[str, Any]:
     for (agent, model), per_mode in sorted(bucket.items()):
         modes: dict[str, Any] = {}
         for mode, mode_runs in per_mode.items():
-            scores = [r["score"] for r in mode_runs if isinstance(r.get("score"), int | float)]
-            label_counts: dict[str, int] = defaultdict(int)
+            # LLM ranking row = DEFAULT-effort runs only (fair, like-for-like).
+            # Severity here is MICRO-averaged (Σ matrix-sum / Σ claim-count) so a
+            # single miss/mislabel is diluted across the claim pool, not per-run
+            # ratios; it can go negative, exposed as-is.
+            default_runs = [r for r in mode_runs if _effort_bucket(r) == DEFAULT_EFFORT_BUCKET]
+            cell = _cell_metrics(default_runs)
+            # Reasoning-effort chart = every effort bucket ("default" + each
+            # overridden level). Default-effort runs appear here AND in the
+            # ranking above; overridden-effort runs appear ONLY here.
+            by_effort: dict[str, list[dict[str, Any]]] = defaultdict(list)
             for r in mode_runs:
-                lab = r.get("label")
-                if lab:
-                    label_counts[lab] += 1
-            # Severity score: MICRO-average across this cell's runs — pool the
-            # raw numerators/denominators (Σ matrix-sum / Σ claim-count) rather
-            # than averaging per-run ratios. This dilutes a single miss /
-            # mislabel across the whole claim pool, so one slip doesn't tank
-            # the cell; only systematic miscalibration moves it (and it can go
-            # negative, exposed as-is). Runs without severity are skipped.
-            sev_num = 0.0
-            sev_den = 0.0
-            n_sev = 0
-            for r in mode_runs:
-                s, t = r.get("severity_sum"), r.get("severity_total")
-                if isinstance(s, int | float) and isinstance(t, int | float) and t:
-                    sev_num += s
-                    sev_den += t
-                    n_sev += 1
-            modes[mode] = {
-                "n_runs": len(mode_runs),
-                "mean_score": (sum(scores) / len(scores)) if scores else None,
-                "label_breakdown": dict(label_counts),
-                # Micro-averaged severity score over runs that carried it.
-                # null when no run in this cell had a scorable severity.
-                "severity_score": (sev_num / sev_den) if sev_den else None,
-                "n_severity_scored": n_sev,
+                by_effort[_effort_bucket(r)].append(r)
+            cell["reasoning_breakdown"] = {
+                eff: _cell_metrics(rs) for eff, rs in sorted(by_effort.items())
             }
+            cell["n_runs_all"] = len(mode_runs)  # incl. overridden-effort runs
+            modes[mode] = cell
         agents.append({"agent": agent, "model": model, "modes": modes})
     return {
         "schema_version": SCHEMA_VERSION,
