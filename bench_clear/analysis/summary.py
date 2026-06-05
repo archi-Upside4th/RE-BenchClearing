@@ -51,6 +51,11 @@ _COLUMNS: tuple[str, ...] = (
     "mode",
     # Reasoning-effort knob (vendor-specific; "" when unset)
     "reasoning_effort",
+    # Cell-4 skill experiment: `skill` = injected SKILL.md stem (null when no
+    # skill → main ranking); `runtime` = "agent" (CLI scaffold) | "api"
+    # (API-direct). The dashboard routes skill!=null trials to its Skills chart.
+    "skill",
+    "runtime",
     # Headline grade
     "label",
     "score",
@@ -102,6 +107,41 @@ def _scaffold_of(agent: str | None) -> str | None:
     return _SCAFFOLD_BY_AGENT.get((agent or "").lower())
 
 
+# Alias / floating-tag → canonical model id (must match the dashboard's model
+# registry keys). The runtime model often carries a routing prefix
+# ("openai-api/…", "openrouter/anthropic/…"), a free-tier suffix (":free"), or
+# a vendor-CLI alias ("opus", "gemini-flash-latest") — none of which match the
+# dashboard's canonical ids. The trial feed emits the canonical form so the
+# board doesn't fragment one model into several rows. (Run JSONL keeps the raw
+# id for provenance.)
+_MODEL_ALIASES: dict[str, str] = {
+    "opus": "claude-opus-4.8",
+    "sonnet": "claude-sonnet-4.6",
+    "gemini-flash-latest": "gemini-3.5-flash",
+    "gemini-pro-latest": "gemini-3.1-pro",
+    "deepseek-v4-pro": "deepseek-v4",
+    "deepseek-v4-flash": "deepseek-v4",
+}
+
+
+def _canonical_model(model: str | None) -> str:
+    """Normalize a runtime model id to the dashboard's canonical id."""
+    if not model:
+        return ""
+    m = model.strip()
+    if "/" in m:
+        m = m.rsplit("/", 1)[-1]  # drop provider prefix (openai-api/, openrouter/anthropic/, …)
+    if m.lower().endswith(":free"):
+        m = m[: -len(":free")]  # OpenRouter free-tier suffix
+    key = m.lower()
+    if key in _MODEL_ALIASES:
+        return _MODEL_ALIASES[key]
+    for suf in ("-preview", "-latest"):  # floating tags
+        if key.endswith(suf):
+            return m[: -len(suf)]
+    return m
+
+
 def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
     """Project the verbose `_summary(events)` dict onto our flat CSV
     schema. Missing fields become empty string (CSV) / null (JSONL)."""
@@ -114,8 +154,15 @@ def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
         # scaffold + model = the measured-unit pair (the conceptual "agent").
         # null scaffold ⇒ LLM-direct (no coding-agent runtime).
         "scaffold": _scaffold_of(s.get("agent")),
-        "model": s.get("model") or "",
+        # Canonical model id (provider prefix / :free / vendor alias stripped)
+        # so it matches the dashboard registry. Raw id stays in the run JSONL.
+        "model": _canonical_model(s.get("model")),
         "mode": s.get("mode") or "",
+        # Cell-4 skill experiment fields (dashboard Skills chart). `skill` is
+        # the injected SKILL.md stem, null when none (→ main ranking). `runtime`
+        # buckets the harness type.
+        "skill": s.get("skill_name") or None,
+        "runtime": "agent" if _scaffold_of(s.get("agent")) else "api",
         "reasoning_effort": s.get("reasoning_effort") or "",
         "label": s.get("label") or "",
         "score": s.get("score"),
