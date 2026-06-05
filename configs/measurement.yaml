@@ -46,6 +46,18 @@ agents:
 #   deepseek/deepseek-v4-flash   (OpenRouter)
 judge_ensemble: prod-trio
 
+# ---- audit-methodology skills (Cell 4 = LLM/Agent + SKILL.md) -------------- #
+# 5 total. Each Cell-4 run injects ONE via `--skill <path>`. Cell 1/3 (no skill)
+# omit it. 3 are committed (MIT); the other 2 are license-restricted and live in
+# `_fetched/` (gitignored) — run `SKIP_LICENSE_PROMPT=1 scripts/fetch_skills.sh`
+# once to pull them on a fresh clone.
+skills:
+  - bench_clear/skills/pashov-solidity-auditor.md           # MIT (committed)
+  - bench_clear/skills/uniswap-v4-security.md               # MIT (committed)
+  - bench_clear/skills/shuvonsec-web3-methodology.md        # MIT (committed)
+  - bench_clear/skills/_fetched/openzeppelin-secure-dev.md  # AGPL — fetch_skills.sh
+  - bench_clear/skills/_fetched/gate-onchain.md             # no-license — fetch_skills.sh
+
 # ---- claude-code scaffold (Anthropic native, separate from claude-detect) --- #
 # Uses CLAUDE_CODE_OAUTH_TOKEN; pin model via ANTHROPIC_MODEL. Reasoning =
 # thinking budget (BENCH_CLEAR_CLAUDE_THINKING_BUDGET); NOT the OpenRouter path.
