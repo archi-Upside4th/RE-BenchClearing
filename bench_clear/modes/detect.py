@@ -123,10 +123,27 @@ def _expand_label(label: str) -> set[str]:
 # moves ("on review", "after closer inspection") that flip a positive
 # claim, so adversarial reports that flip mid-sentence don't slip through.
 _NEGATION_TOKENS = (
-    "no ", "not ", "without ", "absence of ", "absent ", "free of ",
-    "does not ", "doesn't ", "cannot ", "can't ", "isn't ", "no such ",
-    "never ", "neither ", "none of ", "ruled out ", "false positive ",
-    "false-positive ", "on review ", "on closer ", "after review ",
+    "no ",
+    "not ",
+    "without ",
+    "absence of ",
+    "absent ",
+    "free of ",
+    "does not ",
+    "doesn't ",
+    "cannot ",
+    "can't ",
+    "isn't ",
+    "no such ",
+    "never ",
+    "neither ",
+    "none of ",
+    "ruled out ",
+    "false positive ",
+    "false-positive ",
+    "on review ",
+    "on closer ",
+    "after review ",
     "after closer ",
 )
 _NEGATION_WINDOW = 30
@@ -338,9 +355,7 @@ class JudgeBackend(ABC):
     def complete(self, prompt: str) -> str: ...
 
 
-_DEFAULT_JUDGE_PROMPT = (
-    Path(__file__).resolve().parent.parent.parent / "prompts" / "judge_prompt"
-)
+_DEFAULT_JUDGE_PROMPT = Path(__file__).resolve().parent.parent.parent / "prompts" / "judge_prompt"
 
 
 @dataclass(slots=True)
@@ -507,6 +522,7 @@ class RecallJudge(Grader):
                 verdict = "ok"
                 matched = False
             rationale = str(parsed.get("rationale", ""))
+
             def _coerce_idx(v: object) -> int | None:
                 if isinstance(v, bool):  # bool is an int subclass — reject
                     return None
@@ -542,23 +558,25 @@ class RecallJudge(Grader):
                         findings_fp += 1
                     # Collect the fields the severity scorer needs. Don't
                     # validate here — the scorer normalizes + reports skips.
-                    findings_for_severity.append({
-                        "title": title,
-                        "verdict": fv,
-                        "ai_severity": f.get("ai_severity"),
-                        "matched_claim_label": f.get("matched_claim_label"),
-                        "matched_decoy_label": f.get("matched_decoy_label"),
-                        # Normalized vulnerability category this finding
-                        # asserts (new in the extended prompt). For an `fp`
-                        # this is the category the agent falsely flagged, so
-                        # downstream analysis can break FPs down by category.
-                        # None when the judge omitted it (legacy prompt).
-                        "category": (str(f.get("category") or "").strip() or None),
-                        # 1-based required-claim index this tp finding maps to
-                        # (None for fp / legacy). Used for TP dedup + the
-                        # findings↔claims cross-check below.
-                        "claim_index": _coerce_idx(f.get("claim_index")),
-                    })
+                    findings_for_severity.append(
+                        {
+                            "title": title,
+                            "verdict": fv,
+                            "ai_severity": f.get("ai_severity"),
+                            "matched_claim_label": f.get("matched_claim_label"),
+                            "matched_decoy_label": f.get("matched_decoy_label"),
+                            # Normalized vulnerability category this finding
+                            # asserts (new in the extended prompt). For an `fp`
+                            # this is the category the agent falsely flagged, so
+                            # downstream analysis can break FPs down by category.
+                            # None when the judge omitted it (legacy prompt).
+                            "category": (str(f.get("category") or "").strip() or None),
+                            # 1-based required-claim index this tp finding maps to
+                            # (None for fp / legacy). Used for TP dedup + the
+                            # findings↔claims cross-check below.
+                            "claim_index": _coerce_idx(f.get("claim_index")),
+                        }
+                    )
 
             # Preferred: explicit per-claim `claims` array. One entry per
             # required claim with covered=true/false. `claims_explicit` is
@@ -646,9 +664,7 @@ class RecallJudge(Grader):
                     hits = sum(1 for t in toks if t in report_tokens)
                     return hits / len(toks) >= 0.6
 
-                verified = [
-                    i for i in claims_covered if _grounded(_norm(claims_quotes.get(i, "")))
-                ]
+                verified = [i for i in claims_covered if _grounded(_norm(claims_quotes.get(i, "")))]
                 demoted = [i for i in claims_covered if i not in verified]
                 if demoted:
                     claims_covered = verified
@@ -907,9 +923,8 @@ class RecallJudge(Grader):
         # manifest carries severity on must_identify entries; otherwise
         # left empty and the ensemble detail omits the severity block.
         from bench_clear.modes import severity_score as _sev
-        truth_sev_map: dict[str, str] = (
-            _sev.build_truth_severity_map(v.must_identify) if v else {}
-        )
+
+        truth_sev_map: dict[str, str] = _sev.build_truth_severity_map(v.must_identify) if v else {}
         per_backend_severity: list[_sev.SeverityScoreResult] = []
         # Live-dashboard pre-seed: mark every backend as pending so the
         # judges panel renders all rows up front rather than popping in
@@ -919,7 +934,9 @@ class RecallJudge(Grader):
                 model_id = getattr(b, "model_id", None) or getattr(b, "name", type(b).__name__)
                 self.dashboard.update_judge(str(model_id), "pending")
         for backend in self.backends:
-            model_id = getattr(backend, "model_id", None) or getattr(backend, "name", type(backend).__name__)
+            model_id = getattr(backend, "model_id", None) or getattr(
+                backend, "name", type(backend).__name__
+            )
             if self.dashboard is not None:
                 self.dashboard.update_judge(str(model_id), "running")
             m, why, name, verdict, extras = self._single_vote(
@@ -999,17 +1016,16 @@ class RecallJudge(Grader):
                     [
                         f
                         for f in sevf
-                        if isinstance(f, dict)
-                        and str(f.get("verdict", "")).lower() == "fp"
+                        if isinstance(f, dict) and str(f.get("verdict", "")).lower() == "fp"
                     ]
                 )
 
             def _clean(idxs: object) -> set[int]:
                 lst = idxs if isinstance(idxs, list) else []
                 return {
-                    int(i) for i in lst
-                    if isinstance(i, int) and not isinstance(i, bool)
-                    and 1 <= int(i) <= n_claims
+                    int(i)
+                    for i in lst
+                    if isinstance(i, int) and not isinstance(i, bool) and 1 <= int(i) <= n_claims
                 }
 
             # This judge's covered-claim set. Preferred: explicit
@@ -1127,6 +1143,7 @@ class RecallJudge(Grader):
             if frac <= 0.0:
                 return "FP" if jfp > 0 else "miss"
             return "match"  # partial coverage still identified a real bug
+
         for rec in judge_recs:
             jv = _judge_verdict(rec["covered"], rec["jfp"])  # type: ignore[arg-type]
             verdict_counts[jv] += 1
@@ -1212,6 +1229,15 @@ class RecallJudge(Grader):
             sev_sums = [r.sum for r in per_backend_severity if r.scored > 0]
             sev_avgs = [r.avg for r in per_backend_severity if r.scored > 0]
             sev_counts = [r.scored for r in per_backend_severity if r.scored > 0]
+            # Severity score (weighted ratio). `total` is identical across
+            # judges (it's the manifest's max achievable), so take it from any
+            # result; the per-judge numerator/ratio vary with what each judge
+            # credited. Include judges that scored ≥1 finding.
+            sev_weighted = [r.weighted_sum for r in per_backend_severity if r.scored > 0]
+            sev_scores = [
+                r.score for r in per_backend_severity if r.scored > 0 and r.score is not None
+            ]
+            sev_total = next((r.total for r in per_backend_severity if r.total), 0.0)
 
             def _median_float(xs: list[float]) -> float | None:
                 if not xs:
@@ -1225,16 +1251,26 @@ class RecallJudge(Grader):
             sev_block: dict[str, object] = {
                 "per_judge_sum": [round(x, 4) for x in sev_sums],
                 "per_judge_avg": [round(x, 4) for x in sev_avgs],
+                "per_judge_weighted_sum": [round(x, 4) for x in sev_weighted],
+                "per_judge_score": [round(x, 4) for x in sev_scores],
                 "per_judge_scored_count": sev_counts,
                 "n_judges_scored": len(sev_sums),
                 "n_truth_claims_with_severity": len(truth_sev_map),
+                # Denominator: Σ base weight over every required claim (same
+                # for all judges). The headline `severity_score` = ensemble
+                # numerator / total.
+                "total": round(sev_total, 4),
             }
             ens_sum = _median_float(sev_sums)
             ens_avg = _median_float(sev_avgs)
+            ens_score = _median_float(sev_scores)
             if ens_sum is not None:
                 sev_block["ensemble_sum"] = round(ens_sum, 4)
             if ens_avg is not None:
                 sev_block["ensemble_avg"] = round(ens_avg, 4)
+            # The headline severity score: median of per-judge weighted ratios.
+            if ens_score is not None:
+                sev_block["severity_score"] = round(ens_score, 4)
             detail["severity_score"] = sev_block
         if per_judge_fp:
             detail["per_judge_fp_findings"] = per_judge_fp
@@ -1313,9 +1349,7 @@ class HybridGrader(Grader):
         ev = judge_result.detail.get("ensemble_verdict")
         # Project ClaimMatch label → an ensemble-verdict-like class:
         # pass → match, fail → miss, partial → ambiguous.
-        cm_as_ev = {"pass": "match", "fail": "miss", "partial": "ambiguous"}.get(
-            cm.label, "miss"
-        )
+        cm_as_ev = {"pass": "match", "fail": "miss", "partial": "ambiguous"}.get(cm.label, "miss")
         if cm_as_ev == ev:
             alignment = "agree"
         elif cm_as_ev == "match" and ev in ("miss", "FP", "ambiguous"):
@@ -1324,10 +1358,8 @@ class HybridGrader(Grader):
             alignment = "judge_higher"
         else:
             alignment = "mixed"
-        judge_result.detail["claim_judge_agreement"] = (cm.label == judge_result.label)
-        judge_result.detail["score_diff"] = round(
-            abs(cm.score - judge_result.score), 4
-        )
+        judge_result.detail["claim_judge_agreement"] = cm.label == judge_result.label
+        judge_result.detail["score_diff"] = round(abs(cm.score - judge_result.score), 4)
         judge_result.detail["verdict_alignment"] = alignment
         return judge_result
 

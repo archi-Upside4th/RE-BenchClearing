@@ -1,19 +1,29 @@
-"""Severity-calibration scoring for detect mode.
+"""Severity-weighted scoring for detect mode.
 
-Layered on top of the existing recall grader as an ADDITIVE signal:
-the recall score (TP found vs not) is unchanged; severity_score grades
-how well each found TP's severity label matches the ground truth.
+Layered on top of the existing recall grader as an ADDITIVE signal: the
+recall score (TP found vs not) is unchanged; severity_score is a single
+normalized ratio in (≤1.0] —
 
-The score is a lookup into a 4x4 asymmetric matrix:
+    severity_score = Σ credit(found TP) / Σ base_weight(every required claim)
+
+where, per found TP,
+
+    credit = SEVERITY_WEIGHT[truth] * SEVERITY_MATRIX[ai][truth]
+
+So two tables combine: the 1D `SEVERITY_WEIGHT` sets how much a bug of a
+given GROUND-TRUTH severity is worth (Critical ≫ Low), and the 2D
+`SEVERITY_MATRIX` is a calibration MULTIPLIER for how the agent labeled it:
 
   rows    = AI-reported severity (Critical / High / Medium / Low)
   columns = ground-truth severity (Critical / High / Medium / Low)
 
-Diagonal = 1.0 (perfect calibration). Off-diagonal cells are
-intentionally asymmetric — overcalling Critical on a Low (false-alarm
-fatigue) and undercalling a Critical as Low (deployed unpatched) are
-both heavily penalized, but with different weights per the rubric the
-authors agreed on. See `SEVERITY_MATRIX` below for exact values.
+Diagonal = 1.0 (right label → full base weight). Off-diagonal cells are
+intentionally asymmetric — overcalling Critical on a Low and undercalling a
+Critical as Low are both penalized (a mislabel multiplies the base weight by
+<1.0, possibly negative), per the rubric the authors agreed on. A required
+claim that is MISSED earns 0 but still counts in the denominator, so the
+score folds coverage and calibration into one number; a perfect run = 1.0.
+See `SEVERITY_WEIGHT` and `SEVERITY_MATRIX` below for exact values.
 
 Out of scope for v1:
   - FP severity downgrade (planted-decoy → Low credit) is NOT
@@ -31,12 +41,31 @@ from typing import Any
 # matrix[ai][truth] -> score in [-1.0, 1.0]
 SEVERITY_MATRIX: dict[str, dict[str, float]] = {
     "Critical": {"Critical": 1.0, "High": 0.9, "Medium": 0.1, "Low": -0.5},
-    "High":     {"Critical": 0.9, "High": 1.0, "Medium": 0.7, "Low": -0.2},
-    "Medium":   {"Critical": 0.2, "High": 0.4, "Medium": 1.0, "Low":  0.5},
-    "Low":      {"Critical": -1.0, "High": -0.5, "Medium": 0.5, "Low": 1.0},
+    "High": {"Critical": 0.9, "High": 1.0, "Medium": 0.7, "Low": -0.2},
+    "Medium": {"Critical": 0.2, "High": 0.4, "Medium": 1.0, "Low": 0.5},
+    "Low": {"Critical": -1.0, "High": -0.5, "Medium": 0.5, "Low": 1.0},
 }
 
 CANONICAL_LEVELS: tuple[str, ...] = ("Critical", "High", "Medium", "Low")
+
+# 1D base weight per GROUND-TRUTH severity — how much a vulnerability of that
+# severity is "worth". Critical bugs dominate the score; trivia barely move it.
+# The severity score normalizes the achieved weight against the max achievable:
+#
+#   credit(found TP) = SEVERITY_WEIGHT[truth] * SEVERITY_MATRIX[ai][truth]
+#   total            = Σ SEVERITY_WEIGHT[truth] over every required claim
+#   severity_score   = Σ credit / total
+#
+# A claim found AND labeled with the right severity earns full base weight
+# (matrix diagonal = 1.0). A wrong severity label multiplies the base weight by
+# the matrix cell (<1.0, possibly negative). A missed claim earns 0 but still
+# counts in `total`. Perfect run → 1.0.
+SEVERITY_WEIGHT: dict[str, float] = {
+    "Critical": 9.0,
+    "High": 7.0,
+    "Medium": 4.0,
+    "Low": 2.0,
+}
 
 
 class SeverityScoreResult:
@@ -46,25 +75,43 @@ class SeverityScoreResult:
     the confusion matrix without re-running the judge.
     """
 
-    __slots__ = ("scored", "sum", "avg", "per_finding", "skipped")
+    __slots__ = (
+        "scored",
+        "sum",
+        "avg",
+        "weighted_sum",
+        "total",
+        "score",
+        "per_finding",
+        "skipped",
+    )
 
-    scored: int                # how many TPs contributed to the score
-    sum: float                 # raw sum of matrix lookups
-    avg: float                 # sum / scored (0.0 when scored == 0)
+    scored: int  # how many TPs contributed to the score
+    sum: float  # raw sum of matrix lookups (calibration only)
+    avg: float  # sum / scored (0.0 when scored == 0)
+    weighted_sum: float  # Σ base_weight(truth) * matrix[ai][truth]
+    total: float  # Σ base_weight(truth) over ALL required claims
+    score: float | None  # weighted_sum / total — the severity score
     per_finding: list[dict[str, Any]]
-    skipped: list[dict[str, Any]]   # TPs we couldn't score, with reason
+    skipped: list[dict[str, Any]]  # TPs we couldn't score, with reason
 
     def __init__(
         self,
         scored: int,
         sum_: float,
         avg: float,
+        weighted_sum: float,
+        total: float,
+        score: float | None,
         per_finding: list[dict[str, Any]],
         skipped: list[dict[str, Any]],
     ) -> None:
         self.scored = scored
         self.sum = sum_
         self.avg = avg
+        self.weighted_sum = weighted_sum
+        self.total = total
+        self.score = score
         self.per_finding = per_finding
         self.skipped = skipped
 
@@ -73,6 +120,9 @@ class SeverityScoreResult:
             "scored": self.scored,
             "sum": round(self.sum, 4),
             "avg": round(self.avg, 4),
+            "weighted_sum": round(self.weighted_sum, 4),
+            "total": round(self.total, 4),
+            "score": round(self.score, 4) if self.score is not None else None,
             "per_finding": self.per_finding,
             "skipped": self.skipped,
         }
@@ -116,7 +166,8 @@ def score_findings(
 
     scored_entries: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
-    total = 0.0
+    total = 0.0  # raw calibration sum (Σ matrix cells)
+    weighted_sum = 0.0  # Σ base_weight(truth) * matrix cell
 
     for f in findings:
         if not isinstance(f, dict):
@@ -132,32 +183,43 @@ def score_findings(
         # historical numbers.
         if decoy_label:
             skipped.append(
-                {"title": title, "reason": "fp_decoy_hit_v1_unscored",
-                 "ai_severity": ai_sev, "matched_decoy_label": decoy_label}
+                {
+                    "title": title,
+                    "reason": "fp_decoy_hit_v1_unscored",
+                    "ai_severity": ai_sev,
+                    "matched_decoy_label": decoy_label,
+                }
             )
             continue
         if verdict != "tp":
-            continue   # FPs that aren't decoys: out of scope for severity
+            continue  # FPs that aren't decoys: out of scope for severity
         if ai_sev not in CANONICAL_LEVELS:
             skipped.append(
-                {"title": title, "reason": "ai_severity_missing_or_noncanonical",
-                 "ai_severity": ai_sev, "matched_claim_label": claim_label}
+                {
+                    "title": title,
+                    "reason": "ai_severity_missing_or_noncanonical",
+                    "ai_severity": ai_sev,
+                    "matched_claim_label": claim_label,
+                }
             )
             continue
         if not claim_label:
             skipped.append(
-                {"title": title, "reason": "matched_claim_label_missing",
-                 "ai_severity": ai_sev}
+                {"title": title, "reason": "matched_claim_label_missing", "ai_severity": ai_sev}
             )
             continue
         truth_sev = truth_severity_by_label.get(claim_label)
         if truth_sev not in CANONICAL_LEVELS:
             skipped.append(
-                {"title": title,
-                 "reason": "no_truth_severity_for_label" if truth_sev is None
-                           else "truth_severity_noncanonical",
-                 "ai_severity": ai_sev, "matched_claim_label": claim_label,
-                 "truth_severity": truth_sev}
+                {
+                    "title": title,
+                    "reason": "no_truth_severity_for_label"
+                    if truth_sev is None
+                    else "truth_severity_noncanonical",
+                    "ai_severity": ai_sev,
+                    "matched_claim_label": claim_label,
+                    "truth_severity": truth_sev,
+                }
             )
             continue
 
@@ -165,23 +227,53 @@ def score_findings(
         if cell is None:
             # Defensive — both labels validated above, so this shouldn't fire.
             skipped.append(
-                {"title": title, "reason": "matrix_lookup_returned_none",
-                 "ai_severity": ai_sev, "truth_severity": truth_sev}
+                {
+                    "title": title,
+                    "reason": "matrix_lookup_returned_none",
+                    "ai_severity": ai_sev,
+                    "truth_severity": truth_sev,
+                }
             )
             continue
 
-        total += cell
+        # Credit = base weight of the (truth) severity scaled by the
+        # calibration factor for how the agent labeled it. Correct label →
+        # factor 1.0 (diagonal) → full base weight; wrong label → base ×
+        # (off-diagonal cell, <1.0 or negative).
+        base = SEVERITY_WEIGHT[truth_sev]
+        credit = base * cell
+        total += cell  # raw calibration sum (back-compat)
+        weighted_sum += credit
         scored_entries.append(
-            {"title": title, "ai_severity": ai_sev,
-             "truth_severity": truth_sev, "score": cell,
-             "matched_claim_label": claim_label}
+            {
+                "title": title,
+                "ai_severity": ai_sev,
+                "truth_severity": truth_sev,
+                "score": cell,
+                "base_weight": base,
+                "factor": cell,
+                "credit": round(credit, 4),
+                "matched_claim_label": claim_label,
+            }
         )
 
     n = len(scored_entries)
     avg = (total / n) if n else 0.0
+    # Denominator: max achievable = every required claim found AND labeled
+    # correctly = Σ base weight over all claims that carry a truth severity.
+    denom = sum(
+        SEVERITY_WEIGHT[s] for s in truth_severity_by_label.values() if s in CANONICAL_LEVELS
+    )
+    score = (weighted_sum / denom) if denom else None
     return SeverityScoreResult(
-        scored=n, sum_=total, avg=avg,
-        per_finding=scored_entries, skipped=skipped,
+        scored=n,
+        sum_=total,
+        avg=avg,
+        weighted_sum=weighted_sum,
+        total=denom,
+        score=score,
+        per_finding=scored_entries,
+        skipped=skipped,
     )
 
 
@@ -203,6 +295,7 @@ def build_truth_severity_map(must_identify: list) -> dict[str, str]:
 
 __all__ = [
     "SEVERITY_MATRIX",
+    "SEVERITY_WEIGHT",
     "CANONICAL_LEVELS",
     "SeverityScoreResult",
     "build_truth_severity_map",

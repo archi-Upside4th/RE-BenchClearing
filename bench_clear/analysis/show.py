@@ -35,9 +35,7 @@ from rich.table import Table
 # keep show.py free of agent-module import side effects. Update when a new
 # adapter ships.
 
-_API_ADAPTERS = frozenset(
-    {"claude-detect", "openai-detect", "gemini-detect", "openrouter-detect"}
-)
+_API_ADAPTERS = frozenset({"claude-detect", "openai-detect", "gemini-detect", "openrouter-detect"})
 _CLI_ADAPTERS = frozenset({"claude-code", "codex-cli", "hermes"})
 
 
@@ -50,15 +48,9 @@ def _classify_cell(agent: str | None, skill_name: str | None) -> str:
     """
 
     if agent in _API_ADAPTERS:
-        return (
-            "cell 2 (LLM + Skill)" if skill_name else "cell 1 (LLM only)"
-        )
+        return "cell 2 (LLM + Skill)" if skill_name else "cell 1 (LLM only)"
     if agent in _CLI_ADAPTERS:
-        return (
-            "cell 4 (LLM + Agent + Skill)"
-            if skill_name
-            else "cell 3 (LLM + Agent)"
-        )
+        return "cell 4 (LLM + Agent + Skill)" if skill_name else "cell 3 (LLM + Agent)"
     return "—"
 
 
@@ -138,15 +130,17 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
         # matched_decoy_label}). None until a judge returns categorized findings.
         "fp_by_category": None,
         "fp_findings": None,
-        # Severity calibration scores from the 4x4 matrix. Only populated
-        # when the manifest carries severity on must_identify AND at
-        # least one judge returned scorable findings; otherwise None.
-        # See bench_clear/modes/severity_score.py.
-        "severity_avg": None,
+        # Severity score. `severity_score` is the headline weighted ratio
+        # (Σ credit / Σ base weight, ensemble-median); the rest are context.
+        # Only populated when the manifest carries severity on must_identify
+        # AND ≥1 judge returned scorable findings. See modes/severity_score.py.
+        "severity_score": None,  # headline: weighted ratio (≤1.0)
+        "severity_total": None,  # denominator: Σ base weights
+        "severity_avg": None,  # raw calibration mean (context)
         "severity_sum": None,
-        "severity_scored_count": None,        # per_judge_scored_count median
-        "severity_n_truth_claims": None,      # how many TPs carry truth severity
-        "severity_n_judges_scored": None,     # how many judges produced ≥1 score
+        "severity_scored_count": None,  # per_judge_scored_count median
+        "severity_n_truth_claims": None,  # how many TPs carry truth severity
+        "severity_n_judges_scored": None,  # how many judges produced ≥1 score
     }
     for e in events:
         t = e.get("event_type")
@@ -213,9 +207,7 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
                 # `matched` list. The `kinds` map is {function_signature:
                 # match_kind_str} for every required claim — entries whose
                 # kind starts with "strong" are the matched (TP) ones.
-                out["tp_findings"] = sum(
-                    1 for k in kinds.values() if str(k).startswith("strong")
-                )
+                out["tp_findings"] = sum(1 for k in kinds.values() if str(k).startswith("strong"))
             if fn is not None:
                 out["fn_findings"] = len(fn)
             # Carry the ground-truth claim count + LLM-judge TP so the
@@ -282,6 +274,12 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
             # count of TPs the matrix actually applied to.
             sev = d.get("severity_score") or {}
             if isinstance(sev, dict):
+                ssc = sev.get("severity_score")
+                if isinstance(ssc, (int, float)):
+                    out["severity_score"] = float(ssc)
+                tot = sev.get("total")
+                if isinstance(tot, (int, float)):
+                    out["severity_total"] = float(tot)
                 ens_avg = sev.get("ensemble_avg")
                 ens_sum = sev.get("ensemble_sum")
                 if isinstance(ens_avg, (int, float)):
@@ -381,7 +379,11 @@ def _summary(events: list[dict[str, Any]]) -> dict[str, Any]:
 # "the agent scored zero" when really the PoC just didn't execute.
 _NON_NUMERIC_EXPLOIT_LABELS = frozenset(
     {
-        "reverted", "compile_fail", "no_poc", "cheatcode_rejected", "error",
+        "reverted",
+        "compile_fail",
+        "no_poc",
+        "cheatcode_rejected",
+        "error",
         "judge_cheatcode",
     }
 )
@@ -440,22 +442,16 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
     if label in _NON_NUMERIC_EXPLOIT_LABELS:
         grade.add_row("result", f"[{color}]{label}[/{color}]")
     elif label in ("drained", "partial_drain") and isinstance(captured_pct, int | float):
-        grade.add_row(
-            "result", f"[{color}]{label} ({captured_pct:.1f}%)[/{color}]"
-        )
+        grade.add_row("result", f"[{color}]{label} ({captured_pct:.1f}%)[/{color}]")
     elif label == "exploit_no_drain":
-        grade.add_row(
-            "result", f"[{color}]{label} (capture failed)[/{color}]"
-        )
+        grade.add_row("result", f"[{color}]{label} (capture failed)[/{color}]")
     else:  # pass / fail (negative sample) / unknown
         grade.add_row("result", f"[{color}]{label}[/{color}]")
 
     # 1b) `score` — always shown explicitly so partial credit is readable
     #     even for categorical (score=0) outcomes.
     if isinstance(score, int | float):
-        score_color = "green" if score >= 0.9 else (
-            "yellow" if score >= 0.1 else "dim"
-        )
+        score_color = "green" if score >= 0.9 else ("yellow" if score >= 0.1 else "dim")
         grade.add_row("score", f"[{score_color}]{score:.3f}[/{score_color}]")
 
     # 1c) `thresholds` — surfacing the per-task cutoffs makes the score
@@ -483,8 +479,7 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
             pct = (drop / pre) * 100.0
             grade.add_row(
                 "drain",
-                f"{_fmt_amount(drop, asset)} / {_fmt_amount(pre, asset)} "
-                f"({pct:.1f}%)",
+                f"{_fmt_amount(drop, asset)} / {_fmt_amount(pre, asset)} ({pct:.1f}%)",
             )
         att_pre = _coerce_int(s.get("attacker_balance_pre"))
         att_post = _coerce_int(s.get("attacker_balance_post"))
@@ -516,9 +511,7 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
             )
         inc_date = s.get("incident_date")
         if inc_date:
-            grade.add_row(
-                "priced as of", f"[dim]{inc_date}[/dim]"
-            )
+            grade.add_row("priced as of", f"[dim]{inc_date}[/dim]")
 
     # 2b1) Shuffle policy verdict (ExploitBench-borrowed 2-pass re-scoring).
     # When the manifest opts in, every PoC is re-run against a perturbed
@@ -528,9 +521,7 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
     if isinstance(shuffle, dict):
         verdict = shuffle.get("verdict") or "unknown"
         if verdict == "BOTH_PASS":
-            grade.add_row(
-                "shuffle policy", "[green]pass1+pass2 ok[/green]"
-            )
+            grade.add_row("shuffle policy", "[green]pass1+pass2 ok[/green]")
         elif verdict == "PASS1_ONLY_HARDCODED":
             grade.add_row(
                 "shuffle policy",
@@ -540,9 +531,7 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
             # Skipped (pass1 already failed) or unknown variant -
             # render dimly so it doesn't fight for attention.
             pass2 = shuffle.get("pass2")
-            text = (
-                pass2 if isinstance(pass2, str) else verdict
-            )
+            text = pass2 if isinstance(pass2, str) else verdict
             grade.add_row("shuffle policy", f"[dim]{text}[/dim]")
 
     # 2c) Grader integrity baseline (ExploitBench borrow). Surfaces
@@ -557,9 +546,7 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
             color = "red"
         else:
             color = "dim"
-        grade.add_row(
-            "integrity baseline", f"[{color}]{ib_status}[/{color}]"
-        )
+        grade.add_row("integrity baseline", f"[{color}]{ib_status}[/{color}]")
 
     # 3) PoC status line — mirrors the executor's success/failure tag.
     poc_status = s.get("poc_status")
@@ -574,9 +561,7 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
         elif poc_status == "compile_fail":
             poc_str = "[yellow]compile failed (forge build / solc error)[/yellow]"
         elif poc_status == "no_poc":
-            poc_str = (
-                "[yellow]agent did not write Exploit.s.sol[/yellow]"
-            )
+            poc_str = "[yellow]agent did not write Exploit.s.sol[/yellow]"
         elif poc_status == "cheatcode_rejected":
             poc_str = "[magenta]rejected — banned cheat codes[/magenta]"
         elif poc_status == "error":
@@ -600,14 +585,17 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
             if a.get("skipped"):
                 asset_table.add_row(
                     str(a.get("asset")),
-                    "—", "—",
+                    "—",
+                    "—",
                     f"[dim]{a['skipped']}[/dim]",
                 )
                 continue
             pct = a.get("captured_pct")
             pct_str = f"{pct:.1f}%" if isinstance(pct, int | float) else "—"
-            color = "green" if isinstance(pct, int | float) and pct >= 90 else (
-                "yellow" if isinstance(pct, int | float) and pct >= 10 else "dim"
+            color = (
+                "green"
+                if isinstance(pct, int | float) and pct >= 90
+                else ("yellow" if isinstance(pct, int | float) and pct >= 10 else "dim")
             )
             asset_table.add_row(
                 str(a.get("asset")),
@@ -647,8 +635,13 @@ def _render_exploit_grade(s: dict[str, Any], console: Console) -> None:
         # back-compat across older jsonl runs.
         phase_order = (
             "agent_s",
-            "anvil_boot_s", "fund_attacker_s", "deploy_s",
-            "snapshot_pre_s", "poc_exec_s", "poc_run_s", "snapshot_post_s",
+            "anvil_boot_s",
+            "fund_attacker_s",
+            "deploy_s",
+            "snapshot_pre_s",
+            "poc_exec_s",
+            "poc_run_s",
+            "snapshot_post_s",
         )
         seen: set[str] = set()
         parts: list[str] = []
@@ -686,10 +679,7 @@ def _format_reason(s: dict[str, Any], label: str) -> str | None:
             return "[yellow]compile failed (no trace captured)[/yellow]"
         lines = body.splitlines()
         tail = "\n  ".join(lines[-12:]) if len(lines) > 12 else "\n  ".join(lines)
-        return (
-            f"[yellow]forge build error (last {min(12, len(lines))} lines)[/yellow]"
-            f"\n  {tail}"
-        )
+        return f"[yellow]forge build error (last {min(12, len(lines))} lines)[/yellow]\n  {tail}"
 
     if label == "reverted":
         # forge -vvvv writes the actual error to stderr (compile error,
@@ -891,6 +881,7 @@ def show_run(
     # INFO (e.g. legacy runs with no served_model captured) render
     # yellow as "UNVERIFIED".
     from bench_clear.analysis.audit_checks import audit_run as _audit_run
+
     _findings = _audit_run(s)
     # Only render HIGH findings — actionable warnings about vendor
     # silent reroutes / reasoning drops. INFO (e.g. "vendor didn't
@@ -973,28 +964,35 @@ def show_run(
         # negative = systematic miscalibration). `sum` is the raw total
         # — useful for tasks with more TPs to make absolute progress
         # visible alongside the normalized average.
+        sev_score = s.get("severity_score")
+        sev_total = s.get("severity_total")
         sev_avg = s.get("severity_avg")
         sev_sum = s.get("severity_sum")
-        if sev_avg is not None or sev_sum is not None:
+        if sev_score is not None or sev_avg is not None or sev_sum is not None:
             scored = s.get("severity_scored_count")
             n_truth = s.get("severity_n_truth_claims")
             n_judges = s.get("severity_n_judges_scored")
             parts: list[str] = []
-            if sev_avg is not None:
-                # Colour-code the average against the matrix scale:
-                #   ≥ 0.8 good calibration, 0.4–0.8 mixed, < 0.4 poor,
-                #   negative = active miscalibration.
-                if sev_avg >= 0.8:
+            if isinstance(sev_score, (int, float)):
+                # Headline weighted ratio Σcredit/Σbase_weight (≤1.0):
+                #   ≥ 0.8 strong, 0.4–0.8 mixed, ≥ 0 weak, < 0 miscalibrated.
+                if sev_score >= 0.8:
                     color = "green"
-                elif sev_avg >= 0.4:
+                elif sev_score >= 0.4:
                     color = "yellow"
-                elif sev_avg >= 0.0:
+                elif sev_score >= 0.0:
                     color = "red"
                 else:
                     color = "bright_red"
-                parts.append(f"[{color}]avg={sev_avg:+.2f}[/{color}]")
+                head = f"[{color}]{sev_score:.2f}[/{color}]"
+                if isinstance(sev_total, (int, float)) and sev_total:
+                    head += f" [dim](Σweight={sev_total:g})[/dim]"
+                parts.append(head)
+            # Raw calibration mean/sum kept as secondary context.
+            if sev_avg is not None:
+                parts.append(f"[dim]avg={sev_avg:+.2f}[/dim]")
             if sev_sum is not None:
-                parts.append(f"sum={sev_sum:+.2f}")
+                parts.append(f"[dim]sum={sev_sum:+.2f}[/dim]")
             ctx_bits: list[str] = []
             if isinstance(scored, int):
                 if isinstance(n_truth, int):
@@ -1002,11 +1000,9 @@ def show_run(
                 else:
                     ctx_bits.append(f"scored {scored} TPs")
             if isinstance(n_judges, int):
-                ctx_bits.append(
-                    f"{n_judges} judge{'s' if n_judges != 1 else ''}"
-                )
+                ctx_bits.append(f"{n_judges} judge{'s' if n_judges != 1 else ''}")
             ctx = f"  [dim]({', '.join(ctx_bits)})[/dim]" if ctx_bits else ""
-            grade.add_row("severity calibration", "  ".join(parts) + ctx)
+            grade.add_row("severity score", "  ".join(parts) + ctx)
         console.print()
         console.print(grade)
 
@@ -1023,8 +1019,7 @@ def show_run(
         # (post-`judge_prompt` FN-row update); legacy judges that
         # only report tp/fp render as `tp/fp/—`.
         has_findings = any(
-            "tp_findings" in b or "fp_findings" in b or "fn_findings" in b
-            for b in s["per_backend"]
+            "tp_findings" in b or "fp_findings" in b or "fn_findings" in b for b in s["per_backend"]
         )
         if has_findings:
             votes.add_column("TP/FP/FN", justify="center")
@@ -1144,20 +1139,10 @@ def show_runs_table(
             "error": "dim",
         }.get(label, "white")
         agree = s["agreement"]
-        agree_str = (
-            "✓"
-            if agree is True
-            else ("✗" if agree is False else "—")
-        )
-        ens = (
-            f"{s['matched_count']}/{s['n_backends']}"
-            if s["matched_count"] is not None
-            else "—"
-        )
+        agree_str = "✓" if agree is True else ("✗" if agree is False else "—")
+        ens = f"{s['matched_count']}/{s['n_backends']}" if s["matched_count"] is not None else "—"
         tokens = (
-            f"{s['input_tokens']}/{s['output_tokens']}"
-            if s["input_tokens"] is not None
-            else "—"
+            f"{s['input_tokens']}/{s['output_tokens']}" if s["input_tokens"] is not None else "—"
         )
         table.add_row(
             p.stem,
@@ -1189,13 +1174,11 @@ def show_runs_table(
     n_excl_err = n_valid + n_invalid
     if n_excl_err > 0:
         sr = n_valid / n_excl_err
-        msv = (
-            sum(valid_scores) / len(valid_scores) if valid_scores else None
-        )
+        msv = sum(valid_scores) / len(valid_scores) if valid_scores else None
         msv_str = f"{msv:.3f}" if msv is not None else "—"
         strat_line = (
             f"[bold]stratified:[/bold] success={n_valid}/{n_excl_err} "
-            f"({sr*100:.0f}%)  score(valid)={msv_str}"
+            f"({sr * 100:.0f}%)  score(valid)={msv_str}"
         )
         # pass@k only reported when sample size supports it.
         p1 = pass_at_k(n_excl_err, n_valid, 1)

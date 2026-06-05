@@ -65,12 +65,13 @@ _COLUMNS: tuple[str, ...] = (
     "fp_findings_estimate",
     "fn_findings",
     "n_required_claims",
-    # Severity calibration (4x4 AI-vs-truth matrix). `severity_avg` is the
-    # ensemble-median mean calibration score (0..1); `severity_scored_count`
-    # is how many TP findings the matrix applied to. Both null unless the
-    # manifest carries severity on must_identify AND a judge returned
-    # scorable TP findings. See bench_clear/modes/severity_score.py.
-    "severity_avg",
+    # Severity score. `severity_score` is the headline weighted ratio
+    # (Σ credit / Σ base weight, ensemble-median; ≤1.0). `severity_total` is
+    # the denominator (Σ base weights). Both null unless the manifest carries
+    # severity on must_identify AND a judge returned scorable TP findings.
+    # See bench_clear/modes/severity_score.py.
+    "severity_score",
+    "severity_total",
     "severity_scored_count",
     # Exploit-mode extras (empty for detect)
     "poc_status",
@@ -103,10 +104,12 @@ def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
         "fp_findings_estimate": s.get("fp_findings_estimate"),
         "fn_findings": s.get("fn_findings"),
         "n_required_claims": s.get("n_required_claims"),
-        # Severity calibration (4x4 matrix). All scalars; `severity_avg` /
+        # Severity score. All scalars; `severity_score` / `severity_total` /
         # `severity_scored_count` are in _COLUMNS so they also reach the flat
         # CSV, the rest are JSONL-only context. None until a judge scores ≥1
         # TP against a manifest that carries must_identify severities.
+        "severity_score": s.get("severity_score"),
+        "severity_total": s.get("severity_total"),
         "severity_avg": s.get("severity_avg"),
         "severity_sum": s.get("severity_sum"),
         "severity_scored_count": s.get("severity_scored_count"),
@@ -125,9 +128,7 @@ def _row_from_summary(s: dict[str, Any], *, run_id: str) -> dict[str, Any]:
     }
 
 
-def extract_summary_row(
-    jsonl_path: Path | str, *, run_id: str | None = None
-) -> dict[str, Any]:
+def extract_summary_row(jsonl_path: Path | str, *, run_id: str | None = None) -> dict[str, Any]:
     """Read a run's event JSONL and return its flat summary row.
 
     `run_id` defaults to the JSONL stem (the harness's standard
@@ -179,7 +180,8 @@ def append_row(
 
             _logging.getLogger(__name__).warning(
                 "summary schema changed; archived old %s → %s and started fresh",
-                csv_p.name, backup.name,
+                csv_p.name,
+                backup.name,
             )
             needs_header = True
     with csv_p.open("a", encoding="utf-8", newline="") as fh:
