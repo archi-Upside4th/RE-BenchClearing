@@ -422,6 +422,15 @@ def _llm_agent_for_model(model: str, mode: EvalMode) -> str:
     return f"{base}-{suffix}"
 
 
+# CLI-scaffold agents (cell 3/4). Exploit mode is disabled for these: the OpenAI
+# scaffolds (codex-cli, hermes `openai-api`) drive OpenAI's Responses API, whose
+# pre-generation cyber filter hard-blocks PoC generation, so scaffold exploit
+# coverage would be vendor-inconsistent. Scaffolds run DETECT only; exploit is
+# measured via the API-direct agents (chat/completions). Override with
+# BENCH_CLEAR_ALLOW_SCAFFOLD_EXPLOIT=1 (e.g. claude-code does work).
+_CLI_SCAFFOLD_AGENTS: frozenset[str] = frozenset({"claude-code", "codex-cli", "hermes"})
+
+
 def _apply_model_and_effort_env(
     agent: str, model: str | None, reasoning_effort: str | None
 ) -> None:
@@ -614,6 +623,23 @@ def run(
             f"[no --agent] LLM-direct: agent={agent}  model={model}",
             fg="cyan", err=True,
         )
+
+    # Exploit mode is disabled for CLI-scaffold agents (run DETECT only). The
+    # OpenAI scaffolds hit OpenAI's Responses-API cyber filter and can't produce
+    # a PoC; exploit is measured via API-direct agents instead.
+    if mode == EvalMode.EXPLOIT and agent in _CLI_SCAFFOLD_AGENTS:
+        if os.getenv("BENCH_CLEAR_ALLOW_SCAFFOLD_EXPLOIT") != "1":
+            typer.secho(
+                f"exploit mode is disabled for CLI-scaffold agents (--agent {agent}).\n"
+                "Scaffold agents (claude-code / codex-cli / hermes) run DETECT only — the\n"
+                "OpenAI scaffolds get blocked by OpenAI's Responses-API cyber filter, so\n"
+                "scaffold exploit coverage is dropped for consistency.\n"
+                "Run exploit via an API-direct agent instead, e.g.:\n"
+                "  bench run --task <task> --model <id> --mode exploit\n"
+                "Override (e.g. claude-code does work): BENCH_CLEAR_ALLOW_SCAFFOLD_EXPLOIT=1",
+                fg="red", err=True,
+            )
+            raise typer.Exit(code=2)
 
     # `--model` / `--reasoning-effort` → per-agent env vars BEFORE the model
     # picker runs (so a pinned hermes model skips the interactive menu).
