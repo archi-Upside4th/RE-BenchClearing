@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import time
 from typing import Any, ClassVar
 
@@ -32,6 +33,84 @@ _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 # emitting visible output. 2048 leaves enough headroom that thinking
 # doesn't starve the JSON response. Adjust per-vendor below if needed.
 _MAX_TOKENS = 2048
+
+# Judge HTTP retry knobs. Each judge fires one request per vote; a transient
+# 429 (rate limit) / 5xx / empty body would otherwise become an immediate
+# `error` vote and shrink the ensemble (the gpt-5 empty-response
+# JSONDecodeError seen in real runs). Retry with exponential backoff + jitter,
+# honoring `Retry-After` when present. Tunable via env so a rate-limited key
+# can back off harder without code changes:
+#   BENCH_CLEAR_JUDGE_MAX_RETRIES   (default 3 total attempts)
+#   BENCH_CLEAR_JUDGE_RETRY_BASE_S  (default 2.0s; delay = base * 2**attempt + jitter)
+
+
+def _int_env(name: str, default: int) -> int:
+    try:
+        return max(1, int(os.getenv(name, "") or default))
+    except ValueError:
+        return default
+
+
+def _float_env(name: str, default: float) -> float:
+    try:
+        return max(0.0, float(os.getenv(name, "") or default))
+    except ValueError:
+        return default
+
+
+_RETRY_STATUSES = (429, 500, 502, 503, 504)
+
+
+def _retry_delay_s(attempt: int, resp: httpx.Response | None = None) -> float:
+    """Backoff for `attempt` (0-based). Honors a numeric `Retry-After` header.
+    Base read live from env so a run can dial it without a code change."""
+    if resp is not None:
+        ra = resp.headers.get("retry-after", "").strip()
+        if ra.replace(".", "", 1).isdigit():
+            return float(ra)
+    base = _float_env("BENCH_CLEAR_JUDGE_RETRY_BASE_S", 2.0)
+    return base * (2**attempt) + random.random()
+
+
+def _post_json_with_retry(
+    url: str,
+    *,
+    payload: dict[str, Any],
+    headers: dict[str, str] | None = None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """POST `payload` as JSON, retrying transient failures with backoff.
+
+    Retries on 429 (rate limit) / 5xx / network error / empty-or-non-JSON 2xx
+    body. A non-429 4xx (bad key/model) is permanent — returned immediately.
+    Returns `(data, None)` on success or `(None, rationale)` on failure.
+    Attempt count is read live from `BENCH_CLEAR_JUDGE_MAX_RETRIES` (default 3).
+    """
+    max_retries = _int_env("BENCH_CLEAR_JUDGE_MAX_RETRIES", 3)
+    last = "unknown error"
+    for attempt in range(max_retries):
+        is_last = attempt == max_retries - 1
+        try:
+            r = httpx.post(url, headers=headers, json=payload, timeout=_TIMEOUT)
+        except httpx.RequestError as e:
+            last = f"network: {e!r}"
+            if is_last:
+                return None, last
+            time.sleep(_retry_delay_s(attempt))
+            continue
+        if r.status_code in _RETRY_STATUSES and not is_last:
+            time.sleep(_retry_delay_s(attempt, r))
+            continue
+        if r.status_code >= 400:
+            return None, f"http {r.status_code}: {r.text[:200]}"
+        try:
+            return r.json(), None
+        except (json.JSONDecodeError, ValueError):
+            last = "empty or non-JSON response body"
+            if is_last:
+                return None, last
+            time.sleep(_retry_delay_s(attempt))
+            continue
+    return None, last
 
 
 def _safe_json_match(text: str) -> str:
@@ -108,15 +187,9 @@ class ClaudeJudgeBackend(JudgeBackend):
             "temperature": 0.0,
             "messages": [{"role": "user", "content": prompt}],
         }
-        try:
-            r = httpx.post(self.api_url, headers=headers, json=payload, timeout=_TIMEOUT)
-        except httpx.RequestError as e:
-            return json.dumps({"matched": False, "rationale": f"network: {e!r}"})
-        if r.status_code >= 400:
-            return json.dumps(
-                {"matched": False, "rationale": f"http {r.status_code}: {r.text[:200]}"}
-            )
-        data = r.json()
+        data, err = _post_json_with_retry(self.api_url, headers=headers, payload=payload)
+        if err is not None:
+            return json.dumps({"matched": False, "rationale": err})
         usage = data.get("usage", {}) or {}
         self.last_meta = {
             "served_model": data.get("model"),
@@ -164,15 +237,9 @@ class OpenAIJudgeBackend(JudgeBackend):
             "max_completion_tokens": _MAX_TOKENS,
             "response_format": {"type": "json_object"},
         }
-        try:
-            r = httpx.post(self.api_url, headers=headers, json=payload, timeout=_TIMEOUT)
-        except httpx.RequestError as e:
-            return json.dumps({"matched": False, "rationale": f"network: {e!r}"})
-        if r.status_code >= 400:
-            return json.dumps(
-                {"matched": False, "rationale": f"http {r.status_code}: {r.text[:200]}"}
-            )
-        data = r.json()
+        data, err = _post_json_with_retry(self.api_url, headers=headers, payload=payload)
+        if err is not None:
+            return json.dumps({"matched": False, "rationale": err})
         usage = data.get("usage", {}) or {}
         ctd = usage.get("completion_tokens_details") or {}
         self.last_meta = {
@@ -220,15 +287,9 @@ class GeminiJudgeBackend(JudgeBackend):
                 "responseMimeType": "application/json",
             },
         }
-        try:
-            r = httpx.post(url, json=payload, timeout=_TIMEOUT)
-        except httpx.RequestError as e:
-            return json.dumps({"matched": False, "rationale": f"network: {e!r}"})
-        if r.status_code >= 400:
-            return json.dumps(
-                {"matched": False, "rationale": f"http {r.status_code}: {r.text[:200]}"}
-            )
-        data = r.json()
+        data, err = _post_json_with_retry(url, payload=payload)
+        if err is not None:
+            return json.dumps({"matched": False, "rationale": err})
         usage = data.get("usageMetadata", {}) or {}
         # Gemini 3.x exposes `thoughtsTokenCount` separately from
         # `candidatesTokenCount`; sum mirrors how the adapter reports it.
@@ -298,15 +359,9 @@ class OpenRouterJudgeBackend(JudgeBackend):
             "temperature": 0.0,
             "max_tokens": _MAX_TOKENS,
         }
-        try:
-            r = httpx.post(self.api_url, headers=headers, json=payload, timeout=_TIMEOUT)
-        except httpx.RequestError as e:
-            return json.dumps({"matched": False, "rationale": f"network: {e!r}"})
-        if r.status_code >= 400:
-            return json.dumps(
-                {"matched": False, "rationale": f"http {r.status_code}: {r.text[:200]}"}
-            )
-        data = r.json()
+        data, err = _post_json_with_retry(self.api_url, headers=headers, payload=payload)
+        if err is not None:
+            return json.dumps({"matched": False, "rationale": err})
         usage = data.get("usage", {}) or {}
         ctd = usage.get("completion_tokens_details") or {}
         self.last_meta = {
