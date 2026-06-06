@@ -93,6 +93,11 @@ class Claim(BaseModel):
     root_cause_id: str | None = None
     affected_surface_count: int | None = None
     representative_surface_ids: list[str] | None = None
+    # OWASP-SC category tag (e.g. "SC10") and a per-task pattern id (e.g. "P1")
+    # used by some external suites (manyfp crypto / synthetic-noise). Optional;
+    # harness ignores them — declared so the manifest loads under extra="forbid".
+    owasp: str | None = None
+    pattern_id: str | None = None
     # Severity is OPTIONAL for backward compat — legacy manifests without
     # severity are scored on recall only. When present, the severity-score
     # grader applies the 4x4 calibration matrix (see modes/severity_score.py).
