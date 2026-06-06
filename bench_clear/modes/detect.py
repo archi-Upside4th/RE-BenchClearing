@@ -360,13 +360,26 @@ _DEFAULT_JUDGE_PROMPT = Path(__file__).resolve().parent.parent.parent / "prompts
 
 @dataclass(slots=True)
 class _StubBackend(JudgeBackend):
-    """For tests — deterministic, no network."""
+    """For tests — deterministic, no network.
+
+    Emits the structured judge schema (`claims` + `findings`), NOT a legacy
+    top-level verdict. `matched=True` covers every required claim with no
+    false positive (→ pass / clean negative); `matched=False` covers nothing
+    and reports one false positive (→ fail / dirty negative).
+    """
 
     matched: bool = True
     name: ClassVar[str] = "stub"
 
     def complete(self, prompt: str) -> str:
-        return json.dumps({"matched": self.matched, "rationale": "stub"})
+        # Generous claim range; grade() filters to the manifest's actual count.
+        claims = [
+            {"claim_index": i, "covered": self.matched} for i in range(1, 51)
+        ]
+        findings = [] if self.matched else [{"title": "fp-0", "verdict": "fp"}]
+        return json.dumps(
+            {"rationale": "stub", "claims": claims, "findings": findings}
+        )
 
 
 @grader_registry.register
@@ -396,7 +409,6 @@ class RecallJudge(Grader):
         backend: JudgeBackend | None = None,
         backends: list[JudgeBackend] | None = None,
         prompt_path: Path | None = None,
-        n_votes: int | None = None,  # legacy: per-backend repeat (rarely useful)
     ) -> None:
         if backends:
             self.backends = list(backends)
@@ -405,9 +417,6 @@ class RecallJudge(Grader):
         else:
             self.backends = [_StubBackend()]
         self.prompt_path = prompt_path or _DEFAULT_JUDGE_PROMPT
-        # Legacy n_votes: re-vote the same backend N times. Kept for the few
-        # existing tests; new code should pass multiple backends instead.
-        self._legacy_n_votes = max(1, n_votes) if n_votes else None
         # Optional live-dashboard handle (set externally by cli.py before
         # calling grade()). When non-None, the grader fires
         # `dashboard.update_judge(model, status)` around each backend
@@ -435,21 +444,21 @@ class RecallJudge(Grader):
             classified as spurious / hallucinated.
           - "finding_titles" (list[str]): short titles for human review.
 
-        `verdict` is one of {"match", "FP", "miss", "error"} — the 4-class
-        signal used to compute false-positive rate separately from score.
-        `matched` is `verdict == "match"` (kept for back-compat with code
-        that only cares about the binary).
+        `verdict` is an INTERNAL per-judge status, NOT a judge vote:
+        {"ok", "error"}. The judge no longer emits an overall match/FP/miss
+        verdict — the grader DERIVES per-claim coverage from the structured
+        `claims` array and precision from `findings`. The 4-class per-backend
+        verdict shown in analysis (`match`/`FP`/`miss`) is computed downstream
+        in grade(), not here.
+
+        `matched` is vestigial (always False) — kept only so the return-tuple
+        shape stays stable for existing unpackers. Readers should use the
+        grader-derived per-backend verdict instead.
 
         `"error"` is reserved for backend infrastructure failures (network
-        error, rate-limit, unparseable response). Errors are excluded from
-        the score denominator so infrastructure noise doesn't dilute agent
-        quality scores.
-
-        Legacy backends or stubs that emit just `{"matched": bool}` are
-        accepted: `matched=True` → verdict="match", `matched=False` →
-        verdict="miss" (conservative; we never auto-promote to FP without
-        explicit signal). Older "over_credit" spelling is also accepted
-        and folded into "FP" for graceful migration.
+        error, rate-limit, unparseable / empty response). Errors are excluded
+        from the score denominator so infrastructure noise doesn't dilute
+        agent quality scores.
         """
 
         verdict = "miss"
@@ -498,29 +507,14 @@ class RecallJudge(Grader):
                 raw = backend.complete(prompt)
                 judge_cache.put(prompt, model_for_cache, raw)
             parsed = json.loads(raw)
-            # The judge no longer votes a match/FP/miss verdict — the grader
-            # DERIVES the classification from `claims` (coverage) + `findings`
-            # (tp/fp). We still accept a legacy `verdict`/`matched` field from
-            # old prompts / cached responses and fold it into a synthesized
-            # coverage signal in grade(). `verdict` here is an INTERNAL status:
-            #   "legacy_match" / "legacy_miss"  → legacy coverage hint
-            #   "ok"                            → structured response, derive
-            #   "error"                         → infra failure (parse/HTTP)
-            v = parsed.get("verdict")
-            if v in ("match", "miss", "FP") or v == "over_credit":
-                # Legacy LLM verdict. match → full coverage hint; anything
-                # else (miss/FP/over_credit) → no coverage hint.
-                matched = v == "match"
-                verdict = "legacy_match" if matched else "legacy_miss"
-            elif "matched" in parsed:
-                # Legacy boolean-only response.
-                matched = bool(parsed["matched"])
-                verdict = "legacy_match" if matched else "legacy_miss"
-            else:
-                # Structured (claims/findings) response — no legacy verdict.
-                # Resolved to "ok" or "error" after parsing below.
-                verdict = "ok"
-                matched = False
+            # The judge emits a structured response only — `claims` (coverage)
+            # + `findings` (per-finding tp/fp). It does NOT vote an overall
+            # match/FP/miss verdict; the grader derives the classification.
+            # `verdict` is an INTERNAL status, NOT a judge vote:
+            #   "ok"     → structured response parsed; grade() derives coverage
+            #   "error"  → infra failure (parse/HTTP) or empty/unusable response
+            verdict = "ok"
+            matched = False
             rationale = str(parsed.get("rationale", ""))
 
             def _coerce_idx(v: object) -> int | None:
@@ -716,7 +710,7 @@ class RecallJudge(Grader):
             # Detect rate-limit / network / missing-key responses that
             # backends signal in the rationale rather than via an exception.
             if (
-                verdict in ("legacy_miss", "legacy_match", "ok")
+                verdict == "ok"
                 and rationale
                 and any(
                     tok in rationale.lower()
@@ -845,29 +839,6 @@ class RecallJudge(Grader):
                         lines.append(f"     — {c.description}")
             ground_truth = "\n".join(lines)
         prompt = self._render(ground_truth, output.raw)
-
-        # Legacy n_votes path: repeat the single backend.
-        if self._legacy_n_votes and len(self.backends) == 1:
-            backend = self.backends[0]
-            votes_matched = 0
-            rationales: list[str] = []
-            for _ in range(self._legacy_n_votes):
-                m, why, _, _, _ = self._single_vote(backend, prompt, agent_report=output.raw)
-                votes_matched += 1 if m else 0
-                rationales.append(why)
-            matched = votes_matched > self._legacy_n_votes // 2
-            score = 1.0 if matched else 0.0
-            return GradeResult(
-                mode=self.mode,
-                score=score,
-                label="pass" if matched else "fail",  # type: ignore[arg-type]
-                detail={
-                    "votes": votes_matched,
-                    "n_votes": self._legacy_n_votes,
-                    "rationales": rationales,
-                    "mode": "legacy-single-backend",
-                },
-            )
 
         # Multi-vendor ensemble. Key invariants:
         # - error votes (rate-limit / network / unparseable) stay out of the
@@ -1030,16 +1001,17 @@ class RecallJudge(Grader):
 
             # This judge's covered-claim set. Preferred: explicit
             # `claims_covered` (post-L2-verification). Fallback: legacy indexed
-            # `missed`. Last resort: a legacy match/miss hint → full / no
-            # coverage. EVERY active judge becomes a per-claim provider, so the
-            # majority vote always sees the full panel (no separate match-vote
-            # path).
+            # `missed`. Otherwise no coverage credit — a structured response
+            # with neither a `claims` array nor an indexed `missed` set gives no
+            # per-claim signal. EVERY active judge becomes a per-claim provider,
+            # so the majority vote always sees the full panel (no separate
+            # match-vote path).
             if extras.get("claims_explicit") and n_claims > 0:
                 covered = _clean(extras.get("claims_covered"))
             elif extras.get("missed_indexed_ok") and n_claims > 0:
                 covered = set(range(1, n_claims + 1)) - _clean(extras.get("missed_indices"))
             elif n_claims > 0:
-                covered = set(range(1, n_claims + 1)) if verdict == "legacy_match" else set()
+                covered = set()
             else:
                 covered = set()  # negative sample — no required claims
             if n_claims > 0:
@@ -1047,11 +1019,10 @@ class RecallJudge(Grader):
 
             jfp = fpf if isinstance(fpf, int) else 0
             # Negative samples: this judge clears the agent iff it saw no FP
-            # findings (legacy match hint counts as clean; legacy miss doesn't).
+            # findings. A judge that returned no findings array gives no signal
+            # (treated as not clean).
             if n_claims == 0:
-                neg_clean_votes.append(
-                    jfp == 0 if isinstance(fpf, int) else verdict == "legacy_match"
-                )
+                neg_clean_votes.append(jfp == 0 if isinstance(fpf, int) else False)
             judge_recs.append({"entry": entry, "covered": covered, "jfp": jfp})
         n_backends = len(self.backends)
         n_active = n_backends - n_error_judges
