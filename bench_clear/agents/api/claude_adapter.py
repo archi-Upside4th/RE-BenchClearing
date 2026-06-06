@@ -47,21 +47,23 @@ class ClaudeDetectAgent(BaseDetectApiAgent):
         return os.getenv("BENCH_CLEAR_CLAUDE_OPENROUTER_MODEL", "anthropic/claude-sonnet-4.6")
 
     async def _call_api(self, prompt: str) -> ApiCallResult:
+        # Routing policy: the claude API adapter runs on OpenRouter. The ONLY
+        # Anthropic-native / OAuth path is the claude-code scaffold — claude-detect
+        # never touches ANTHROPIC_API_KEY unless BENCH_CLEAR_CLAUDE_FORCE_NATIVE=1
+        # explicitly opts back into the native Messages API. So a stray
+        # ANTHROPIC_API_KEY in the env no longer silently reroutes Claude to native.
+        # Reasoning effort flows via BENCH_CLEAR_OPENROUTER_REASONING_EFFORT.
+        if os.getenv("BENCH_CLEAR_CLAUDE_FORCE_NATIVE") != "1" and os.getenv("OPENROUTER_API_KEY"):
+            from bench_clear.agents.api.openrouter_adapter import OpenRouterDetectAgent
+
+            d = OpenRouterDetectAgent()
+            d._model_override = self._openrouter_model()
+            return await d._call_api(prompt)
+
         api_key = os.getenv("ANTHROPIC_API_KEY")
         if not api_key:
-            # No Anthropic key → route Claude via OpenRouter (policy: everything
-            # except OpenAI models and the claude-code scaffold runs on the
-            # OpenRouter key). Delegates to the proven OpenRouter adapter with
-            # the model pinned; reasoning effort flows via
-            # BENCH_CLEAR_OPENROUTER_REASONING_EFFORT.
-            if os.getenv("OPENROUTER_API_KEY"):
-                from bench_clear.agents.api.openrouter_adapter import OpenRouterDetectAgent
-
-                d = OpenRouterDetectAgent()
-                d._model_override = self._openrouter_model()
-                return await d._call_api(prompt)
             return ApiCallResult(
-                text="(no ANTHROPIC_API_KEY or OPENROUTER_API_KEY set — dry run)",
+                text="(no OPENROUTER_API_KEY and no ANTHROPIC_API_KEY — dry run)",
                 infra_error=True,
             )
 
