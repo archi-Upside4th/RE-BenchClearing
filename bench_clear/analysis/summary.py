@@ -119,8 +119,10 @@ _MODEL_ALIASES: dict[str, str] = {
     "sonnet": "claude-sonnet-4.6",
     "gemini-flash-latest": "gemini-3.5-flash",
     "gemini-pro-latest": "gemini-3.1-pro",
-    "deepseek-v4-pro": "deepseek-v4",
-    "deepseek-v4-flash": "deepseek-v4",
+    # deepseek-v4-pro / deepseek-v4-flash are NOT collapsed to a shared
+    # "deepseek-v4": the measured agent model is specifically v4-pro and the
+    # judge is v4-flash, so the dashboard must keep them distinct. Canonical
+    # preserves the exact variant (matches bench-board's "deepseek-v4-pro" id).
 }
 
 
