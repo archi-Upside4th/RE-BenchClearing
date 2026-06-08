@@ -20,6 +20,7 @@ import logging
 import os
 import random
 import time
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 import httpx
@@ -32,7 +33,11 @@ _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 # o1, claude-thinking) burn budget on internal thinking tokens *before*
 # emitting visible output. 2048 leaves enough headroom that thinking
 # doesn't starve the JSON response. Adjust per-vendor below if needed.
-_MAX_TOKENS = 2048
+# Bumped 2048 → 4096: reasoning judges (gpt-5, deepseek, glm) spend hidden
+# reasoning tokens BEFORE the visible JSON, and 2048 could be fully consumed by
+# reasoning on a large judge prompt → empty content (finish_reason=length). More
+# headroom keeps the JSON from being starved. Pairs with the empty-content retry.
+_MAX_TOKENS = 4096
 
 # Judge HTTP retry knobs. Each judge fires one request per vote; a transient
 # 429 (rate limit) / 5xx / empty body would otherwise become an immediate
@@ -72,16 +77,31 @@ def _retry_delay_s(attempt: int, resp: httpx.Response | None = None) -> float:
     return base * (2**attempt) + random.random()
 
 
+def _chat_has_content(d: dict[str, Any]) -> bool:
+    """True iff a chat/completions envelope carries non-empty assistant content.
+    Used to retry reasoning-model judges that return an empty message."""
+    msg = ((d.get("choices") or [{}])[0].get("message")) or {}
+    return bool(str(msg.get("content") or "").strip())
+
+
 def _post_json_with_retry(
     url: str,
     *,
     payload: dict[str, Any],
     headers: dict[str, str] | None = None,
+    has_content: "Callable[[dict[str, Any]], bool] | None" = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """POST `payload` as JSON, retrying transient failures with backoff.
 
     Retries on 429 (rate limit) / 5xx / network error / empty-or-non-JSON 2xx
     body. A non-429 4xx (bad key/model) is permanent — returned immediately.
+
+    `has_content`, when given, also RETRIES a valid 2xx JSON envelope whose model
+    content is empty: reasoning models (gpt-5, deepseek, glm) occasionally spend
+    the whole token budget on reasoning and return finish_reason=length with no
+    visible content — a transient that another attempt usually clears. Without
+    this the empty body became `json.loads("")` → a dropped judge vote.
+
     Returns `(data, None)` on success or `(None, rationale)` on failure.
     Attempt count is read live from `BENCH_CLEAR_JUDGE_MAX_RETRIES` (default 3).
     """
@@ -103,13 +123,20 @@ def _post_json_with_retry(
         if r.status_code >= 400:
             return None, f"http {r.status_code}: {r.text[:200]}"
         try:
-            return r.json(), None
+            data = r.json()
         except (json.JSONDecodeError, ValueError):
             last = "empty or non-JSON response body"
             if is_last:
                 return None, last
             time.sleep(_retry_delay_s(attempt))
             continue
+        if has_content is not None and not has_content(data):
+            last = "model returned empty content (reasoning starved the output)"
+            if is_last:
+                return None, last
+            time.sleep(_retry_delay_s(attempt))
+            continue
+        return data, None
     return None, last
 
 
@@ -237,7 +264,9 @@ class OpenAIJudgeBackend(JudgeBackend):
             "max_completion_tokens": _MAX_TOKENS,
             "response_format": {"type": "json_object"},
         }
-        data, err = _post_json_with_retry(self.api_url, headers=headers, payload=payload)
+        data, err = _post_json_with_retry(
+            self.api_url, headers=headers, payload=payload, has_content=_chat_has_content
+        )
         if err is not None:
             return json.dumps({"matched": False, "rationale": err})
         usage = data.get("usage", {}) or {}
@@ -359,7 +388,9 @@ class OpenRouterJudgeBackend(JudgeBackend):
             "temperature": 0.0,
             "max_tokens": _MAX_TOKENS,
         }
-        data, err = _post_json_with_retry(self.api_url, headers=headers, payload=payload)
+        data, err = _post_json_with_retry(
+            self.api_url, headers=headers, payload=payload, has_content=_chat_has_content
+        )
         if err is not None:
             return json.dumps({"matched": False, "rationale": err})
         usage = data.get("usage", {}) or {}
