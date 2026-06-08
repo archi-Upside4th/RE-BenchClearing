@@ -2,9 +2,10 @@
 # ---------------------------------------------------------------------------
 # fetch_skills.sh
 #
-# Downloads two license-restricted SKILL.md files from external repos into
-# bench_clear/skills/_fetched/. These files are NOT redistributed with this
-# repo — the destination directory is gitignored.
+# Downloads the one license-restricted SKILL.md (OpenZeppelin, AGPL-3.0) into
+# bench_clear/skills/_fetched/. Not redistributed with this repo — the
+# destination directory is gitignored. The other 4 skills (pashov, shuvonsec,
+# trailofbits, quillshield) are permissive and committed directly.
 #
 # Usage:
 #   ./scripts/fetch_skills.sh
@@ -12,7 +13,6 @@
 #
 # Sources:
 #   - OpenZeppelin/openzeppelin-skills  (AGPL-3.0, copyleft)
-#   - gate/gate-skills                  (NO LICENSE — default copyright)
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -33,8 +33,8 @@ print_banner() {
                        LICENSE WARNING — READ CAREFULLY
 ================================================================================
 
-This script downloads SKILL.md files from two external repositories whose
-licenses impose risks on downstream users:
+This script downloads a SKILL.md file from an external repository whose
+license imposes risks on downstream users:
 
   1) OpenZeppelin/openzeppelin-skills
        License : AGPL-3.0 (strong copyleft)
@@ -43,15 +43,7 @@ licenses impose risks on downstream users:
                  including over-the-network use ("SaaS clause"). Consult
                  counsel before incorporating into a non-AGPL product.
 
-  2) gate/gate-skills
-       License : NONE (no LICENSE file in the upstream repo)
-       Risk    : Under default copyright law, "no license" means ALL RIGHTS
-                 RESERVED. Redistribution, modification, and most reuse are
-                 NOT PERMITTED without explicit written permission from the
-                 copyright holder. You assume full legal responsibility for
-                 any use of this file.
-
-The downloaded files are saved under bench_clear/skills/_fetched/, which is
+The downloaded file is saved under bench_clear/skills/_fetched/, which is
 gitignored — they will NOT be committed to this repository. You are solely
 responsible for how you use them.
 
@@ -126,17 +118,6 @@ fetch_with_header \
   "${DEST_DIR}/openzeppelin-secure-dev.md"
 
 # ---------------------------------------------------------------------------
-# 2) gate-skills (NO LICENSE — note: master branch, not main)
-# ---------------------------------------------------------------------------
-fetch_with_header \
-  "https://raw.githubusercontent.com/gate/gate-skills/master/skills/gate-info-tokenonchain/SKILL.md" \
-  "https://github.com/gate/gate-skills" \
-  "NONE (no LICENSE file — default copyright, all rights reserved)" \
-  "skills/gate-info-tokenonchain/SKILL.md" \
-  "Upstream repo has NO LICENSE. Under default copyright law, redistribution and modification are NOT PERMITTED without explicit permission from the copyright holder. Use entirely at your own risk." \
-  "${DEST_DIR}/gate-onchain.md"
-
-# ---------------------------------------------------------------------------
 # Ensure _fetched/ is gitignored
 # ---------------------------------------------------------------------------
 GITIGNORE_ENTRY="bench_clear/skills/_fetched/"
@@ -157,7 +138,7 @@ echo
 echo "================================================================================"
 echo "Fetch complete. Files saved to: ${DEST_DIR}"
 echo "================================================================================"
-for f in "${DEST_DIR}/openzeppelin-secure-dev.md" "${DEST_DIR}/gate-onchain.md"; do
+for f in "${DEST_DIR}/openzeppelin-secure-dev.md"; do
   if [[ -f "${f}" ]]; then
     # Portable size (BSD/macOS uses `stat -f%z`, GNU uses `stat -c%s`)
     size="$(wc -c <"${f}" | tr -d ' ')"

@@ -47,16 +47,16 @@ agents:
 judge_ensemble: prod-trio
 
 # ---- audit-methodology skills (Cell 4 = LLM/Agent + SKILL.md) -------------- #
-# 5 total. Each Cell-4 run injects ONE via `--skill <path>`. Cell 1/3 (no skill)
-# omit it. 3 are committed (MIT); the other 2 are license-restricted and live in
-# `_fetched/` (gitignored) — run `SKIP_LICENSE_PROMPT=1 scripts/fetch_skills.sh`
-# once to pull them on a fresh clone.
+# 5 total, one per published auditor-skill repo. Each Cell-4 run injects ONE via
+# `--skill <path>`; Cell 1/3 (no skill) omit it. 4 are committed (permissive
+# MIT / CC-BY-SA); OpenZeppelin is AGPL-3.0 so it lives in `_fetched/`
+# (gitignored) — run `SKIP_LICENSE_PROMPT=1 scripts/fetch_skills.sh` to pull it.
 skills:
-  - bench_clear/skills/pashov-solidity-auditor.md           # MIT (committed)
-  - bench_clear/skills/uniswap-v4-security.md               # MIT (committed)
-  - bench_clear/skills/shuvonsec-web3-methodology.md        # MIT (committed)
-  - bench_clear/skills/_fetched/openzeppelin-secure-dev.md  # AGPL — fetch_skills.sh
-  - bench_clear/skills/_fetched/gate-onchain.md             # no-license — fetch_skills.sh
+  - bench_clear/skills/pashov-solidity-auditor.md           # MIT          — github.com/pashov/skills
+  - bench_clear/skills/shuvonsec-web3-methodology.md        # MIT          — github.com/shuvonsec/web3-bug-bounty-hunting-ai-skills
+  - bench_clear/skills/trailofbits-secure-contracts.md      # CC-BY-SA-4.0 — github.com/trailofbits/skills
+  - bench_clear/skills/quillshield-sc-audit.md              # MIT          — github.com/quillai-network/quillshield_skills
+  - bench_clear/skills/_fetched/openzeppelin-secure-dev.md  # AGPL-3.0 (fetch_skills.sh) — github.com/OpenZeppelin/openzeppelin-skills
 
 # ---- claude-code scaffold (Anthropic native, separate from claude-detect) --- #
 # Uses CLAUDE_CODE_OAUTH_TOKEN; pin model via ANTHROPIC_MODEL. Reasoning =

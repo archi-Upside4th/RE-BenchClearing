@@ -1,27 +1,27 @@
 # bench_clear/skills
 
-Audit-methodology SKILL.md files vendored from MIT-licensed upstream repositories.
-Each file preserves a 4-line HTML-comment attribution header above the original
-content; the body below the header is unmodified from upstream.
+Audit-methodology SKILL.md files vendored from published auditor-skill repos,
+one per repo. Committed files carry an HTML-comment attribution header above the
+upstream content. Suite repos (multiple SKILL.md) are concatenated into one
+methodology doc; single-skill repos keep their SKILL.md verbatim.
 
-Retrieved: 2026-05-26
+The 4-cell matrix injects ONE of these via `--skill <path>` (Cell 2 / Cell 4).
 
-## Committed skills
+## Committed skills (permissive licenses)
 
-| File | Source repo | License | Original path | Size |
-|---|---|---|---|---|
-| `pashov-solidity-auditor.md` | https://github.com/pashov/skills | MIT | `solidity-auditor/SKILL.md` | 7,719 bytes |
-| `uniswap-v4-security.md` | https://github.com/Uniswap/uniswap-ai | MIT | `packages/plugins/uniswap-hooks/skills/v4-security-foundations/SKILL.md` | 18,971 bytes |
-| `shuvonsec-web3-methodology.md` | https://github.com/shuvonsec/web3-bug-bounty-hunting-ai-skills | MIT | `web3-methodology-research/SKILL.md` | 40,385 bytes |
+| File | Source repo | License | Contents |
+|---|---|---|---|
+| `pashov-solidity-auditor.md` | github.com/pashov/skills | MIT | `solidity-auditor/SKILL.md` |
+| `shuvonsec-web3-methodology.md` | github.com/shuvonsec/web3-bug-bounty-hunting-ai-skills | MIT | web3 methodology |
+| `trailofbits-secure-contracts.md` | github.com/trailofbits/skills | CC-BY-SA-4.0 | `building-secure-contracts` + `entry-point-analyzer` (concat) |
+| `quillshield-sc-audit.md` | github.com/quillai-network/quillshield_skills | MIT | 11 SC-security skills (concat) |
 
-## Not committed (fetch on demand)
+## Not committed — fetch on demand
 
-Two additional skills are available but excluded from this directory because
-their licenses are incompatible with redistribution in this repo. Use
-`scripts/fetch_skills.sh` to pull them locally when needed:
+OpenZeppelin's skill is AGPL-3.0 (strong copyleft, gates redistribution), so it
+is NOT committed. Run `scripts/fetch_skills.sh` (or
+`SKIP_LICENSE_PROMPT=1 scripts/fetch_skills.sh`) to pull it into `_fetched/`
+(gitignored — do not commit):
 
-- **OpenZeppelin** — AGPL-licensed; copyleft terms gate redistribution.
-- **gate** — unlicensed (no LICENSE file in upstream); all-rights-reserved by default.
-
-The fetch script downloads them to this directory at runtime; do not commit the
-results.
+- **OpenZeppelin** — `github.com/OpenZeppelin/openzeppelin-skills`, AGPL-3.0
+  → `_fetched/openzeppelin-secure-dev.md` (`skills/develop-secure-contracts/SKILL.md`)
