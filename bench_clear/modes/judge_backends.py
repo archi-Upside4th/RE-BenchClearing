@@ -28,16 +28,27 @@ import yaml
 
 from bench_clear.modes.detect import JudgeBackend
 
-_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
-# Judge JSON itself is ~50 tokens, but reasoning models (gemini-2.5-flash,
-# o1, claude-thinking) burn budget on internal thinking tokens *before*
-# emitting visible output. 2048 leaves enough headroom that thinking
-# doesn't starve the JSON response. Adjust per-vendor below if needed.
-# Bumped 2048 → 4096: reasoning judges (gpt-5, deepseek, glm) spend hidden
-# reasoning tokens BEFORE the visible JSON, and 2048 could be fully consumed by
-# reasoning on a large judge prompt → empty content (finish_reason=length). More
-# headroom keeps the JSON from being starved. Pairs with the empty-content retry.
-_MAX_TOKENS = 4096
+# Judge HTTP read timeout. The prod-trio judges are REASONING models (gpt-5,
+# deepseek-v4-flash) that, given enough max_tokens, spend tens of thousands of
+# hidden reasoning tokens before the verdict JSON — a single call can run a few
+# minutes. 60s was too tight: it cut those off mid-reasoning, forcing a retry
+# storm (the main cause of multi-hour grading). Default 300s; env-tunable.
+try:
+    _JUDGE_TIMEOUT_S = max(30.0, float(os.getenv("BENCH_CLEAR_JUDGE_TIMEOUT_S") or 300.0))
+except ValueError:
+    _JUDGE_TIMEOUT_S = 300.0
+_TIMEOUT = httpx.Timeout(_JUDGE_TIMEOUT_S, connect=10.0)
+
+# Judge JSON itself is ~50 tokens, but reasoning judges (gpt-5, deepseek,
+# glm) burn budget on internal thinking tokens *before* emitting the visible
+# verdict. 4096 was routinely consumed entirely by reasoning → empty content
+# (finish_reason=length) → has_content retry storm (3× per judge × 3 judges),
+# the dominant cause of 10h grading runs. 24000 gives reasoning room to finish
+# AND emit the JSON, so the retry path almost never fires. Env-tunable.
+try:
+    _MAX_TOKENS = max(256, int(os.getenv("BENCH_CLEAR_JUDGE_MAX_TOKENS") or 24000))
+except ValueError:
+    _MAX_TOKENS = 24000
 
 # Judge HTTP retry knobs. Each judge fires one request per vote; a transient
 # 429 (rate limit) / 5xx / empty body would otherwise become an immediate
@@ -263,6 +274,13 @@ class OpenAIJudgeBackend(JudgeBackend):
             "messages": [{"role": "user", "content": prompt}],
             "max_completion_tokens": _MAX_TOKENS,
             "response_format": {"type": "json_object"},
+            # Judging is a comparison task, NOT a reasoning task — keep the
+            # model's chain-of-thought minimal. gpt-5 defaults to medium, which
+            # burned the whole token budget before the verdict JSON (empty
+            # content → retry storm → hours of grading). The judge is gpt-5,
+            # which accepts {minimal|low|medium|high} — PINNED to "minimal".
+            # Override via env (e.g. if you swap to gpt-5.5, which uses "none").
+            "reasoning_effort": os.getenv("BENCH_CLEAR_JUDGE_OPENAI_REASONING_EFFORT", "minimal"),
         }
         data, err = _post_json_with_retry(
             self.api_url, headers=headers, payload=payload, has_content=_chat_has_content
@@ -308,12 +326,22 @@ class GeminiJudgeBackend(JudgeBackend):
         if not api_key:
             return json.dumps({"matched": False, "rationale": "no GEMINI_API_KEY"})
         url = self.api_url_tmpl.format(model=self.model_id, key=api_key)
+        # Judging is comparison, not reasoning — disable Gemini "thinking" so it
+        # doesn't burn the output budget on thoughts and return an empty
+        # candidate. budget 0 = thinking off (2.5). Customizable per run via
+        # BENCH_CLEAR_JUDGE_GEMINI_THINKING_BUDGET (e.g. a positive budget, or
+        # -1 for dynamic thinking on Gemini 3.x).
+        try:
+            _gem_budget = int(os.getenv("BENCH_CLEAR_JUDGE_GEMINI_THINKING_BUDGET") or 0)
+        except ValueError:
+            _gem_budget = 0
         payload: dict[str, Any] = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "temperature": 0.0,
                 "maxOutputTokens": _MAX_TOKENS,
                 "responseMimeType": "application/json",
+                "thinkingConfig": {"thinkingBudget": _gem_budget},
             },
         }
         data, err = _post_json_with_retry(url, payload=payload)
@@ -382,11 +410,23 @@ class OpenRouterJudgeBackend(JudgeBackend):
             "HTTP-Referer": "https://github.com/archi-Upside4th/bench-clear",
             "X-Title": "bench-clear-judge",
         }
+        # Judging is comparison, not reasoning. By default disable thinking via
+        # the OpenRouter unified param so routed reasoning models (deepseek,
+        # glm, gemini, sonnet-thinking) answer immediately instead of spending
+        # the whole budget on thoughts → empty content → retries. Customizable
+        # per run via BENCH_CLEAR_JUDGE_OPENROUTER_REASONING_EFFORT
+        # (minimal|low|medium|high → enable that effort; else disabled).
+        _or_eff = os.getenv("BENCH_CLEAR_JUDGE_OPENROUTER_REASONING_EFFORT", "").strip().lower()
+        _reasoning = (
+            {"effort": _or_eff} if _or_eff in ("minimal", "low", "medium", "high")
+            else {"enabled": False}
+        )
         payload: dict[str, Any] = {
             "model": self.model_id,
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0.0,
             "max_tokens": _MAX_TOKENS,
+            "reasoning": _reasoning,
         }
         data, err = _post_json_with_retry(
             self.api_url, headers=headers, payload=payload, has_content=_chat_has_content

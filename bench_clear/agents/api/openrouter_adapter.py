@@ -97,7 +97,26 @@ class OpenRouterDetectAgent(BaseDetectApiAgent):
                     infra_error=True,
                 )
 
-            data = r.json()
+            # OpenRouter streams whitespace keep-alive padding during slow
+            # generations (e.g. deepseek-v4-pro + reasoning). Intermittently a
+            # 200 comes back as padding-ONLY with no JSON envelope → r.json()
+            # raises and, unguarded, kills the whole run (recorded as nothing).
+            # Treat an unparseable / empty / choices-less body as transient and
+            # retry; only give up after the last attempt.
+            try:
+                data = r.json()
+            except ValueError:
+                data = None
+            if not isinstance(data, dict) or not data.get("choices"):
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(2**attempt + random.random())
+                    continue
+                return ApiCallResult(
+                    text="(empty/unparseable OpenRouter body after retries)",
+                    latency_s=elapsed,
+                    effective_model=model,
+                    infra_error=True,
+                )
             text = self._extract_text(data)
             usage = data.get("usage", {}) or {}
             ctd = usage.get("completion_tokens_details") or {}

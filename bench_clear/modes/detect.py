@@ -26,8 +26,10 @@ Three layers:
 from __future__ import annotations
 
 import json
+import os
 import re
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
@@ -904,15 +906,30 @@ class RecallJudge(Grader):
             for b in self.backends:
                 model_id = getattr(b, "model_id", None) or getattr(b, "name", type(b).__name__)
                 self.dashboard.update_judge(str(model_id), "pending")
-        for backend in self.backends:
+                self.dashboard.update_judge(str(model_id), "running")
+        # The slow part of each vote is a network call to a (usually reasoning)
+        # judge model. Running the backends sequentially makes per-task grading
+        # the SUM of all judges (≈10h for 71 tasks on prod-trio); they are
+        # independent, so fan them out across threads — per-task latency drops
+        # to the slowest single judge. Disable with BENCH_CLEAR_JUDGE_SERIAL=1.
+        if len(self.backends) > 1 and os.getenv("BENCH_CLEAR_JUDGE_SERIAL") != "1":
+            with ThreadPoolExecutor(max_workers=len(self.backends)) as _ex:
+                votes = list(
+                    _ex.map(
+                        lambda b: self._single_vote(b, prompt, agent_report=output.raw),
+                        self.backends,
+                    )
+                )
+        else:
+            votes = [
+                self._single_vote(b, prompt, agent_report=output.raw)
+                for b in self.backends
+            ]
+        for backend, vote in zip(self.backends, votes):
             model_id = getattr(backend, "model_id", None) or getattr(
                 backend, "name", type(backend).__name__
             )
-            if self.dashboard is not None:
-                self.dashboard.update_judge(str(model_id), "running")
-            m, why, name, verdict, extras = self._single_vote(
-                backend, prompt, agent_report=output.raw
-            )
+            m, why, name, verdict, extras = vote
             if self.dashboard is not None:
                 self.dashboard.update_judge(
                     str(model_id), "error" if verdict == "error" else "done"
