@@ -58,6 +58,5 @@ runs/           # jsonl, reports, thinking_process, judge_cache, summary.csv
 ## 문서
 
 - [`How2use.md`](How2use.md) — CLI 레퍼런스
-- [`docs/SKILL_BENCHMARK.md`](docs/SKILL_BENCHMARK.md) — 4-cell 평가 매트릭스
 
 Apache-2.0.
