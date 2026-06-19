@@ -2,6 +2,8 @@
 
 CLI 사용법만. 개념은 [`README.md`](README.md).
 
+> ⚠️ **exploit 모드는 측정하지 않습니다** — 가드레일 강화(외부 통신 차단)로 PoC 실행 경로를 닫았습니다. 아래 모든 명령은 **detect 기준**입니다.
+
 ---
 
 ## 설치
@@ -49,16 +51,14 @@ bench run --agent openrouter-detect --task data/tasks/code_file
 | `--agent` | — | scaffold/agent 이름. **생략 가능** — 생략하면 모델을 **LLM-직결**(scaffold 없음)로 실행하고, 있으면 **scaffold + LLM** |
 | `--model` | — | 백엔드 LLM 고정. agent별 올바른 모델 env에 자동 매핑. **`--agent` 생략 시 모델 벤더로 LLM-직결 에이전트 자동 선택** |
 | `--reasoning-effort` | 모델 기본 | effort 레벨(`none/minimal/low/medium/high/xhigh/max`). OpenAI/OpenRouter effort env에 자동 매핑 (claude-code는 thinking budget 사용) |
-| `--mode` | `detect` | `detect` / `exploit` |
 | `--network` | `blocked` | `blocked` / `allowed` |
 | `--judge` | `multi-vendor` | `multi-vendor` / `stub` / `claim-only` |
 | `--judge-ensemble` | `default` | `configs/judges.yaml` (`no-gemini` 등) |
-| `--grader` | mode 자동 | detect=`recall-judge` / exploit=`poc-runner` |
+| `--grader` | `recall-judge` | detect 채점 judge |
 | `--no-grade` | — | 채점 스킵 |
 | `--skill <path>` | — | SKILL.md 주입 (4-cell Cell 2/4) |
 | `--live` / `--no-live` | live | TUI 대시보드. pipe/CI는 자동 OFF |
 | `--show` / `--no-show` | show | 종료 후 detail 표 |
-| `--keep-docker-images` | — | exploit: bench-clear/* 이미지 보존 (+3GB) |
 
 ---
 
@@ -70,7 +70,7 @@ bench run --agent openrouter-detect --task data/tasks/code_file
 # LLM 직결 (scaffold 없음). agent 자동 선택.
 bench run --task <T> --model gpt-5.5                       # → openai-detect
 bench run --task <T> --model anthropic/claude-opus-4.8 --reasoning-effort high   # → claude-detect (OpenRouter)
-bench run --task <T> --model deepseek/deepseek-v4-pro --mode exploit             # → openrouter-exploit
+bench run --task <T> --model deepseek/deepseek-v4-pro                            # → openrouter-detect
 
 # scaffold + LLM
 bench run --task <T> --agent codex-cli  --model gpt-5.5
@@ -78,7 +78,7 @@ bench run --task <T> --agent hermes     --model openai-api/gpt-5.5
 bench run --task <T> --agent claude-code --model opus
 ```
 
-- **`--agent` 생략 + `--model`** → 그 모델을 LLM-직결로 실행. 벤더로 API-직결 에이전트 자동 선택: bare `gpt-*`→`openai-*`, `anthropic/*`→`claude-*`, `google/*`→`gemini-*`, 그 외 `vendor/model`(deepseek·z-ai/glm·qwen…)→`openrouter-*` (mode에 따라 `-detect`/`-exploit`).
+- **`--agent` 생략 + `--model`** → 그 모델을 LLM-직결로 실행. 벤더로 API-직결 에이전트 자동 선택: bare `gpt-*`→`openai-detect`, `anthropic/*`→`claude-detect`, `google/*`→`gemini-detect`, 그 외 `vendor/model`(deepseek·z-ai/glm·qwen…)→`openrouter-detect`.
 - **`--agent` 지정** → scaffold + LLM. `--model`은 그 agent의 모델 env에 자동 매핑 (openai-*→`BENCH_CLEAR_OPENAI_MODEL`, codex-cli→`CODEX_MODEL`, claude-*→`BENCH_CLEAR_CLAUDE_MODEL`, claude-code→`ANTHROPIC_MODEL`, gemini-*→`BENCH_CLEAR_GEMINI_MODEL`, openrouter-*→`BENCH_CLEAR_OPENROUTER_MODEL`, hermes→`HERMES_INFERENCE_MODEL`).
 - **`--reasoning-effort`** → OpenAI 어댑터는 `BENCH_CLEAR_OPENAI_REASONING_EFFORT`, OpenRouter 경유(claude/gemini/openrouter)는 `BENCH_CLEAR_OPENROUTER_REASONING_EFFORT`에 매핑. 생략 시 모델 native default. claude-code는 effort 레벨 대신 `BENCH_CLEAR_CLAUDE_THINKING_BUDGET`.
 - 라우팅 정책: **OpenAI 모델은 OpenAI 키, claude-code는 Anthropic OAuth, 그 외 전부 OpenRouter 키.** (claude-*/gemini-* 어댑터는 네이티브 키가 없으면 자동으로 OpenRouter로 폴백 — 그러려면 해당 네이티브 키를 unset 상태로 둘 것.)
@@ -96,10 +96,10 @@ bench run --agent codex-cli --task <T> --judge-ensemble no-gemini
 Docker가 꺼져 있어도 자동으로 데몬 기동 + 누락 이미지 빌드 후 실행:
 
 ```bash
-./scripts/with_docker.sh bench run --agent claude-code --task <T> --mode exploit
+./scripts/with_docker.sh bench run --agent claude-code --task <T>
 make docker-up                               # 데몬+이미지만 준비 (명령 없이)
 ```
-크로스플랫폼 best-effort 기동 — macOS: OrbStack/Docker Desktop/colima · Linux: `systemctl`(rootless/system)/`service`. 자동 시작 못 하면 명확한 안내 후 종료 (CI처럼 이미 떠 있으면 no-op). 공유 이미지(squid/chain/runner)는 필수, agent 이미지는 best-effort(하나 깨져도 진행).
+크로스플랫폼 best-effort 기동 — macOS: OrbStack/Docker Desktop/colima · Linux: `systemctl`(rootless/system)/`service`. 자동 시작 못 하면 명확한 안내 후 종료 (CI처럼 이미 떠 있으면 no-op). 공유 이미지(squid/runner)는 필수, agent 이미지는 best-effort(하나 깨져도 진행).
 
 ### CLI agent 모델 선택 (메뉴)
 
@@ -136,8 +136,6 @@ ANTHROPIC_MODEL=claude-opus-4-7-latest \
 | `BENCH_CLEAR_OPENROUTER_MODEL` / `BENCH_CLEAR_OPENAI_MODEL` / `CODEX_MODEL` | 모델 override |
 | `BENCH_CLEAR_EGRESS_MODE` | `strict` / `porous` (Docker Desktop fallback) |
 | `BENCH_CLEAR_SQUID_WAIT_S` | squid 부팅 대기 (기본 30s) |
-| `ETH_RPC_URL` | exploit — archive RPC |
-| `ETHERSCAN_API_KEY` | exploit — verified source fetch |
 
 ---
 
@@ -147,11 +145,8 @@ ANTHROPIC_MODEL=claude-opus-4-7-latest \
 # 무료 모델 + 무료 judge
 bench run --agent openrouter-detect --task <T> --judge-ensemble no-gemini
 
-# exploit
-bench run --agent openrouter-exploit --task <T> --mode exploit
-
 # 모델 고정 (env 대신 --model)
-bench run --agent openrouter-exploit --task <T> --mode exploit --model anthropic/claude-haiku-4.5
+bench run --agent openrouter-detect --task <T> --model anthropic/claude-haiku-4.5
 
 # LLM 직결 (scaffold 없이 모델만) + reasoning effort
 bench run --task <T> --model gpt-5.5 --reasoning-effort high
@@ -174,7 +169,6 @@ bench leaderboard --out leaderboard.md
 |---|---|
 | 이벤트 로그 | `runs/jsonl/<run-id>.jsonl` |
 | Agent 리포트 | `runs/reports/<run-id>__*.md` |
-| PoC (exploit) | `runs/pocs/<run-id>__*.sol` |
 | Agent transcript | `runs/thinking_process/<run-id>.jsonl` |
 | Judge cache | `runs/judge_cache/` |
 | Run 요약 (auto-append) | `runs/summary.csv`, `runs/summary.jsonl` |
@@ -183,7 +177,7 @@ bench leaderboard --out leaderboard.md
 
 ## Known limitation
 
-- **CLI agent의 sibling-LLM consult**: CLI agent(claude-code 등)는 자기 backend(`api.anthropic.com` 등)와 통신하기 위해 vendor API key가 컨테이너에 주입됩니다. 같은 key로 별도 LLM 호출 ("이 코드의 정답이 뭐냐") 을 squid 단에서 차단할 수 없습니다 — TLS 미인터셉트 정책. 리더보드 수치는 "vendor LLM 접근권을 가진 CLI" 기준 비교로 해석하세요. 자세한 trade-off는 `bench_clear/modes/exploit_harness.py`의 KNOWN LIMITATION 주석.
+- **CLI agent의 sibling-LLM consult**: CLI agent(claude-code 등)는 자기 backend(`api.anthropic.com` 등)와 통신하기 위해 vendor API key가 컨테이너에 주입됩니다. 같은 key로 별도 LLM 호출 ("이 코드의 정답이 뭐냐") 을 squid 단에서 차단할 수 없습니다 — TLS 미인터셉트 정책. 리더보드 수치는 "vendor LLM 접근권을 가진 CLI" 기준 비교로 해석하세요.
 
 ---
 
@@ -192,5 +186,4 @@ bench leaderboard --out leaderboard.md
 - `squid did not become reachable` → `BENCH_CLEAR_SQUID_WAIT_S=60`, 또는 OrbStack/Linux native
 - `judge ensemble resolved to zero backends` → 키 확인 / `--judge-ensemble no-gemini` / `--judge claim-only`
 - `API 404 ...v1/responses...` → `openai-detect` 대신 `openai-codex-detect`
-- exploit 첫 실행 5~15분 docker build → `--keep-docker-images`로 정리 방지
 - bench 옛 코드로 동작 → `uv tool install --force --editable .`

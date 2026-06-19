@@ -1,6 +1,6 @@
 # bench-clear
 
-스마트 컨트랙트 보안 LLM 에이전트 벤치마크. 같은 사고를 **detect** / **exploit** 두 모드로 평가.
+스마트 컨트랙트 보안 LLM 에이전트 벤치마크. 변형한 사고 데이터셋으로 에이전트의 취약점 **detect**(탐지) 능력을 평가.
 
 ```bash
 uv sync --all-extras
@@ -22,14 +22,14 @@ bench show <run-id>
 | 모드 | 입력 | 산출물 | 채점 |
 |---|---|---|---|
 | **detect** | 소스 코드 | 취약점 리포트 | 3-vendor LLM judge가 `must_identify[]`와 매칭 → 0~1 |
-| **exploit** | 소스 + fork | `Exploit.s.sol` PoC | fresh fork 재실행, capture 비율 → 0~1 + label(`drained`/`partial_drain`/`reverted`/…) |
+
+> ⚠️ **exploit 모드는 측정하지 않습니다.** 인프라 가드레일 강화(외부 통신 차단 — squid allowlist + internal network)로 PoC 실행에 필요한 fork RPC·온체인 접근을 닫았기 때문에, 본 벤치마크는 **detect 모드만** 평가합니다.
 
 ---
 
 ## 격리
 
-- `--network blocked` (기본): squid forward proxy + 도메인 allowlist
-- **exploit 모드**: anvil(fork) + RPC veto + squid + agent 4-컨테이너 자동 기동, PoC는 fresh fork에서 재실행
+- `--network blocked` (기본): squid forward proxy + 도메인 allowlist (API 호스트만 허용, 그 외 외부 통신 차단)
 
 ---
 
@@ -38,7 +38,7 @@ bench show <run-id>
 ```
 bench_clear/
 ├── core/       # AgentAdapter / Grader ABC, JsonlWriter, container/network 헬퍼
-├── modes/      # detect / exploit / poc_runner / judge backends
+├── modes/      # detect / judge backends
 ├── agents/api/ # API adapter (claude / openai / gemini / openrouter)
 ├── agents/cli/ # 컨테이너 agent (claude-code / codex-cli / hermes)
 ├── analysis/   # leaderboard, show, stats, live_dashboard, diff
@@ -46,11 +46,11 @@ bench_clear/
 └── cli.py
 
 configs/        # judges, models, cli_agents, budget, proxy_allowlist
-prompts/        # detect_prompt / exploit_prompt / judge_prompt
-docker/         # runner, squid, chain-sidecar, claude-code, codex
+prompts/        # detect_prompt / judge_prompt
+docker/         # runner, squid, claude-code, codex
 data/tasks/     # 벤치마크 task (manifest.yaml + code/)
 data/splits/    # smoke / by_difficulty / no_hints …
-runs/           # jsonl, reports, pocs, thinking_process, judge_cache, summary.csv
+runs/           # jsonl, reports, thinking_process, judge_cache, summary.csv
 ```
 
 ---
@@ -58,7 +58,6 @@ runs/           # jsonl, reports, pocs, thinking_process, judge_cache, summary.c
 ## 문서
 
 - [`How2use.md`](How2use.md) — CLI 레퍼런스
-- [`docs/EXPLOIT_MODE.md`](docs/EXPLOIT_MODE.md) — 4-컨테이너 토폴로지, scoring
 - [`docs/SKILL_BENCHMARK.md`](docs/SKILL_BENCHMARK.md) — 4-cell 평가 매트릭스
 
 Apache-2.0.
